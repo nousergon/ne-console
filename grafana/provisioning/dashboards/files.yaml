@@ -1,0 +1,10 @@
+# Dashboards come only from this folder. Editing in the browser is off, so git is the one home.
+apiVersion: 1
+providers:
+  - name: ne-console
+    type: file
+    allowUiUpdates: false
+    disableDeletion: true
+    options:
+      path: $GF_PATHS_PROVISIONING/../dashboards
+      foldersFromFilesStructure: false

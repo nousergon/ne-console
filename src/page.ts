@@ -1,0 +1,34 @@
+/** One HTML page: the menu beside the chosen Grafana page in a frame. */
+import type { Item, Menu } from './menu.ts';
+
+const html = (text: string): string => text.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
+
+const STYLE = `body{margin:0;font:14px system-ui,sans-serif;display:flex;height:100vh;color:#111}
+nav{width:190px;padding:12px;border-right:1px solid #ddd;overflow:auto;flex:none}
+nav a{display:block;padding:6px 8px;border-radius:6px;color:#111;text-decoration:none}
+nav a[aria-current]{background:#e8ecff}nav h2{margin:14px 8px 4px;color:#666;font-size:11px;font-weight:600}
+main{flex:1;display:flex;flex-direction:column;min-width:0}iframe{border:0;flex:1;width:100%}
+p.problem{margin:0;background:#fde8e8;padding:6px 12px}
+@media (max-width:700px){body{flex-direction:column}nav{width:auto;border:0;border-bottom:1px solid #ddd;
+display:flex;overflow-x:auto;white-space:nowrap;padding:6px}nav h2{display:none}nav a{display:inline-block}}`;
+
+export function render(menu: Menu, current: Item): string {
+  const groups = [...new Set(menu.items.map((item) => item.group))];
+  const nav = groups
+    .map((group) => {
+      const links = menu.items
+        .filter((item) => item.group === group)
+        .map(
+          (item) =>
+            `<a href="/p/${html(item.slug)}"${item.slug === current.slug ? ' aria-current="page"' : ''}>${html(item.title)}</a>`,
+        )
+        .join('');
+      return `${group ? `<h2>${html(group)}</h2>` : ''}${links}`;
+    })
+    .join('');
+  const frame = `/grafana${current.path}${current.path.includes('?') ? '&' : '?'}kiosk&theme=light`;
+  const problems = menu.problems.map((problem) => `<p class="problem">${html(problem)}</p>`).join('');
+  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${html(current.title)} · Console</title><style>${STYLE}</style><nav>${nav}</nav>
+<main>${problems}<iframe src="${html(frame)}" title="${html(current.title)}"></iframe></main></html>`;
+}
