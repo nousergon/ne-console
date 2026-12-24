@@ -1,0 +1,234 @@
+{
+  "uid": "code-size",
+  "title": "Code size",
+  "tags": ["org"],
+  "schemaVersion": 41,
+  "editable": false,
+  "refresh": "",
+  "description": "Lines of code, config and docs in each repository, counted once a day by repo-lines.",
+  "time": {
+    "from": "now-90d",
+    "to": "now"
+  },
+  "timepicker": {
+    "refresh_intervals": []
+  },
+  "templating": {
+    "list": []
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Lines, all repositories",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT sum(value) AS lines FROM console.metric_day_product\nWHERE component_id = 'repo-lines' AND metric = 'lines' AND day = (SELECT max(day) FROM console.metric_day_product WHERE component_id = 'repo-lines')",
+          "format": "table",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "unknown",
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"]
+        },
+        "colorMode": "none"
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Change over 7 days",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT sum(value) FILTER (WHERE day = (SELECT max(day) FROM console.metric_day_product WHERE component_id = 'repo-lines')) - sum(value) FILTER (WHERE day = (SELECT max(day) FROM console.metric_day_product WHERE component_id = 'repo-lines') - 7) AS change\nFROM console.metric_day_product WHERE component_id = 'repo-lines' AND metric = 'lines'\nHAVING count(*) FILTER (WHERE day = (SELECT max(day) FROM console.metric_day_product WHERE component_id = 'repo-lines') - 7) > 0",
+          "format": "table",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "fewer than 8 days recorded",
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"]
+        },
+        "colorMode": "none"
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Latest day",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT (SELECT max(day) FROM console.metric_day_product WHERE component_id = 'repo-lines')::text AS day",
+          "format": "table",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "unknown"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "/.*/"
+        },
+        "colorMode": "none"
+      }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Lines per repository",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT day::timestamp AS time, subject AS metric, value FROM console.metric_day_product\nWHERE component_id = 'repo-lines' AND metric = 'lines' AND $__timeFilter(day::timestamp) ORDER BY 1",
+          "format": "time_series",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "no figures yet",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "showPoints": "auto",
+            "stacking": {
+              "mode": "normal"
+            },
+            "fillOpacity": 20
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": ["lastNotNull"],
+          "sortBy": "Last *",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "interval": "1d"
+    },
+    {
+      "id": 5,
+      "type": "table",
+      "title": "Each repository on the latest day",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "gridPos": {
+        "h": 12,
+        "w": 24,
+        "x": 0,
+        "y": 13
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT subject AS repository,\n  max(value) FILTER (WHERE metric = 'lines' AND day = (SELECT max(day) FROM console.metric_day_product WHERE component_id = 'repo-lines')) AS lines,\n  max(value) FILTER (WHERE metric = 'code' AND day = (SELECT max(day) FROM console.metric_day_product WHERE component_id = 'repo-lines')) AS code,\n  max(value) FILTER (WHERE metric = 'config' AND day = (SELECT max(day) FROM console.metric_day_product WHERE component_id = 'repo-lines')) AS config,\n  max(value) FILTER (WHERE metric = 'docs' AND day = (SELECT max(day) FROM console.metric_day_product WHERE component_id = 'repo-lines')) AS docs,\n  max(value) FILTER (WHERE metric = 'lines' AND day = (SELECT max(day) FROM console.metric_day_product WHERE component_id = 'repo-lines')) - max(value) FILTER (WHERE metric = 'lines' AND day = (SELECT max(day) FROM console.metric_day_product WHERE component_id = 'repo-lines') - 7) AS change_7d\nFROM console.metric_day_product WHERE component_id = 'repo-lines' AND day IN ((SELECT max(day) FROM console.metric_day_product WHERE component_id = 'repo-lines'), (SELECT max(day) FROM console.metric_day_product WHERE component_id = 'repo-lines') - 7)\nGROUP BY subject HAVING max(value) FILTER (WHERE metric = 'lines' AND day = (SELECT max(day) FROM console.metric_day_product WHERE component_id = 'repo-lines')) IS NOT NULL ORDER BY lines DESC",
+          "format": "table",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "no figures yet",
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
+      }
+    }
+  ]
+}
