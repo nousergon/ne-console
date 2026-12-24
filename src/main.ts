@@ -36,9 +36,10 @@ async function answer(request: IncomingMessage, response: ServerResponse, ask: F
   const found = await menu(ask);
   for (const problem of found.problems) log('menu_problem', { problem });
   const current = found.items.find((item) => item.slug === slug);
-  if (current === undefined) return void response.writeHead(404).end('No such page');
+  // A saved link whose part of the menu could not be read shows that part's problem, not a bare "not found".
+  const status = current !== undefined ? 200 : found.problems.length ? 503 : 404;
   response
-    .writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
+    .writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
     .end(render(found, current));
 }
 

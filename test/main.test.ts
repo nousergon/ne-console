@@ -29,10 +29,20 @@ test('a new product in the registry appears in the menu with no page code', asyn
   assert.deepEqual(found.problems, []);
 });
 
-test('an unreadable product list is named on the page, never shown as an empty menu', async () => {
-  const found = await menu(fake(new Error('down'), [{ title: 'Code', uid: 'code' }]));
-  assert.equal(found.items.length, 2);
-  assert.match(found.problems.join(), /product list could not be read/);
+test('a saved product link names an unreadable product list, never a bare not found', async () => {
+  const server = serve(
+    'http://unused',
+    () => {},
+    () => fake(new Error('down'), [{ title: 'Code', uid: 'code' }]),
+  );
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const { port } = server.address() as AddressInfo;
+  const answer = await fetch(`http://127.0.0.1:${port}/p/praxis`);
+  const page = await answer.text();
+  server.close();
+  assert.equal(answer.status, 503);
+  assert.match(page, /product list could not be read/);
+  assert.match(page, /href="\/p\/code"/);
 });
 
 test('names from the registry cannot inject markup into the page', () => {

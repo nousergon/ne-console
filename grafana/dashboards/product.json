@@ -42,7 +42,7 @@
             "type": "grafana-postgresql-datasource",
             "uid": "console"
           },
-          "rawSql": "SELECT count(*) FROM console.component_now WHERE product = '${product}'",
+          "rawSql": "SELECT count(*) FROM console.component_now WHERE product = '${product}' HAVING count(*) > 0",
           "format": "table",
           "editorMode": "code",
           "refId": "A"
@@ -84,7 +84,7 @@
             "type": "grafana-postgresql-datasource",
             "uid": "console"
           },
-          "rawSql": "SELECT count(*) FROM console.component_now WHERE product = '${product}' AND state = 'ok'",
+          "rawSql": "SELECT count(*) FILTER (WHERE state = 'ok') FROM console.component_now WHERE product = '${product}' HAVING count(*) > 0",
           "format": "table",
           "editorMode": "code",
           "refId": "A"
@@ -126,7 +126,7 @@
             "type": "grafana-postgresql-datasource",
             "uid": "console"
           },
-          "rawSql": "SELECT count(*) FROM console.component_now WHERE product = '${product}' AND state IN ('attention', 'error', 'stale')",
+          "rawSql": "SELECT count(*) FILTER (WHERE state IN ('attention', 'error', 'stale')) FROM console.component_now WHERE product = '${product}' HAVING count(*) > 0",
           "format": "table",
           "editorMode": "code",
           "refId": "A"
@@ -168,7 +168,7 @@
             "type": "grafana-postgresql-datasource",
             "uid": "console"
           },
-          "rawSql": "SELECT count(*) FROM console.component_now WHERE product = '${product}' AND state = 'unknown'",
+          "rawSql": "SELECT count(*) FILTER (WHERE state = 'unknown') FROM console.component_now WHERE product = '${product}' HAVING count(*) > 0",
           "format": "table",
           "editorMode": "code",
           "refId": "A"
