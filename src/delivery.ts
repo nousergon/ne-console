@@ -49,15 +49,27 @@ export function page(found: Read): string {
   const landedWeek = days.slice(-7).reduce((sum, row) => sum + (num(row.landed) ?? 0), 0);
   const landedBefore = days.slice(-14, -7).reduce((sum, row) => sum + (num(row.landed) ?? 0), 0);
   const firstTry = num(days.at(-1)?.last20_first_attempt_pct);
-  const byDay = new Map<string, number>();
-  for (const row of found.lines) byDay.set(text(row.day), (byDay.get(text(row.day)) ?? 0) + (num(row.code) ?? 0));
-  const codeDays = [...byDay.entries()].sort(([a], [b]) => a.localeCompare(b));
+  // A day's scan may skip repositories, so each repository counts at its last known size; a day is drawn once most
+  // of today's repositories had been counted at least once.
+  const scanDays = [...new Set(found.lines.map((row) => text(row.day)))].sort();
+  const lastDay = scanDays.at(-1) ?? '';
+  const latest = found.lines.filter((row) => row.day === lastDay);
+  const known = new Map<string, number>();
+  const first = new Map<string, { day: string; code: number }>();
+  const codeDays: [string, number][] = [];
+  for (const day of scanDays) {
+    for (const row of found.lines.filter((one) => one.day === day)) {
+      known.set(text(row.repo), num(row.code) ?? 0);
+      if (!first.has(text(row.repo))) first.set(text(row.repo), { day, code: num(row.code) ?? 0 });
+    }
+    if (known.size >= 0.9 * latest.length)
+      codeDays.push([day, [...known.values()].reduce((sum, value) => sum + value, 0)]);
+  }
   const firstDay = codeDays[0]?.[0] ?? '';
-  const lastDay = codeDays.at(-1)?.[0] ?? '';
   const code = codeDays.at(-1)?.[1];
-  const codeChange = code !== undefined && codeDays[0] ? code - codeDays[0][1] : undefined;
+  const codeChange = code !== undefined && codeDays.length > 1 && codeDays[0] ? code - codeDays[0][1] : undefined;
   const tone: Tone = open === undefined ? 'unknown' : net > 0 ? 'bad' : 'good';
-  const said = `${open ?? 'An unknown number of'} issues open (${signed(-net)} closed or parked on the day: ${opened} opened, ${closed} closed, ${parked} parked); ${landedWeek} items landed in 7 days; code ${code === undefined ? 'size unknown' : `${code.toLocaleString('en-US')} lines`}${codeChange === undefined ? '' : `, ${signed(codeChange)} since ${firstDay}`}.`;
+  const said = `${open ?? 'An unknown number of'} issues open (${net > 0 ? 'up' : 'down'} ${Math.abs(net)} on the day: ${opened} opened, ${closed} closed, ${parked} parked); ${landedWeek} items landed in 7 days; code ${code === undefined ? 'size unknown' : `${code.toLocaleString('en-US')} lines`}${codeChange === undefined ? '' : `, ${signed(codeChange)} since ${firstDay}`}.`;
   const numbers: Tile[] = [
     {
       label: 'Issues open',
@@ -91,12 +103,8 @@ export function page(found: Read): string {
     { name: 'Landed', points: days.map((row) => [text(row.day), num(row.landed) ?? 0]) },
   ]);
   const lines = line('Lines of code across all repositories', [{ name: 'Code', points: codeDays }], '', [], false);
-  const latest = found.lines.filter((row) => row.day === lastDay);
-  const earliest = new Map(
-    found.lines.filter((row) => row.day === firstDay).map((row) => [text(row.repo), num(row.code) ?? 0]),
-  );
   const repos = table(
-    ['Repository', 'Code', `Since ${firstDay}`, 'Config', 'Docs'],
+    ['Repository', 'Code', 'Change', 'Since', 'Config', 'Docs'],
     [...latest]
       .sort((a, b) => (num(b.code) ?? 0) - (num(a.code) ?? 0))
       .slice(0, REPOS)
@@ -104,7 +112,8 @@ export function page(found: Read): string {
         cells: [
           text(row.repo),
           (num(row.code) ?? 0).toLocaleString('en-US'),
-          signed((num(row.code) ?? 0) - (earliest.get(text(row.repo)) ?? num(row.code) ?? 0)),
+          signed((num(row.code) ?? 0) - (first.get(text(row.repo))?.code ?? num(row.code) ?? 0)),
+          first.get(text(row.repo))?.day ?? '–',
           (num(row.config) ?? 0).toLocaleString('en-US'),
           (num(row.docs) ?? 0).toLocaleString('en-US'),
         ],
@@ -112,9 +121,9 @@ export function page(found: Read): string {
     'No line counts.',
   );
   const oldest = table(
-    ['Issue', 'Title', 'Days open'],
+    ['Issue', 'Days open', 'Title'],
     list(metrics.oldest_ten).map((row) => ({
-      cells: [issueLink(row), text(row.title), String(Math.round(num(row.age_days) ?? 0))],
+      cells: [issueLink(row), String(Math.round(num(row.age_days) ?? 0)), text(row.title)],
     })),
     'No issue scan.',
   );

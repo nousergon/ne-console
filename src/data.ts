@@ -137,7 +137,7 @@ export function page(found: Read, components: string, now: Date): string {
   const missed = table(
     ['Feed', 'What the board found'],
     late.map((feed) => ({
-      cells: [`${feed.id} ${feed.name}`, feed.detail.split(' — ')[0] ?? ''],
+      cells: [`${feed.id} ${feed.name}`, feed.detail.split(/ — |\. (?=[A-Z])/)[0] ?? ''],
       tone: 'bad' as const,
     })),
     'Every feed ran when due.',
