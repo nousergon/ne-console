@@ -1,0 +1,443 @@
+{
+  "uid": "router",
+  "title": "Router",
+  "tags": ["org"],
+  "schemaVersion": 41,
+  "editable": false,
+  "refresh": "",
+  "description": "LLM calls per day through the router and the traces, by purpose and model: failures, tokens, latency and spend. Spend counts proven costs only, so it is a floor.",
+  "time": {
+    "from": "now-30d",
+    "to": "now"
+  },
+  "timepicker": {
+    "refresh_intervals": []
+  },
+  "templating": {
+    "list": []
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Latest day",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT (SELECT max(day) FROM console.llm_usage_day WHERE source = 'ALL')::text || CASE WHEN (SELECT state FROM console.llm_usage_day WHERE source = 'ALL' AND day = (SELECT max(day) FROM console.llm_usage_day WHERE source = 'ALL')) = 'partial' THEN ' (partial)' ELSE '' END AS day",
+          "format": "table",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "unknown",
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "/.*/"
+        },
+        "colorMode": "none"
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Calls",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 4,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT calls FROM console.llm_usage_day WHERE source = 'ALL' AND day = (SELECT max(day) FROM console.llm_usage_day WHERE source = 'ALL')",
+          "format": "table",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "unknown",
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "/.*/"
+        },
+        "colorMode": "none"
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Failed",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 8,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT round(100.0 * calls_failed / nullif(calls, 0), 1) FROM console.llm_usage_day WHERE source = 'ALL' AND day = (SELECT max(day) FROM console.llm_usage_day WHERE source = 'ALL')",
+          "format": "table",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "unknown",
+          "unit": "percent"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "/.*/"
+        },
+        "colorMode": "none"
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Spend, at least",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 12,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT spend_usd FROM console.llm_usage_day WHERE source = 'ALL' AND day = (SELECT max(day) FROM console.llm_usage_day WHERE source = 'ALL')",
+          "format": "table",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "unknown",
+          "unit": "currencyUSD",
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "/.*/"
+        },
+        "colorMode": "none"
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Calls with no proven cost",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 16,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT calls_unpriced FROM console.llm_usage_day WHERE source = 'ALL' AND day = (SELECT max(day) FROM console.llm_usage_day WHERE source = 'ALL')",
+          "format": "table",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "unknown",
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "/.*/"
+        },
+        "colorMode": "none"
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Latency p95",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 20,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT latency_ms_p95 FROM console.llm_usage_day WHERE source = 'ALL' AND day = (SELECT max(day) FROM console.llm_usage_day WHERE source = 'ALL')",
+          "format": "table",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "unknown",
+          "unit": "ms",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "/.*/"
+        },
+        "colorMode": "none"
+      }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Calls per day, by source",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT day::timestamp AS time, source AS metric, calls AS value FROM console.llm_usage_day\nWHERE source <> 'ALL' AND category = 'ALL' AND model = 'ALL' AND $__timeFilter(day::timestamp) ORDER BY 1",
+          "format": "time_series",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "no calls recorded",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "stacking": {
+              "mode": "normal"
+            },
+            "lineWidth": 1,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "interval": "1d"
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Spend per day, by purpose (at least)",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT day::timestamp AS time, category AS metric, sum(spend_usd) AS value FROM console.llm_usage_day\nWHERE source <> 'ALL' AND category <> 'ALL' AND $__timeFilter(day::timestamp) GROUP BY 1, 2 ORDER BY 1",
+          "format": "time_series",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "no spend recorded",
+          "unit": "currencyUSD",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "stacking": {
+              "mode": "normal"
+            },
+            "lineWidth": 1,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "interval": "1d"
+    },
+    {
+      "id": 9,
+      "type": "table",
+      "title": "Latest day by purpose and model",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "gridPos": {
+        "h": 12,
+        "w": 24,
+        "x": 0,
+        "y": 12
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT source, category AS purpose, model, calls, calls_failed AS failed, calls_unpriced AS no_proven_cost,\n  input_tokens, output_tokens, round(100.0 * cached_tokens / nullif(input_tokens, 0), 1) AS cached_pct,\n  latency_ms_p95, spend_usd\nFROM console.llm_usage_day WHERE source <> 'ALL' AND category <> 'ALL' AND day = (SELECT max(day) FROM console.llm_usage_day WHERE source = 'ALL')\nORDER BY spend_usd DESC NULLS LAST, calls DESC",
+          "format": "table",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "no calls recorded"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "spend_usd"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "latency_ms_p95"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ms"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true
+      }
+    }
+  ]
+}
