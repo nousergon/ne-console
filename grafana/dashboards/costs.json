@@ -5,7 +5,7 @@
   "schemaVersion": 41,
   "editable": false,
   "refresh": "",
-  "description": "Each cost line's month to date, budget and forecast, from the cost ledger.",
+  "description": "Each cost line this month against its budget, with the cost ledger's own verdict, and each model plan's weekly usage against its backstop.",
   "time": {
     "from": "now/M",
     "to": "now"
@@ -20,14 +20,14 @@
     {
       "id": 1,
       "type": "stat",
-      "title": "Month to date",
+      "title": "Verdict, all services",
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "console"
       },
       "gridPos": {
         "h": 4,
-        "w": 8,
+        "w": 5,
         "x": 0,
         "y": 0
       },
@@ -37,7 +37,7 @@
             "type": "grafana-postgresql-datasource",
             "uid": "console"
           },
-          "rawSql": "SELECT sum(mtd_usd) FROM console.cost_day WHERE line_id NOT IN ('total', 'aws-subtotal') AND day = (SELECT max(day) FROM console.cost_day)",
+          "rawSql": "SELECT verdict_label FROM console.cost_lines WHERE line_id = 'total'",
           "format": "table",
           "editorMode": "code",
           "refId": "A"
@@ -46,7 +46,7 @@
       "fieldConfig": {
         "defaults": {
           "noValue": "unknown",
-          "unit": "currencyUSD",
+          "unit": "none",
           "decimals": 0
         },
         "overrides": []
@@ -62,15 +62,15 @@
     {
       "id": 2,
       "type": "stat",
-      "title": "Monthly budget",
+      "title": "Paid this month",
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "console"
       },
       "gridPos": {
         "h": 4,
-        "w": 8,
-        "x": 8,
+        "w": 4,
+        "x": 5,
         "y": 0
       },
       "targets": [
@@ -79,7 +79,7 @@
             "type": "grafana-postgresql-datasource",
             "uid": "console"
           },
-          "rawSql": "SELECT sum(budget_usd) FROM console.cost_day WHERE line_id NOT IN ('total', 'aws-subtotal') AND day = (SELECT max(day) FROM console.cost_day)",
+          "rawSql": "SELECT mtd_usd - coalesce(credit_usd, 0) FROM console.cost_lines WHERE line_id = 'total'",
           "format": "table",
           "editorMode": "code",
           "refId": "A"
@@ -104,15 +104,15 @@
     {
       "id": 3,
       "type": "stat",
-      "title": "Forecast, end of month",
+      "title": "Monthly budget",
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "console"
       },
       "gridPos": {
         "h": 4,
-        "w": 8,
-        "x": 16,
+        "w": 4,
+        "x": 9,
         "y": 0
       },
       "targets": [
@@ -121,7 +121,49 @@
             "type": "grafana-postgresql-datasource",
             "uid": "console"
           },
-          "rawSql": "SELECT sum(coalesce(paid_forecast_usd, forecast_usd)) FROM console.cost_day WHERE line_id NOT IN ('total', 'aws-subtotal') AND day = (SELECT max(day) FROM console.cost_day) HAVING count(coalesce(paid_forecast_usd, forecast_usd)) > 0",
+          "rawSql": "SELECT budget_usd FROM console.cost_lines WHERE line_id = 'total'",
+          "format": "table",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "unknown",
+          "unit": "currencyUSD",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "/.*/"
+        },
+        "colorMode": "none"
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Paid forecast, end of month",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 13,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT paid_forecast_usd FROM console.cost_lines WHERE line_id = 'total'",
           "format": "table",
           "editorMode": "code",
           "refId": "A"
@@ -145,14 +187,98 @@
     },
     {
       "id": 5,
-      "type": "timeseries",
-      "title": "Month to date, by provider",
+      "type": "stat",
+      "title": "Credits used",
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "console"
       },
       "gridPos": {
-        "h": 8,
+        "h": 4,
+        "w": 4,
+        "x": 17,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT credit_usd FROM console.cost_lines WHERE line_id = 'total'",
+          "format": "table",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "none",
+          "unit": "currencyUSD",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "/.*/"
+        },
+        "colorMode": "none"
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Can this page be trusted?",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 21,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT status || CASE WHEN jsonb_array_length(conditions) > 0 THEN ' (' || jsonb_array_length(conditions) || ' conditions)' ELSE '' END FROM console.cost_health ORDER BY checked_at DESC LIMIT 1",
+          "format": "table",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "unknown",
+          "unit": "none",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "/.*/"
+        },
+        "colorMode": "none"
+      }
+    },
+    {
+      "id": 7,
+      "type": "table",
+      "title": "Every cost line, worst first",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "gridPos": {
+        "h": 13,
         "w": 24,
         "x": 0,
         "y": 4
@@ -163,7 +289,60 @@
             "type": "grafana-postgresql-datasource",
             "uid": "console"
           },
-          "rawSql": "SELECT day::timestamp AS time, provider AS metric, sum(mtd_usd) AS value FROM console.cost_day\nWHERE line_id NOT IN ('total', 'aws-subtotal') AND $__timeFilter(day::timestamp) GROUP BY 1, 2 ORDER BY 1",
+          "rawSql": "SELECT label AS line, provider, verdict_label AS verdict, budget_usd AS budget,\n  mtd_usd - coalesce(credit_usd, 0) AS paid_to_date, credit_usd AS credit, mtd_usd AS gross_to_date,\n  paid_forecast_usd AS paid_forecast, note, as_of\nFROM console.cost_lines WHERE line_id NOT IN ('total', 'aws-subtotal')\nORDER BY CASE verdict WHEN 'over now' THEN 0 WHEN 'going over' THEN 1 WHEN 'stale' THEN 2 WHEN 'unknown' THEN 3 WHEN 'no budget' THEN 4\n  WHEN 'too early' THEN 5 WHEN 'uncapped trial' THEN 6 ELSE 7 END, mtd_usd DESC NULLS LAST",
+          "format": "table",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "no cost lines yet"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "budget|paid_to_date|credit|gross_to_date|paid_forecast"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true
+      }
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Gross month to date, by provider",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 17
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT day::timestamp AS time, provider AS metric, sum(mtd_usd) AS value FROM console.cost_day\nWHERE $__timeFilter(day::timestamp) GROUP BY 1, 2 ORDER BY 1",
           "format": "time_series",
           "editorMode": "code",
           "refId": "A"
@@ -187,9 +366,8 @@
       },
       "options": {
         "legend": {
-          "displayMode": "table",
-          "placement": "right",
-          "calcs": ["lastNotNull"]
+          "displayMode": "list",
+          "placement": "bottom"
         },
         "tooltip": {
           "mode": "multi",
@@ -199,18 +377,18 @@
       "interval": "1d"
     },
     {
-      "id": 6,
-      "type": "table",
-      "title": "Every cost line on the latest day",
+      "id": 9,
+      "type": "timeseries",
+      "title": "Model plans: weekly usage reached against the backstop",
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "console"
       },
       "gridPos": {
-        "h": 14,
-        "w": 24,
-        "x": 0,
-        "y": 12
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 17
       },
       "targets": [
         {
@@ -218,37 +396,66 @@
             "type": "grafana-postgresql-datasource",
             "uid": "console"
           },
-          "rawSql": "SELECT label AS line, provider, budget_usd AS budget, mtd_usd AS month_to_date,\n  coalesce(paid_forecast_usd, forecast_usd) AS forecast, credit_usd AS credit, data_through\nFROM console.cost_day WHERE line_id NOT IN ('total', 'aws-subtotal') AND day = (SELECT max(day) FROM console.cost_day)\nORDER BY mtd_usd / nullif(budget_usd, 0) DESC NULLS LAST, mtd_usd DESC NULLS LAST",
-          "format": "table",
+          "rawSql": "SELECT hour AS time, model AS metric, meter_pct AS value FROM console.usage_hour WHERE $__timeFilter(hour)\nUNION ALL SELECT hour, model || ' backstop', backstop_pct FROM console.usage_hour WHERE $__timeFilter(hour) ORDER BY 1",
+          "format": "time_series",
           "editorMode": "code",
           "refId": "A"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "noValue": "no cost lines yet"
+          "noValue": "no reading yet",
+          "unit": "percent",
+          "min": 0,
+          "max": 100,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "showPoints": "never",
+            "spanNulls": false
+          }
         },
         "overrides": [
           {
             "matcher": {
               "id": "byRegexp",
-              "options": "budget|month_to_date|forecast|credit"
+              "options": ".* backstop"
             },
             "properties": [
               {
-                "id": "unit",
-                "value": "currencyUSD"
-              },
-              {
-                "id": "decimals",
-                "value": 2
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [6, 4]
+                }
               }
             ]
           }
         ]
       },
       "options": {
-        "showHeader": true
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 10,
+      "type": "text",
+      "title": "Reading these figures",
+      "gridPos": {
+        "h": 3,
+        "w": 24,
+        "x": 0,
+        "y": 25
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "Verdicts and notes are the cost ledger's own, and they grade **paid** spend: gross month to date less credits. The chart shows gross spend. Until the ledger's cutover these figures come from its shadow run. Empty means unknown, never zero."
       }
     }
   ]
