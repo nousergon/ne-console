@@ -1,0 +1,62 @@
+/**
+ * The parts every page is built from, so pages look alike: the verdict line, a row of numbers, a table, and a
+ * missing-data line. Every value goes through `html`.
+ */
+import { html } from './page.ts';
+
+export type Tone = 'good' | 'bad' | 'unknown' | 'plain';
+const TONE: Record<Tone, string> = { good: '#d7f5dd', bad: '#fdd8d8', unknown: '#fde9c8', plain: '#f3f4f6' };
+
+/** The page's first line: what a reader who stops here must know. */
+export const verdict = (text: string, tone: Tone): string =>
+  `<p class="verdict" style="background:${TONE[tone]}">${html(text)}</p>`;
+
+export type Tile = { label: string; value: string; note?: string; tone?: Tone };
+/** Three to five numbers, each with what it is compared to in its note. */
+export const tiles = (found: Tile[]): string =>
+  `<div class="tiles">${found
+    .map(
+      (tile) =>
+        `<div class="tile" style="background:${TONE[tile.tone ?? 'plain']}"><b>${html(tile.value)}</b><span>${html(tile.label)}</span>${tile.note ? `<small>${html(tile.note)}</small>` : ''}</div>`,
+    )
+    .join('')}</div>`;
+
+/** A cell: text, or text that links to an outside page. Only https links are kept, so a record can't plant a script. */
+export type Cell = string | { text: string; href: string };
+export const cell = (value: Cell): string =>
+  typeof value === 'string'
+    ? html(value)
+    : /^https:\/\//.test(value.href)
+      ? `<a href="${html(value.href)}" rel="noreferrer">${html(value.text)}</a>`
+      : html(value.text);
+
+/** A table; a row's tone colours its first cell. */
+export function table(heads: string[], rows: { cells: Cell[]; tone?: Tone }[], empty: string): string {
+  if (rows.length === 0) return `<p>${html(empty)}</p>`;
+  const body = rows
+    .map(
+      (row) =>
+        `<tr>${row.cells
+          .map((value, index) =>
+            index === 0 && row.tone
+              ? `<td style="background:${TONE[row.tone]}">${cell(value)}</td>`
+              : `<td>${cell(value)}</td>`,
+          )
+          .join('')}</tr>`,
+    )
+    .join('');
+  return `<table><thead><tr>${heads.map((head) => `<th>${html(head)}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table>`;
+}
+
+export const heading = (text: string): string => `<h2>${html(text)}</h2>`;
+
+/** Numbers as people read them. */
+export const pct = (value: number | null | undefined, signed = false): string =>
+  typeof value === 'number' && Number.isFinite(value) ? `${signed && value > 0 ? '+' : ''}${value.toFixed(1)}%` : '–';
+export const usd = (value: number | null | undefined): string => {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '–';
+  const whole = Math.round(value);
+  return `${whole < 0 ? '-' : ''}$${Math.abs(whole).toLocaleString('en-US')}`;
+};
+export const day = (at: Date): string => at.toISOString().slice(0, 10);
+export const minute = (at: Date): string => at.toISOString().replace('T', ' ').slice(0, 16);

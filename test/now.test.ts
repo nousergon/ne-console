@@ -86,18 +86,8 @@ test('an unreadable or stale source reads Unknown or Not responding, never Idle'
   );
 });
 
-test('the open page refreshes its table from the shell, not from Grafana', async () => {
-  const asked: string[] = [];
-  const server = serve(
-    'http://unused',
-    () => {},
-    (request) => async (path) => {
-      asked.push(`${request.url} ${path}`);
-      return path.startsWith('/api/ds/query') ? { results: { A: { frames: [{ data: { values: [[]] } }] } } } : [];
-    },
-    '',
-    { s3: store({}), sources: { praxisRuns: 'r/' } },
-  );
+test('an own page refresh answers from the records, and an inherited name is no page', async () => {
+  const server = serve(() => {}, '', { s3: store({}), sources: { praxisRuns: 'r/' } });
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   const { port } = server.address() as AddressInfo;
   const answer = await fetch(`http://127.0.0.1:${port}/own/home`);
@@ -106,7 +96,6 @@ test('the open page refreshes its table from the shell, not from Grafana', async
   assert.equal(inherited.status, 404);
   assert.equal(answer.status, 200);
   assert.match(await answer.text(), /Unknown/);
-  assert.deepEqual(asked, []);
 });
 
 test('a run that ended after midnight is not shown working from its record of the day before', async () => {
