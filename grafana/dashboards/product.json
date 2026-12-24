@@ -1,509 +1,499 @@
 {
- "uid": "product",
- "title": "Product",
- "tags": [],
- "schemaVersion": 41,
- "editable": false,
- "refresh": "",
- "time": {
-  "from": "now-14d",
-  "to": "now"
- },
- "timepicker": {
-  "refresh_intervals": []
- },
- "templating": {
-  "list": [
-   {
-    "name": "product",
-    "label": "Product",
-    "type": "query",
-    "datasource": {
-     "type": "grafana-postgresql-datasource",
-     "uid": "console"
-    },
-    "query": "SELECT DISTINCT product FROM console.component ORDER BY 1",
-    "refresh": 1,
-    "current": {}
-   }
-  ]
- },
- "panels": [
-  {
-   "type": "stat",
-   "title": "Components",
-   "datasource": {
-    "type": "grafana-postgresql-datasource",
-    "uid": "console"
-   },
-   "targets": [
-    {
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "console"
-     },
-     "rawSql": "SELECT count(*) FROM console.component_now WHERE product = '${product}'",
-     "format": "table",
-     "editorMode": "code",
-     "refId": "A"
-    }
-   ],
-   "gridPos": {
-    "h": 4,
-    "w": 4,
-    "x": 0,
-    "y": 0
-   },
-   "fieldConfig": {
-    "defaults": {
-     "noValue": "unknown"
-    },
-    "overrides": []
-   },
-   "options": {
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ],
-     "fields": ""
-    },
-    "textMode": "value",
-    "colorMode": "none",
-    "graphMode": "none"
-   },
-   "id": 1
+  "uid": "product",
+  "title": "Product",
+  "tags": [],
+  "schemaVersion": 41,
+  "editable": false,
+  "refresh": "",
+  "time": {
+    "from": "now-14d",
+    "to": "now"
   },
-  {
-   "type": "stat",
-   "title": "Working (ok)",
-   "datasource": {
-    "type": "grafana-postgresql-datasource",
-    "uid": "console"
-   },
-   "targets": [
-    {
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "console"
-     },
-     "rawSql": "SELECT count(*) FROM console.component_now WHERE product = '${product}' AND state = 'ok'",
-     "format": "table",
-     "editorMode": "code",
-     "refId": "A"
-    }
-   ],
-   "gridPos": {
-    "h": 4,
-    "w": 5,
-    "x": 4,
-    "y": 0
-   },
-   "fieldConfig": {
-    "defaults": {
-     "noValue": "unknown"
-    },
-    "overrides": []
-   },
-   "options": {
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ],
-     "fields": ""
-    },
-    "textMode": "value",
-    "colorMode": "none",
-    "graphMode": "none"
-   },
-   "id": 2
+  "timepicker": {
+    "refresh_intervals": []
   },
-  {
-   "type": "stat",
-   "title": "Needs attention",
-   "datasource": {
-    "type": "grafana-postgresql-datasource",
-    "uid": "console"
-   },
-   "targets": [
-    {
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "console"
-     },
-     "rawSql": "SELECT count(*) FROM console.component_now WHERE product = '${product}' AND state IN ('attention', 'error', 'stale')",
-     "format": "table",
-     "editorMode": "code",
-     "refId": "A"
-    }
-   ],
-   "gridPos": {
-    "h": 4,
-    "w": 5,
-    "x": 9,
-    "y": 0
-   },
-   "fieldConfig": {
-    "defaults": {
-     "noValue": "unknown"
-    },
-    "overrides": []
-   },
-   "options": {
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ],
-     "fields": ""
-    },
-    "textMode": "value",
-    "colorMode": "none",
-    "graphMode": "none"
-   },
-   "id": 3
-  },
-  {
-   "type": "stat",
-   "title": "Unknown (no fresh result)",
-   "datasource": {
-    "type": "grafana-postgresql-datasource",
-    "uid": "console"
-   },
-   "targets": [
-    {
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "console"
-     },
-     "rawSql": "SELECT count(*) FROM console.component_now WHERE product = '${product}' AND state = 'unknown'",
-     "format": "table",
-     "editorMode": "code",
-     "refId": "A"
-    }
-   ],
-   "gridPos": {
-    "h": 4,
-    "w": 5,
-    "x": 14,
-    "y": 0
-   },
-   "fieldConfig": {
-    "defaults": {
-     "noValue": "unknown"
-    },
-    "overrides": []
-   },
-   "options": {
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ],
-     "fields": ""
-    },
-    "textMode": "value",
-    "colorMode": "none",
-    "graphMode": "none"
-   },
-   "id": 4
-  },
-  {
-   "type": "stat",
-   "title": "Run success, 7 days",
-   "datasource": {
-    "type": "grafana-postgresql-datasource",
-    "uid": "console"
-   },
-   "targets": [
-    {
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "console"
-     },
-     "rawSql": "SELECT round(100.0 * sum(ok_runs) / nullif(sum(runs), 0), 1) AS pct\nFROM console.run_success_7d WHERE product = '${product}'",
-     "format": "table",
-     "editorMode": "code",
-     "refId": "A"
-    }
-   ],
-   "gridPos": {
-    "h": 4,
-    "w": 5,
-    "x": 19,
-    "y": 0
-   },
-   "fieldConfig": {
-    "defaults": {
-     "unit": "percent",
-     "noValue": "unknown"
-    },
-    "overrides": []
-   },
-   "options": {
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ],
-     "fields": ""
-    },
-    "textMode": "value",
-    "colorMode": "none",
-    "graphMode": "none"
-   },
-   "id": 5
-  },
-  {
-   "type": "row",
-   "title": "1. Working now",
-   "collapsed": false,
-   "gridPos": {
-    "h": 1,
-    "w": 24,
-    "x": 0,
-    "y": 4
-   },
-   "panels": [],
-   "id": 6
-  },
-  {
-   "type": "table",
-   "title": "",
-   "datasource": {
-    "type": "grafana-postgresql-datasource",
-    "uid": "console"
-   },
-   "targets": [
-    {
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "console"
-     },
-     "rawSql": "SELECT component_id AS component, state, ran_at AS last_result, summary\nFROM console.component_now WHERE product = '${product}' ORDER BY CASE state WHEN 'error' THEN 0 WHEN 'stale' THEN 1 WHEN 'attention' THEN 2 WHEN 'unknown' THEN 3 ELSE 4 END, component_id",
-     "format": "table",
-     "editorMode": "code",
-     "refId": "A"
-    }
-   ],
-   "gridPos": {
-    "h": 9,
-    "w": 24,
-    "x": 0,
-    "y": 5
-   },
-   "fieldConfig": {
-    "defaults": {
-     "noValue": "unknown"
-    },
-    "overrides": [
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "state"
-      },
-      "properties": [
-       {
-        "id": "mappings",
-        "value": [
-         {
-          "type": "value",
-          "options": {
-           "ok": {
-            "color": "green",
-            "index": 0
-           },
-           "attention": {
-            "color": "orange",
-            "index": 1
-           },
-           "error": {
-            "color": "red",
-            "index": 2
-           },
-           "stale": {
-            "color": "red",
-            "index": 3
-           },
-           "unknown": {
-            "color": "#8e8e8e",
-            "index": 4
-           }
-          }
-         }
-        ]
-       },
-       {
-        "id": "custom.cellOptions",
-        "value": {
-         "type": "color-background"
-        }
-       }
-      ]
-     }
+  "templating": {
+    "list": [
+      {
+        "name": "product",
+        "label": "Product",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "console"
+        },
+        "query": "SELECT DISTINCT product FROM console.component ORDER BY 1",
+        "refresh": 1,
+        "current": {}
+      }
     ]
-   },
-   "options": {
-    "showHeader": true
-   },
-   "id": 7
   },
-  {
-   "type": "row",
-   "title": "2. What it did",
-   "collapsed": false,
-   "gridPos": {
-    "h": 1,
-    "w": 24,
-    "x": 0,
-    "y": 14
-   },
-   "panels": [],
-   "id": 8
-  },
-  {
-   "type": "timeseries",
-   "title": "Per day",
-   "datasource": {
-    "type": "grafana-postgresql-datasource",
-    "uid": "console"
-   },
-   "gridPos": {
-    "h": 8,
-    "w": 24,
-    "x": 0,
-    "y": 15
-   },
-   "targets": [
+  "panels": [
     {
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "console"
-     },
-     "rawSql": "SELECT day::timestamp AS time, metric, value FROM console.metric_day_product\nWHERE product = '${product}' AND block = 'did' AND subject = '' AND $__timeFilter(day::timestamp) ORDER BY 1",
-     "format": "time_series",
-     "editorMode": "code",
-     "refId": "A"
-    }
-   ],
-   "fieldConfig": {
-    "defaults": {
-     "noValue": "no metric declared",
-     "custom": {
-      "drawStyle": "bars",
-      "fillOpacity": 80,
-      "barAlignment": 0,
-      "lineWidth": 1,
-      "showPoints": "never"
-     }
+      "type": "stat",
+      "title": "Components",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT count(*) FROM console.component_now WHERE product = '${product}'",
+          "format": "table",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 0,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "unknown"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": ""
+        },
+        "textMode": "value",
+        "colorMode": "none",
+        "graphMode": "none"
+      },
+      "id": 1
     },
-    "overrides": []
-   },
-   "options": {
-    "legend": {
-     "displayMode": "list",
-     "placement": "bottom"
-    },
-    "tooltip": {
-     "mode": "multi"
-    }
-   },
-   "interval": "1d",
-   "id": 9
-  },
-  {
-   "type": "row",
-   "title": "3. How well and how fast",
-   "collapsed": false,
-   "gridPos": {
-    "h": 1,
-    "w": 24,
-    "x": 0,
-    "y": 23
-   },
-   "panels": [],
-   "id": 10
-  },
-  {
-   "type": "table",
-   "title": "",
-   "datasource": {
-    "type": "grafana-postgresql-datasource",
-    "uid": "console"
-   },
-   "targets": [
     {
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "console"
-     },
-     "rawSql": "SELECT m.metric, m.unit, m.latest, m.latest_day, m.avg_7d, m.component_id AS component\nFROM console.metric_latest m WHERE m.product = '${product}' AND m.block = 'quality'\nUNION ALL SELECT 'no metric declared', NULL, NULL, NULL, NULL, NULL\nWHERE NOT EXISTS (SELECT 1 FROM console.metric_latest WHERE product = '${product}' AND block = 'quality')\nORDER BY 1",
-     "format": "table",
-     "editorMode": "code",
-     "refId": "A"
-    }
-   ],
-   "gridPos": {
-    "h": 7,
-    "w": 24,
-    "x": 0,
-    "y": 24
-   },
-   "fieldConfig": {
-    "defaults": {
-     "noValue": "unknown"
+      "type": "stat",
+      "title": "Working (ok)",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT count(*) FROM console.component_now WHERE product = '${product}' AND state = 'ok'",
+          "format": "table",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "gridPos": {
+        "h": 4,
+        "w": 5,
+        "x": 4,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "unknown"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": ""
+        },
+        "textMode": "value",
+        "colorMode": "none",
+        "graphMode": "none"
+      },
+      "id": 2
     },
-    "overrides": []
-   },
-   "options": {
-    "showHeader": true
-   },
-   "id": 11
-  },
-  {
-   "type": "row",
-   "title": "4. Cost",
-   "collapsed": false,
-   "gridPos": {
-    "h": 1,
-    "w": 24,
-    "x": 0,
-    "y": 31
-   },
-   "panels": [],
-   "id": 12
-  },
-  {
-   "type": "table",
-   "title": "",
-   "datasource": {
-    "type": "grafana-postgresql-datasource",
-    "uid": "console"
-   },
-   "targets": [
     {
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "console"
-     },
-     "rawSql": "SELECT m.metric, m.unit, m.latest, m.latest_day, m.avg_7d, m.component_id AS component\nFROM console.metric_latest m WHERE m.product = '${product}' AND m.block = 'cost'\nUNION ALL SELECT 'no metric declared', NULL, NULL, NULL, NULL, NULL\nWHERE NOT EXISTS (SELECT 1 FROM console.metric_latest WHERE product = '${product}' AND block = 'cost')\nORDER BY 1",
-     "format": "table",
-     "editorMode": "code",
-     "refId": "A"
-    }
-   ],
-   "gridPos": {
-    "h": 7,
-    "w": 24,
-    "x": 0,
-    "y": 32
-   },
-   "fieldConfig": {
-    "defaults": {
-     "noValue": "unknown"
+      "type": "stat",
+      "title": "Needs attention",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT count(*) FROM console.component_now WHERE product = '${product}' AND state IN ('attention', 'error', 'stale')",
+          "format": "table",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "gridPos": {
+        "h": 4,
+        "w": 5,
+        "x": 9,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "unknown"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": ""
+        },
+        "textMode": "value",
+        "colorMode": "none",
+        "graphMode": "none"
+      },
+      "id": 3
     },
-    "overrides": []
-   },
-   "options": {
-    "showHeader": true
-   },
-   "id": 13
-  }
- ]
+    {
+      "type": "stat",
+      "title": "Unknown (no fresh result)",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT count(*) FROM console.component_now WHERE product = '${product}' AND state = 'unknown'",
+          "format": "table",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "gridPos": {
+        "h": 4,
+        "w": 5,
+        "x": 14,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "unknown"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": ""
+        },
+        "textMode": "value",
+        "colorMode": "none",
+        "graphMode": "none"
+      },
+      "id": 4
+    },
+    {
+      "type": "stat",
+      "title": "Run success, 7 days",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT round(100.0 * sum(ok_runs) / nullif(sum(runs), 0), 1) AS pct\nFROM console.run_success_7d WHERE product = '${product}'",
+          "format": "table",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "gridPos": {
+        "h": 4,
+        "w": 5,
+        "x": 19,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "noValue": "unknown"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": ""
+        },
+        "textMode": "value",
+        "colorMode": "none",
+        "graphMode": "none"
+      },
+      "id": 5
+    },
+    {
+      "type": "row",
+      "title": "1. Working now",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 4
+      },
+      "panels": [],
+      "id": 6
+    },
+    {
+      "type": "table",
+      "title": "",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT component_id AS component, state, ran_at AS last_result, summary\nFROM console.component_now WHERE product = '${product}' ORDER BY CASE state WHEN 'error' THEN 0 WHEN 'stale' THEN 1 WHEN 'attention' THEN 2 WHEN 'unknown' THEN 3 ELSE 4 END, component_id",
+          "format": "table",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 5
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "unknown"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "state"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "ok": {
+                        "color": "green",
+                        "index": 0
+                      },
+                      "attention": {
+                        "color": "orange",
+                        "index": 1
+                      },
+                      "error": {
+                        "color": "red",
+                        "index": 2
+                      },
+                      "stale": {
+                        "color": "red",
+                        "index": 3
+                      },
+                      "unknown": {
+                        "color": "#8e8e8e",
+                        "index": 4
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true
+      },
+      "id": 7
+    },
+    {
+      "type": "row",
+      "title": "2. What it did",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 14
+      },
+      "panels": [],
+      "id": 8
+    },
+    {
+      "type": "timeseries",
+      "title": "Per day",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 15
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT day::timestamp AS time, metric, value FROM console.metric_day_product\nWHERE product = '${product}' AND block = 'did' AND subject = '' AND $__timeFilter(day::timestamp) ORDER BY 1",
+          "format": "time_series",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "no metric declared",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "barAlignment": 0,
+            "lineWidth": 1,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "interval": "1d",
+      "id": 9
+    },
+    {
+      "type": "row",
+      "title": "3. How well and how fast",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 23
+      },
+      "panels": [],
+      "id": 10
+    },
+    {
+      "type": "table",
+      "title": "",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT m.metric, m.unit, m.latest, m.latest_day, m.avg_7d, m.component_id AS component\nFROM console.metric_latest m WHERE m.product = '${product}' AND m.block = 'quality'\nUNION ALL SELECT 'no metric declared', NULL, NULL, NULL, NULL, NULL\nWHERE NOT EXISTS (SELECT 1 FROM console.metric_latest WHERE product = '${product}' AND block = 'quality')\nORDER BY 1",
+          "format": "table",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "gridPos": {
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 24
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "unknown"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
+      },
+      "id": 11
+    },
+    {
+      "type": "row",
+      "title": "4. Cost",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 31
+      },
+      "panels": [],
+      "id": 12
+    },
+    {
+      "type": "table",
+      "title": "",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT m.metric, m.unit, m.latest, m.latest_day, m.avg_7d, m.component_id AS component\nFROM console.metric_latest m WHERE m.product = '${product}' AND m.block = 'cost'\nUNION ALL SELECT 'no metric declared', NULL, NULL, NULL, NULL, NULL\nWHERE NOT EXISTS (SELECT 1 FROM console.metric_latest WHERE product = '${product}' AND block = 'cost')\nORDER BY 1",
+          "format": "table",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "gridPos": {
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 32
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "unknown"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
+      },
+      "id": 13
+    }
+  ]
 }

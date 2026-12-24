@@ -1,103 +1,101 @@
 {
- "uid": "code",
- "title": "Code",
- "tags": [
-  "org"
- ],
- "schemaVersion": 41,
- "editable": false,
- "refresh": "",
- "time": {
-  "from": "now-14d",
-  "to": "now"
- },
- "timepicker": {
-  "refresh_intervals": []
- },
- "templating": {
-  "list": []
- },
- "panels": [
-  {
-   "type": "table",
-   "title": "Lines per repository, fastest growing first",
-   "datasource": {
-    "type": "grafana-postgresql-datasource",
-    "uid": "console"
-   },
-   "targets": [
+  "uid": "code",
+  "title": "Code",
+  "tags": ["org"],
+  "schemaVersion": 41,
+  "editable": false,
+  "refresh": "",
+  "time": {
+    "from": "now-14d",
+    "to": "now"
+  },
+  "timepicker": {
+    "refresh_intervals": []
+  },
+  "templating": {
+    "list": []
+  },
+  "panels": [
     {
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "console"
-     },
-     "rawSql": "SELECT repo, lines, change_1d, change_7d, change_30d, snapshot_day,\n  CASE WHEN stale THEN 'stale' ELSE 'ok' END AS state\nFROM repo_lines_page ORDER BY change_7d DESC NULLS LAST, change_1d DESC NULLS LAST, repo",
-     "format": "table",
-     "editorMode": "code",
-     "refId": "A"
-    }
-   ],
-   "gridPos": {
-    "h": 20,
-    "w": 24,
-    "x": 0,
-    "y": 0
-   },
-   "fieldConfig": {
-    "defaults": {
-     "noValue": "unknown"
-    },
-    "overrides": [
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "state"
+      "type": "table",
+      "title": "Lines per repository, fastest growing first",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
       },
-      "properties": [
-       {
-        "id": "mappings",
-        "value": [
-         {
-          "type": "value",
-          "options": {
-           "ok": {
-            "color": "green",
-            "index": 0
-           },
-           "attention": {
-            "color": "orange",
-            "index": 1
-           },
-           "error": {
-            "color": "red",
-            "index": 2
-           },
-           "stale": {
-            "color": "red",
-            "index": 3
-           },
-           "unknown": {
-            "color": "#8e8e8e",
-            "index": 4
-           }
-          }
-         }
-        ]
-       },
-       {
-        "id": "custom.cellOptions",
-        "value": {
-         "type": "color-background"
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT repo, lines, change_1d, change_7d, change_30d, snapshot_day,\n  CASE WHEN stale THEN 'stale' ELSE 'ok' END AS state\nFROM repo_lines_page ORDER BY change_7d DESC NULLS LAST, change_1d DESC NULLS LAST, repo",
+          "format": "table",
+          "editorMode": "code",
+          "refId": "A"
         }
-       }
-      ]
-     }
-    ]
-   },
-   "options": {
-    "showHeader": true
-   },
-   "id": 1
-  }
- ]
+      ],
+      "gridPos": {
+        "h": 20,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "unknown"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "state"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "ok": {
+                        "color": "green",
+                        "index": 0
+                      },
+                      "attention": {
+                        "color": "orange",
+                        "index": 1
+                      },
+                      "error": {
+                        "color": "red",
+                        "index": 2
+                      },
+                      "stale": {
+                        "color": "red",
+                        "index": 3
+                      },
+                      "unknown": {
+                        "color": "#8e8e8e",
+                        "index": 4
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true
+      },
+      "id": 1
+    }
+  ]
 }

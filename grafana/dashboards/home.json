@@ -1,56 +1,56 @@
 {
- "uid": "home",
- "title": "Home",
- "tags": [],
- "schemaVersion": 41,
- "editable": false,
- "refresh": "",
- "time": {
-  "from": "now-14d",
-  "to": "now"
- },
- "timepicker": {
-  "refresh_intervals": []
- },
- "templating": {
-  "list": []
- },
- "panels": [
-  {
-   "type": "table",
-   "title": "Every product: is it working?",
-   "datasource": {
-    "type": "grafana-postgresql-datasource",
-    "uid": "console"
-   },
-   "targets": [
+  "uid": "home",
+  "title": "Home",
+  "tags": [],
+  "schemaVersion": 41,
+  "editable": false,
+  "refresh": "",
+  "time": {
+    "from": "now-14d",
+    "to": "now"
+  },
+  "timepicker": {
+    "refresh_intervals": []
+  },
+  "templating": {
+    "list": []
+  },
+  "panels": [
     {
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "console"
-     },
-     "rawSql": "SELECT product, count(*) AS components,\n  count(*) FILTER (WHERE state = 'ok') AS ok,\n  count(*) FILTER (WHERE state IN ('attention', 'error', 'stale')) AS needs_attention,\n  count(*) FILTER (WHERE state = 'unknown') AS unknown,\n  min(state_rank) AS worst\nFROM (SELECT product, state, CASE state WHEN 'error' THEN 0 WHEN 'stale' THEN 1 WHEN 'attention' THEN 2 WHEN 'unknown' THEN 3 ELSE 4 END AS state_rank FROM console.component_now) s\nGROUP BY product ORDER BY worst, product",
-     "format": "table",
-     "editorMode": "code",
-     "refId": "A"
+      "type": "table",
+      "title": "Every product: is it working?",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT product, count(*) AS components,\n  count(*) FILTER (WHERE state = 'ok') AS ok,\n  count(*) FILTER (WHERE state IN ('attention', 'error', 'stale')) AS needs_attention,\n  count(*) FILTER (WHERE state = 'unknown') AS unknown,\n  min(state_rank) AS worst\nFROM (SELECT product, state, CASE state WHEN 'error' THEN 0 WHEN 'stale' THEN 1 WHEN 'attention' THEN 2 WHEN 'unknown' THEN 3 ELSE 4 END AS state_rank FROM console.component_now) s\nGROUP BY product ORDER BY worst, product",
+          "format": "table",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "gridPos": {
+        "h": 14,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "unknown"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
+      },
+      "id": 1
     }
-   ],
-   "gridPos": {
-    "h": 14,
-    "w": 24,
-    "x": 0,
-    "y": 0
-   },
-   "fieldConfig": {
-    "defaults": {
-     "noValue": "unknown"
-    },
-    "overrides": []
-   },
-   "options": {
-    "showHeader": true
-   },
-   "id": 1
-  }
- ]
+  ]
 }
