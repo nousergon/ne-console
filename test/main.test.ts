@@ -26,11 +26,11 @@ test('names cannot inject markup into the page', () => {
 
 test('under a base path the menu links, the frame and the redirect keep the base', async () => {
   const { server, url } = await started('/next');
-  const page = await (await fetch(`${url}/next/p/costs`)).text();
+  const page = await (await fetch(`${url}/next/p/delivery`)).text();
   const root = await fetch(`${url}/next/`, { redirect: 'manual' });
   server.close();
   assert.match(page, /href="\/next\/p\/home"/);
-  assert.match(page, /src="\/next\/grafana\/d\/costs\?/);
+  assert.match(page, /src="\/next\/grafana\/d\/code-size\?/);
   assert.equal(root.headers.get('location'), '/next/p/home');
 });
 

@@ -1,0 +1,129 @@
+/**
+ * Costs: will the month end inside its budget, which lines are over, how much of each subscription's week is used,
+ * and how many paid CI minutes today will take. Reads the cost ledger's table and the same-day Actions pace record.
+ */
+import { type Tile, type Tone, table, tiles, usd, verdict } from './blocks.ts';
+import { line } from './chart.ts';
+import { html } from './page.ts';
+import { type Json, list, num, object, text } from './record.ts';
+import type { S3 } from './s3.ts';
+
+/** The cost ledger's table: one row per line, `total` first. */
+export const COSTS = 'ops/checks/cost_ledger/table.json';
+/** Today's paid Actions minutes so far and projected, against the record's own daily cap. */
+export const MINUTES = 'ops/checks/gha-billing-daily/pace.json';
+/** Verdicts that need someone, as the ledger words them. */
+const OVER = new Set(['Over budget now', 'Going over']);
+
+export type Read = { ledger: Json; minutes: Json; problem?: string };
+
+const json = async (s3: S3, key: string): Promise<Json> => {
+  try {
+    return object(JSON.parse(await s3.get(key)));
+  } catch {
+    return {};
+  }
+};
+
+export async function read(s3: S3 | undefined): Promise<Read> {
+  if (s3 === undefined) return { ledger: {}, minutes: {}, problem: 'No records bucket is set.' };
+  const [ledger, minutes] = await Promise.all([json(s3, COSTS), json(s3, MINUTES)]);
+  return list(ledger.rows).length
+    ? { ledger, minutes }
+    : { ledger, minutes, problem: 'The cost ledger could not be read.' };
+}
+
+const daysIn = (period: string): number => {
+  const [year, month] = period.split('-').map(Number);
+  return year && month ? new Date(Date.UTC(year, month, 0)).getUTCDate() : 30;
+};
+
+export function page(found: Read): string {
+  if (found.problem) return verdict(found.problem, 'unknown');
+  const rows = list(found.ledger.rows);
+  const total = rows.find((row) => row.line_id === 'total') ?? {};
+  const spent = num(total.mtd_usd);
+  const budget = num(total.budget_usd);
+  const forecast = num(total.forecast_usd);
+  const period = text(total.billing_period);
+  const over = rows.filter((row) => row.line_id !== 'total' && OVER.has(text(row.verdict)));
+  const stale = rows.filter((row) => text(row.verdict) === 'Stale data');
+  const minutes = found.minutes;
+  const cap = num(minutes.daily_cap);
+  const projected = num(minutes.projected_billed_minutes);
+  const heading = forecast !== undefined && budget !== undefined && forecast > budget;
+  const tone: Tone = heading || (projected ?? 0) > (cap ?? Infinity) ? 'bad' : over.length ? 'unknown' : 'good';
+  const said = `${period || 'This month'}: ${usd(spent)} spent of ${usd(budget)}, heading for ${usd(forecast)}${heading ? ', over budget' : ''}; ${over.length} line${over.length === 1 ? '' : 's'} over or going over; ${num(minutes.so_far_minutes) ?? '–'} paid CI minutes today, heading for ${projected ?? '–'} of ${cap ?? '–'}.`;
+  const usage = list(found.ledger.usage).map((row) => {
+    const points = Object.entries(object(row.used_pct)).filter(([, value]) => typeof value === 'number');
+    return { label: text(row.label) || text(row.model), used: num(points.at(-1)?.[1]), resets: text(row.week_resets) };
+  });
+  const numbers: Tile[] = [
+    {
+      label: 'Spent this month',
+      value: usd(spent),
+      note: `${budget ? Math.round((100 * (spent ?? 0)) / budget) : '–'}% of ${usd(budget)}`,
+      tone: spent !== undefined && budget !== undefined && spent > budget ? 'bad' : 'plain',
+    },
+    { label: 'Month heading for', value: usd(forecast), note: `budget ${usd(budget)}`, tone: heading ? 'bad' : 'good' },
+    {
+      label: 'Lines over or going over',
+      value: String(over.length),
+      note: `${stale.length} on stale data`,
+      tone: over.length ? 'unknown' : 'good',
+    },
+    {
+      label: 'Paid CI minutes today',
+      value: String(num(minutes.so_far_minutes) ?? '–'),
+      note: `heading for ${projected ?? '–'}; cap ${cap ?? '–'}`,
+      tone: projected === undefined ? 'unknown' : projected > (cap ?? Infinity) ? 'bad' : 'good',
+    },
+    ...usage.map(
+      (row): Tile => ({
+        label: `${row.label} week used`,
+        value: row.used === undefined ? '–' : `${row.used}%`,
+        note: `resets ${row.resets}`,
+      }),
+    ),
+  ];
+  const trend = Object.entries(object(total.mtd_trend))
+    .filter((entry): entry is [string, number] => typeof entry[1] === 'number')
+    .sort(([a], [b]) => a.localeCompare(b));
+  const length = daysIn(period);
+  const chart = line('Spent this month against the budget’s even pace, in dollars', [
+    { name: 'Spent', points: trend },
+    {
+      name: 'Budget pace',
+      points: trend.map(([day]) => [day, ((budget ?? 0) * Number(day.slice(8))) / length]),
+      colour: '#9ca3af',
+    },
+  ]);
+  const lines = table(
+    ['Line', 'Spent', 'Budget', 'Heading for', 'State'],
+    rows
+      .filter((row) => row.line_id !== 'total' && ((num(row.mtd_usd) ?? 0) >= 1 || OVER.has(text(row.verdict))))
+      .sort(
+        (a, b) =>
+          Number(OVER.has(text(b.verdict))) - Number(OVER.has(text(a.verdict))) ||
+          (num(b.mtd_usd) ?? 0) - (num(a.mtd_usd) ?? 0),
+      )
+      .map((row) => ({
+        cells: [
+          text(row.service),
+          usd(num(row.mtd_usd)),
+          usd(num(row.budget_usd)),
+          usd(num(row.forecast_usd)),
+          text(row.verdict),
+        ],
+        ...(OVER.has(text(row.verdict)) ? { tone: 'bad' as const } : {}),
+      })),
+    'No line has spent a dollar this month.',
+  );
+  return [
+    verdict(said, tone),
+    tiles(numbers),
+    `<div class="charts">${chart}</div>`,
+    `<h2>Lines with a dollar or more this month</h2>${lines}`,
+    text(total.note) ? `<p class="note">${html(text(total.note))}</p>` : '',
+  ].join('');
+}

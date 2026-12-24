@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { fileURLToPath } from 'node:url';
+import { page as costs, read as ledger } from './costs.ts';
 import { page as crucible, read as trading } from './crucible.ts';
 import { page as data, read as feeds } from './data.ts';
 import { page as gen, read as genRead } from './gen.ts';
@@ -107,6 +108,11 @@ const OWN: Record<string, (records: Records, at: Date, log: Log) => Promise<stri
       failed: found.units.filter((row) => row.active_state === 'failed').length,
     });
     return platform(found, components(parts, ['Platform'], at), at);
+  },
+  costs: async (records, at, log) => {
+    const found = await recent(records, 'costs', at, () => ledger(records.s3));
+    log('costs', { read: found.problem === undefined });
+    return costs(found);
   },
   crucible: async (records, at, log) => {
     const [found, parts] = await Promise.all([

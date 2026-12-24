@@ -16,7 +16,7 @@ export const MENU: Menu = {
     { slug: 'gen', title: 'Gen', group: 'Products', path: '' },
     { slug: 'router', title: 'Router', group: 'Products', path: '' },
     { slug: 'delivery', title: 'Delivery', group: 'Organisation', path: '/d/code-size' },
-    { slug: 'costs', title: 'Costs', group: 'Organisation', path: '/d/costs' },
+    { slug: 'costs', title: 'Costs', group: 'Organisation', path: '' },
     { slug: 'platform', title: 'Platform', group: 'Organisation', path: '' },
     { slug: 'media', title: 'Media', group: 'Organisation', path: '' },
   ],
