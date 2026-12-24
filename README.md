@@ -14,13 +14,13 @@ The loader that fills them is `nousergon_lib.console_metrics`. A component decla
 
 ## What is here
 
-| Path                    | What it is                                                                                                                       |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `src/`                  | The shell: the menu, built per request from Grafana, and the page around a Grafana frame                                         |
-| `grafana/grafana.ini`   | Grafana's settings: sign-in by the proxy's signed header, embedding on, alerting and automatic refresh off                       |
-| `grafana/provisioning/` | The one data source (read-only) and the dashboard folder                                                                         |
-| `grafana/grafana.lock`  | The Grafana release the console runs: its version and the SHA-256 of its Linux tarball                                           |
-| `grafana/dashboards/`   | `home`, the `product` template (one page per product, chosen by the `product` variable) and the organisation pages, tagged `org` |
+| Path                    | What it is                                                                                                               |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `src/`                  | The shell: the menu, built per request from Grafana, and the page around a Grafana frame                                 |
+| `grafana/grafana.ini`   | Grafana's settings: sign-in by the proxy's signed header, embedding on, alerting and automatic refresh off               |
+| `grafana/provisioning/` | The one data source (read-only) and the dashboard folder                                                                 |
+| `grafana/grafana.lock`  | The Grafana release the console runs: its version and the SHA-256 of its Linux tarball                                   |
+| `grafana/dashboards/`   | the `product` template (one page per product, chosen by the `product` variable) and the organisation pages, tagged `org` |
 
 ## Running it
 

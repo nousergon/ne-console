@@ -1,0 +1,45 @@
+/**
+ * One row per product: how many of its in-service components are ok, need attention or can't be told, from the
+ * console-metrics check's `rows.json`, where the hourly copy writes each component's judged state. The judgement
+ * has one home, that copy; this only counts it. Nothing here touches the database.
+ */
+import { html } from './page.ts';
+import { head, type Record_, text } from './record.ts';
+
+const WHAT = 'table of components';
+/** Shown by name beside the counts: what needs someone, then what can't be told. */
+const NAMED = 4;
+
+type Count = { product: string; ok: number; bad: string[]; unknown: string[] };
+
+/** The rows counted per product, products with something wrong first. */
+export function count(found: Record_): Count[] {
+  const by = new Map<string, Count>();
+  for (const row of found.rows) {
+    if (text(row.lifecycle) !== 'in-service') continue;
+    const product = text(row.product) || 'Unnamed';
+    const mine = by.get(product) ?? { product, ok: 0, bad: [], unknown: [] };
+    by.set(product, mine);
+    const state = text(row.state);
+    const name = text(row.component_id);
+    if (state === 'ok') mine.ok += 1;
+    else if (state === 'attention' || state === 'error') mine.bad.push(`${name} (${state})`);
+    else mine.unknown.push(`${name} (${state || 'unknown'})`);
+  }
+  return [...by.values()].sort(
+    (a, b) => b.bad.length - a.bad.length || b.unknown.length - a.unknown.length || a.product.localeCompare(b.product),
+  );
+}
+
+/** The table as HTML. A product with nothing ok and nothing wrong reads as not known, never as fine. */
+export function products(found: Record_, now: Date): string {
+  const rows = count(found)
+    .map((line) => {
+      const named = [...line.bad, ...line.unknown];
+      const rest = named.length > NAMED ? ` and ${named.length - NAMED} more` : '';
+      const colour = line.bad.length ? '#fdd8d8' : line.unknown.length ? '#fde9c8' : '#d7f5dd';
+      return `<tr><td style="background:${colour}">${html(line.product)}</td><td>${line.ok}</td><td>${line.bad.length}</td><td>${line.unknown.length}</td><td>${html(named.slice(0, NAMED).join(', ') + rest)}</td></tr>`;
+    })
+    .join('');
+  return `${head(found, now, WHAT)}<table><thead><tr><th>Product</th><th>OK</th><th>Needs someone</th><th>Not known</th><th>Which</th></tr></thead><tbody>${rows}</tbody></table>`;
+}

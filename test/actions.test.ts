@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { asks, page } from '../src/actions.ts';
+import { asks } from '../src/actions.ts';
+import { record } from '../src/record.ts';
 import type { S3 } from '../src/s3.ts';
 
 const now = new Date('2026-12-24T18:00:00Z');
@@ -17,10 +18,10 @@ test('an empty list from a stopped check never reads as nothing waiting on you',
     'c/latest.json': { status: 'ok', ran_at: '2026-12-24T10:00:00Z', valid_until: '2026-12-24T11:30:00Z' },
     'c/rows.json': { rows: [] },
   });
-  const shown = page(await asks(stale, 'c/'), now);
+  const shown = asks(await record(stale, 'c/', 'list of asks'), now);
   assert.match(shown, /out of date/);
   assert.doesNotMatch(shown, /Nothing is waiting/);
-  const unreadable = page(await asks(store({}), 'c/'), now);
+  const unreadable = asks(await record(store({}), 'c/', 'list of asks'), now);
   assert.match(unreadable, /could not be read/);
   assert.doesNotMatch(unreadable, /Nothing is waiting/);
 });
@@ -30,19 +31,20 @@ test('an ask title is shown as text, never as markup', async () => {
     'c/latest.json': { status: 'ok', ran_at: '2026-12-24T17:20:00Z', valid_until: '2026-12-24T18:50:00Z' },
     'c/rows.json': { rows: [{ repo: 'o/r', number: 7, title: '<script>x</script>', outcome: 'UNMET', reason: '' }] },
   });
-  const shown = page(await asks(fresh, 'c/'), now);
+  const shown = asks(await record(fresh, 'c/', 'list of asks'), now);
   assert.doesNotMatch(shown, /<script>/);
   assert.match(shown, /Waiting on you/);
 });
 
 test('a list read while fresh reads out of date once its valid-until passes, though the read is reused', async () => {
-  const read = await asks(
+  const read = await record(
     store({
       'c/latest.json': { status: 'ok', ran_at: '2026-12-24T16:20:00Z', valid_until: '2026-12-24T17:59:00Z' },
       'c/rows.json': { rows: [] },
     }),
     'c/',
+    'list of asks',
   );
-  assert.match(page(read, new Date('2026-12-24T17:58:00Z')), /Nothing is waiting/);
-  assert.match(page(read, now), /out of date/);
+  assert.match(asks(read, new Date('2026-12-24T17:58:00Z')), /Nothing is waiting/);
+  assert.match(asks(read, now), /out of date/);
 });

@@ -20,12 +20,10 @@ test('a new product in the registry appears in the menu with no page code', asyn
   assert.deepEqual(
     found.items.map((item) => [item.slug, item.group, item.path]),
     [
-      ['home', '', '/d/home'],
+      ['home', '', ''],
       ['praxis', 'Products', '/d/product?var-product=Praxis'],
       ['data-collector', 'Products', '/d/product?var-product=Data%20Collector'],
       ['code', 'Organisation', '/d/code'],
-      ['actions', 'Organisation', ''],
-      ['now', 'Organisation', ''],
     ],
   );
   assert.deepEqual(found.problems, []);
@@ -92,4 +90,21 @@ test('under a base path the menu links, the frame and the redirect keep the base
   assert.match(page, /href="\/next\/p\/home"/);
   assert.match(page, /src="\/next\/grafana\/d\/product\?/);
   assert.equal(root.headers.get('location'), '/next/p/home');
+});
+
+test('a saved Now or Actions link lands on Home, which replaced them', async () => {
+  const server = serve(
+    'http://unused',
+    () => {},
+    () => fake(productAnswer([]), []),
+    '/next',
+  );
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const { port } = server.address() as AddressInfo;
+  const moved = await fetch(`http://127.0.0.1:${port}/next/p/now`, { redirect: 'manual' });
+  const home = await (await fetch(`http://127.0.0.1:${port}/next/p/home`)).text();
+  server.close();
+  assert.equal(moved.headers.get('location'), '/next/p/home');
+  assert.match(home, /Waiting on you/);
+  assert.match(home, /no record store configured/);
 });
