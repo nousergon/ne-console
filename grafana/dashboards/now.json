@@ -1,0 +1,223 @@
+{
+  "uid": "now",
+  "title": "Now",
+  "tags": ["org"],
+  "schemaVersion": 41,
+  "editable": false,
+  "refresh": "1m",
+  "description": "Who is working right now. State comes from the program that runs each worker: Praxis's leases, and each runner's own check. A lease past its end, or a runner whose check is late or missing, reads Not responding, never Idle.",
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "timepicker": {
+    "refresh_intervals": ["1m"]
+  },
+  "templating": {
+    "list": []
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "table",
+      "title": "Runners",
+      "description": "Not responding: a lease ran past its end, or the runner's check is late or missing (checks load hourly). Idle: nothing leased and the runner's check is current.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "WITH lease AS (\n  SELECT count(*) FILTER (WHERE lease_until IS NULL OR lease_until >= now()) AS working,\n         count(*) FILTER (WHERE lease_until < now()) AS lapsed\n  FROM console.praxis_working),\nlast_done AS (SELECT item, finished_at FROM console.praxis_done ORDER BY finished_at DESC LIMIT 1),\ncheck_state AS (SELECT component_id, state, ran_at FROM console.component_now WHERE component_id IN ('praxis', 'praxis-next-metrics'))\nSELECT 'Praxis' AS runner,\n  CASE WHEN c.state IS NULL OR c.state IN ('unknown', 'stale') OR l.lapsed > 0 THEN 'Not responding'\n       WHEN c.state = 'error' THEN 'Unknown'\n       WHEN l.working > 0 THEN 'Working' ELSE 'Idle' END AS state,\n  l.working AS working_on, d.item AS last_finished, d.finished_at, c.ran_at AS last_check\nFROM lease l LEFT JOIN last_done d ON true LEFT JOIN check_state c ON c.component_id = 'praxis'\nUNION ALL\nSELECT 'Shipru',\n  CASE WHEN c.state IS NULL OR c.state IN ('unknown', 'stale') THEN 'Not responding'\n       WHEN c.state = 'error' THEN 'Unknown' ELSE 'Running, work not shown yet' END,\n  NULL, NULL, NULL, c.ran_at\nFROM (SELECT 1) one LEFT JOIN check_state c ON c.component_id = 'praxis-next-metrics'",
+          "format": "table",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "unknown"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "state"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "Working": {
+                        "color": "green",
+                        "index": 0
+                      },
+                      "Idle": {
+                        "color": "blue",
+                        "index": 1
+                      },
+                      "Not responding": {
+                        "color": "red",
+                        "index": 2
+                      },
+                      "Unknown": {
+                        "color": "orange",
+                        "index": 3
+                      },
+                      "Running, work not shown yet": {
+                        "color": "text",
+                        "index": 4
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true
+      }
+    },
+    {
+      "id": 2,
+      "type": "table",
+      "title": "Working now",
+      "description": "One row per item a worker holds. Not responding: its lease ended without the worker finishing or renewing it.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 6
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT 'Praxis' AS runner, worker, item, model, stage,\n  CASE WHEN lease_until < now() THEN 'Not responding' ELSE 'Working' END AS state,\n  since, date_trunc('minute', now() - since) AS running_for, lease_until\nFROM console.praxis_working ORDER BY 6, since",
+          "format": "table",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "nothing is being worked on"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "state"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "Working": {
+                        "color": "green",
+                        "index": 0
+                      },
+                      "Idle": {
+                        "color": "blue",
+                        "index": 1
+                      },
+                      "Not responding": {
+                        "color": "red",
+                        "index": 2
+                      },
+                      "Unknown": {
+                        "color": "orange",
+                        "index": 3
+                      },
+                      "Running, work not shown yet": {
+                        "color": "text",
+                        "index": 4
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true
+      }
+    },
+    {
+      "id": 3,
+      "type": "table",
+      "title": "Recently finished",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 16
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT item, stage, finished_at FROM console.praxis_done ORDER BY finished_at DESC",
+          "format": "table",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "unknown"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
+      }
+    }
+  ]
+}
