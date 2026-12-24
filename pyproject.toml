@@ -14,7 +14,7 @@ requires-python = ">=3.12"
 dependencies = [
     # host_deploy validates and deploys each release with the release's own copy of the lib, so
     # the host lock must hold it. Exact release: a newer lib is a deliberate bump.
-    "nousergon-lib==0.124.338",
+    "nousergon-lib==0.124.356",
 ]
 
 [project.optional-dependencies]
@@ -25,7 +25,7 @@ deploy = ["nousergon-lib[github-app]"]
 # PEP 735 groups: the one home of the release-channel pin. ci.yml and release.yml install them
 # with `pip install --group` (pip >= 25.1; their venvs use --upgrade-deps).
 [dependency-groups]
-release = ["nousergon-lib==0.124.338"]
+release = ["nousergon-lib==0.124.356"]
 # ci.yml also compiles the host lock with uv.
 release-build = [{include-group = "release"}, "uv==0.13.17"]
 
