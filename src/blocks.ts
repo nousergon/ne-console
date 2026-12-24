@@ -3,6 +3,7 @@
  * missing-data line. Every value goes through `html`.
  */
 import { html } from './page.ts';
+import { verdictOf } from './record.ts';
 
 export type Tone = 'good' | 'bad' | 'unknown' | 'plain';
 const TONE: Record<Tone, string> = { good: '#d7f5dd', bad: '#fdd8d8', unknown: '#fde9c8', plain: '#f3f4f6' };
@@ -60,6 +61,7 @@ export const ago = (iso: string, now: Date): string => {
       : `${Math.round(minutes / 1440)} d ago`;
 };
 
+const TONE_OF = { ok: 'good', bad: 'bad', unknown: 'unknown' } as const;
 /** A row per check verdict (`latest.json`): its state, when it ran and what it found. */
 export const checks = (found: { id: string; found: Record<string, unknown> }[], now: Date): string => {
   const said = (value: unknown): string => (typeof value === 'string' ? value : '');
@@ -68,15 +70,26 @@ export const checks = (found: { id: string; found: Record<string, unknown> }[], 
     found.map((check) => ({
       cells: [
         said(check.found.label) || check.id,
-        said(check.found.status) || 'not read',
+        verdictOf(check.found, now) === 'unknown'
+          ? said(check.found.status)
+            ? 'out of date'
+            : 'not read'
+          : said(check.found.status),
         said(check.found.ran_at) ? ago(said(check.found.ran_at), now) : '–',
         said(check.found.summary),
       ],
-      tone: said(check.found.status) === 'ok' ? ('good' as const) : ('bad' as const),
+      tone: TONE_OF[verdictOf(check.found, now)],
     })),
     'No check was read.',
   );
 };
+
+/** The lines that say which records are out of date or unread, shown under the verdict. */
+export const problems = (lines: (string | undefined)[]): string =>
+  lines
+    .filter((line): line is string => line !== undefined)
+    .map((line) => `<p class="problem">${html(line)}</p>`)
+    .join('');
 
 export const heading = (text: string): string => `<h2>${html(text)}</h2>`;
 

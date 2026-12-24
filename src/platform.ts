@@ -3,7 +3,7 @@
  * box's own checks; never the host itself.
  */
 import { ago, checks as checkTable, type Tile, type Tone, table, tiles, verdict } from './blocks.ts';
-import { type Json, num, object, text } from './record.ts';
+import { DAILY_MAX_MS, type Json, num, object, stale, text, verdictOf } from './record.ts';
 import type { S3 } from './s3.ts';
 
 export const UNITS = 'ops/checks/box-units/units.json';
@@ -13,8 +13,15 @@ export const CHECKS = ['box-units', 'box_disk', 'box_memory_headroom', 'box-size
 /** Disk past this share of capacity needs a clean-up before it fills. */
 export const DISK_LIMIT_PCT = 85;
 const TOP = 8;
+const UNITS_MAX_MS = 45 * 60_000;
 
-export type Read = { units: Json[]; unitsAt?: string; disk: Json; checks: { id: string; found: Json }[] };
+export type Read = {
+  units: Json[];
+  unitsAt?: string;
+  disk: Json;
+  diskRecord: Json;
+  checks: { id: string; found: Json }[];
+};
 
 async function json(s3: S3, key: string): Promise<Json> {
   try {
@@ -25,7 +32,7 @@ async function json(s3: S3, key: string): Promise<Json> {
 }
 
 export async function read(s3: S3 | undefined): Promise<Read> {
-  if (s3 === undefined) return { units: [], disk: {}, checks: [] };
+  if (s3 === undefined) return { units: [], disk: {}, diskRecord: {}, checks: [] };
   const [units, disk, ...checks] = await Promise.all([
     json(s3, UNITS),
     json(s3, DISK),
@@ -35,6 +42,7 @@ export async function read(s3: S3 | undefined): Promise<Read> {
     units: Array.isArray(units.rows) ? units.rows.map(object) : [],
     unitsAt: text(units.generated_utc),
     disk: object(disk.disk),
+    diskRecord: disk,
     checks: CHECKS.map((id, at) => ({ id, found: checks[at] ?? {} })),
   };
 }
@@ -45,19 +53,22 @@ export function page(found: Read, components: string, now: Date): string {
   const services = found.units.filter((row) => row.kind === 'service' && row.active_state === 'active');
   const cpu = services.reduce((sum, row) => sum + (num(row.avg_cpu_share_pct) ?? 0), 0);
   const memory = services.reduce((sum, row) => sum + (num(row.memory_current_bytes) ?? 0), 0);
-  const used = num(found.disk.total_used_bytes);
-  const capacity = num(found.disk.capacity_bytes);
+  const diskFresh = stale(found.diskRecord, now, DAILY_MAX_MS, 'disk record') === undefined;
+  const used = diskFresh ? num(found.disk.total_used_bytes) : undefined;
+  const capacity = diskFresh ? num(found.disk.capacity_bytes) : undefined;
   const diskPct = used !== undefined && capacity ? (100 * used) / capacity : undefined;
-  const badChecks = found.checks.filter((check) => text(check.found.status) !== 'ok');
-  const delivered = text(found.checks.find((check) => check.id === 'alert-delivery')?.found.status) === 'ok';
-  const known = found.units.length > 0;
+  const badChecks = found.checks.filter((check) => verdictOf(check.found, now) !== 'ok');
+  const delivered = verdictOf(found.checks.find((check) => check.id === 'alert-delivery')?.found ?? {}, now) === 'ok';
+  // The units table is written every 15 minutes; past 45 it is out of date and the box can't be seen.
+  const unitsStale = stale({ generated_utc: found.unitsAt }, now, UNITS_MAX_MS, 'units table');
+  const known = found.units.length > 0 && unitsStale === undefined;
   const tone: Tone = !known
     ? 'unknown'
     : failed.length || !delivered || (diskPct ?? 0) > DISK_LIMIT_PCT
       ? 'bad'
       : 'good';
   const said = !known
-    ? 'The box cannot be seen: its units table could not be read.'
+    ? (unitsStale ?? 'The box cannot be seen: its units table could not be read.').replace(/\.$/, '')
     : [
         failed.length ? `${failed.length} of ${found.units.length} units are in a failed state` : 'no unit failed',
         diskPct === undefined ? 'disk use is not known' : `disk ${diskPct.toFixed(0)}% full`,

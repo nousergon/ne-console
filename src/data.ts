@@ -2,10 +2,10 @@
  * Data: did every feed run, and how far is the data-collection board from done. Reads the board, the run log's day
  * folders (one listing per feed, not per file) and the board's daily history rows.
  */
-import { type Tile, type Tone, table, tiles, verdict } from './blocks.ts';
+import { problems, type Tile, type Tone, table, tiles, verdict } from './blocks.ts';
 import { line } from './chart.ts';
 import { html } from './page.ts';
-import { list, num, object, text } from './record.ts';
+import { list, num, object, stale, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 export const BOARD = 'data_collection/gates/board/latest.json';
@@ -15,6 +15,7 @@ export const HISTORY = 'data_collection/runs/report.daily/';
 export const GRID_DAYS = 14;
 /** Days of board history the chart draws. */
 const HISTORY_DAYS = 45;
+const BOARD_MAX_MS = 3 * 86_400_000;
 
 type Feed = { id: string; name: string; met: boolean; detail: string; days: Set<string> };
 export type Read = {
@@ -80,6 +81,8 @@ const back = (now: Date, days: number): string[] =>
 export function page(found: Read, components: string, now: Date): string {
   if (found.problem) return verdict(found.problem, 'unknown');
   const board = found.board;
+  // The board is written once a trading day; past three days it is out of date (a long weekend included).
+  const boardStale = stale(board, now, BOARD_MAX_MS, 'data-collection board');
   const met = num(board.clauses_met);
   const total = num(board.clauses_total);
   const late = found.feeds.filter((feed) => !feed.met);
@@ -87,7 +90,7 @@ export function page(found: Read, components: string, now: Date): string {
   const weekAgo = found.history.at(-8);
   const newest = found.history.at(-1);
   const moved = newest && weekAgo ? newest.met - weekAgo.met : undefined;
-  const tone: Tone = late.length ? 'bad' : 'good';
+  const tone: Tone = late.length ? 'bad' : boardStale || found.feeds.length === 0 ? 'unknown' : 'good';
   const said = `Trading day ${text(board.trading_day) || '–'}: ${found.feeds.length - late.length} of ${found.feeds.length} feeds ran when due; the board has ${met ?? '–'} of ${total ?? '–'} checks met${moved === undefined ? '' : ` (${moved >= 0 ? '+' : ''}${moved} in a week)`}.`;
   const numbers: Tile[] = [
     {
@@ -144,6 +147,7 @@ export function page(found: Read, components: string, now: Date): string {
   );
   return [
     verdict(said, tone),
+    problems([boardStale, found.feeds.length ? undefined : 'The board lists no feeds.']),
     tiles(numbers),
     `<div class="charts">${chart}</div>`,
     `<h2>Feeds that missed a run</h2>${missed}`,

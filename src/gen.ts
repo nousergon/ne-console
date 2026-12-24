@@ -5,7 +5,7 @@
  */
 import { ago, checks, type Tile, type Tone, table, tiles, verdict } from './blocks.ts';
 import { line } from './chart.ts';
-import { type Json, list, num, object, text } from './record.ts';
+import { type Json, list, num, object, stale, text, verdictOf } from './record.ts';
 import { USAGE } from './router.ts';
 import type { S3 } from './s3.ts';
 
@@ -15,6 +15,8 @@ export const CHECKS = ['gen_health', 'agent-slot-gen', 'agent-swap-gen', 'gen_de
 export const TESTS = 'ops/checks/agent-slot-gen/record.json';
 /** Gen's calls in the usage table. */
 const PROGRAM = 'gen';
+/** The newest build is tested within hours of a commit; a record older than this is not about it. */
+const TESTS_MAX_MS = 2 * 86_400_000;
 
 export type Read = { checks: { id: string; found: Json }[]; tests: Json; usage: Json[] };
 
@@ -42,26 +44,34 @@ export async function read(s3: S3 | undefined): Promise<Read> {
 
 export function page(found: Read, components: string, now: Date): string {
   const check = (id: string): Json => found.checks.find((one) => one.id === id)?.found ?? {};
-  const health = text(check('gen_health').status);
-  const healthy = health === 'ok';
-  // No health record is not known, never 'not answering' and never 'answering'.
-  const answering = health === '' ? 'not known' : healthy ? 'yes' : 'no';
-  const cases = list(found.tests.cases);
+  // A missing or out-of-date health record is not known, never 'answering' and never 'not answering'.
+  const state = verdictOf(check('gen_health'), now);
+  const health = state === 'unknown' ? '' : state;
+  const healthy = state === 'ok';
+  const answering = state === 'unknown' ? 'not known' : healthy ? 'yes' : 'no';
+  // An old test record says nothing about the newest build.
+  const testsFresh = stale(found.tests, now, TESTS_MAX_MS, 'test record') === undefined;
+  const cases = testsFresh ? list(found.tests.cases) : [];
   const passed = cases.filter((one) => one.passed === true).length;
   const failing = cases.filter((one) => one.passed !== true);
   const swap = check('agent-swap-gen');
-  const live = text(swap.status) === 'ok';
-  const backup = check('gen_state_backup');
-  const backedUp = text(backup.status) === 'ok' && now.getTime() - Date.parse(text(backup.ran_at)) < 30 * 3_600_000;
+  const live = verdictOf(swap, now) === 'ok';
+  const backedUp = verdictOf(check('gen_state_backup'), now) === 'ok';
   const tone: Tone =
-    health === '' ? 'unknown' : !healthy ? 'bad' : failing.length || !live || !backedUp ? 'unknown' : 'good';
+    health === ''
+      ? 'unknown'
+      : !healthy
+        ? 'bad'
+        : failing.length || !cases.length || !live || !backedUp
+          ? 'unknown'
+          : 'good';
   const said = [
     health === '' ? 'whether Gen is answering is not known' : healthy ? 'Gen is answering' : 'Gen is not answering',
     cases.length
       ? `its newest build passed ${passed} of ${cases.length} conversation tests`
       : 'its newest build has no test record',
     live ? 'the newest passing build is live' : `the newest build is not live: ${text(swap.summary) || 'no record'}`,
-    backedUp ? 'its memory was backed up today' : 'its memory backup is late',
+    backedUp ? 'its memory was backed up in the last two days' : 'its memory backup is late or not known',
   ].join('; ');
   const days = [...new Set(found.usage.map((row) => text(row.day)))].sort();
   const perDay = days.map((day) => {

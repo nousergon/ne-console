@@ -2,10 +2,10 @@
  * Delivery: is the backlog shrinking, how much work lands, and is the code growing or shrinking. Reads the daily
  * issue scan, Praxis's day rows and the per-repository line counts.
  */
-import { type Cell, type Tile, type Tone, table, tiles, verdict } from './blocks.ts';
+import { type Cell, problems, type Tile, type Tone, table, tiles, verdict } from './blocks.ts';
 import { line } from './chart.ts';
 import { PRAXIS } from './praxis.ts';
-import { type Json, list, num, object, text } from './record.ts';
+import { DAILY_MAX_MS, type Json, list, num, object, stale, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 export const ISSUES = 'ops/checks/issue_life/latest.json';
@@ -36,14 +36,17 @@ const issueLink = (row: Json): Cell => {
   return repo && number !== undefined ? { text: name, href: `https://github.com/${repo}/issues/${number}` } : name;
 };
 
-export function page(found: Read): string {
-  const metrics = object(found.issues.metrics);
+export function page(found: Read, now: Date): string {
+  // An old scan or Praxis record is shown as not known, never as the last good numbers.
+  const issuesStale = stale(found.issues, now, DAILY_MAX_MS, 'issue scan');
+  const praxisStale = stale(found.praxis, now, DAILY_MAX_MS, 'Praxis record');
+  const metrics = issuesStale ? {} : object(found.issues.metrics);
   const open = num(metrics.open_count);
   const opened = num(metrics.opened_last_24h) ?? 0;
   const closed = num(metrics.closed_last_24h) ?? 0;
   const parked = num(metrics.parked_last_24h) ?? 0;
   const net = opened - closed - parked;
-  const days = list(found.praxis.rows)
+  const days = list(praxisStale ? [] : found.praxis.rows)
     .filter((row) => row.table === 'day')
     .sort((a, b) => text(a.day).localeCompare(text(b.day)));
   const landedWeek = days.slice(-7).reduce((sum, row) => sum + (num(row.landed) ?? 0), 0);
@@ -137,6 +140,7 @@ export function page(found: Read): string {
   );
   return [
     verdict(said, tone),
+    problems([issuesStale, praxisStale]),
     tiles(numbers),
     `<div class="charts">${landed}${lines}</div>`,
     `<h2>Largest repositories</h2>${repos}`,

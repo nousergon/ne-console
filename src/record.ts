@@ -35,6 +35,34 @@ const json = (found: PromiseSettledResult<string>): unknown => {
   }
 };
 
+/** When a record was written: the first timestamp field it carries. */
+const WRITTEN = ['ran_at', 'generated_utc', 'generated_at', 'observed_at', 'metrics_at'] as const;
+
+/**
+ * Why a record can't be trusted at `now`, if it can't: it was not read, says nothing of when it was written, or is
+ * older than its own `valid_until`, twice its `cadence_minutes`, or else `maxMs`. Every page judges every record it
+ * shows through this one rule, so a writer that stops leaves an "out of date" line, never its last good answer.
+ */
+export function stale(found: Json, now: Date, maxMs: number, what: string): string | undefined {
+  if (Object.keys(found).length === 0) return `The ${what} could not be read.`;
+  const until = time(found.valid_until);
+  const written = WRITTEN.map((field) => time(found[field])).find((at) => at !== undefined);
+  const cadence = num(found.cadence_minutes);
+  const limit = until ?? (written && new Date(written.getTime() + (cadence ? 2 * cadence * 60_000 : maxMs)));
+  if (limit === undefined) return `The ${what} does not say when it was written.`;
+  return limit.getTime() < now.getTime()
+    ? `The ${what} is out of date: it was written ${written ? `${minute(written)} UTC` : 'at an unknown time'}.`
+    : undefined;
+}
+
+/** A daily writer's record, with six hours' slack: the age past which a record that names no cadence of its own is out of date. */
+export const DAILY_MAX_MS = 30 * 3_600_000;
+/** A check verdict as a page reads it: ok, not ok, or unknown when it is missing or out of date. */
+export function verdictOf(check: Json, now: Date): 'ok' | 'bad' | 'unknown' {
+  if (stale(check, now, DAILY_MAX_MS, 'check') !== undefined) return 'unknown';
+  return text(check.status) === 'ok' ? 'ok' : 'bad';
+}
+
 /** Read the check's verdict and rows under `prefix`, such as `ops/checks/open-asks/`. `what` names the table. */
 export async function record(s3: S3 | undefined, prefix: string | undefined, what: string): Promise<Record_> {
   if (s3 === undefined || !prefix) return { rows: [], unread: 'The page has no record store configured.' };

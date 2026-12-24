@@ -2,10 +2,10 @@
  * Praxis, with Shipru beside it: how much work landed, at what cost, and what stops more landing. Reads Praxis's
  * day record (its rows: one per day, model family, meter, recent run and open alert) and Shipru's.
  */
-import { type Tile, type Tone, table, tiles, usd, verdict } from './blocks.ts';
+import { problems, type Tile, type Tone, table, tiles, usd, verdict } from './blocks.ts';
 import { line } from './chart.ts';
 import { html } from './page.ts';
-import { type Json, list, num, object, text } from './record.ts';
+import { type Json, list, num, object, stale, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 /** Praxis's day record. */
@@ -13,6 +13,7 @@ export const PRAXIS = 'ops/checks/praxis-metrics/latest.json';
 /** Items landed a day below this is a day the builder did not earn its keep. */
 export const LANDED_FLOOR = 10;
 const RUNS = 12;
+const HOUR_MS = 3_600_000;
 
 export type Read = { praxis: Json; shipru: Json; problem?: string };
 
@@ -37,15 +38,18 @@ const rows = (found: Json, kind: string): Json[] => list(found.rows).filter((row
 const share = (part: number | undefined, whole: number | undefined): string =>
   part !== undefined && whole ? `${Math.round((100 * part) / whole)}%` : '–';
 
-export function page(found: Read, components: string): string {
+export function page(found: Read, components: string, now: Date): string {
   if (found.problem) return verdict(found.problem, 'unknown');
+  // Both records name their cadence; an old one says so and never reads green.
+  const praxisStale = stale(found.praxis, now, HOUR_MS, 'Praxis record');
+  const shipruStale = stale(found.shipru, now, HOUR_MS, 'Shipru record');
   const days = rows(found.praxis, 'day').sort((a, b) => text(a.day).localeCompare(text(b.day)));
   const today = days.at(-1) ?? {};
   const weekAgo = days.at(-8);
   const landed = num(today.landed) ?? 0;
   const week = days.slice(-7).reduce((sum, row) => sum + (num(row.landed) ?? 0), 0);
   const alerts = rows(found.praxis, 'alert');
-  const tone: Tone = landed < LANDED_FLOOR ? 'bad' : alerts.length ? 'unknown' : 'good';
+  const tone: Tone = landed < LANDED_FLOOR ? 'bad' : alerts.length || praxisStale ? 'unknown' : 'good';
   const spent = num(today.cost_usd);
   const said = `${text(today.day) || 'Today'}: ${landed} items landed (floor ${LANDED_FLOOR}), ${num(today.last20_final_pct) ?? '–'}% of the last 20 finished items landed; ${alerts.length ? `${alerts.length} alert${alerts.length === 1 ? '' : 's'} open` : 'no alert open'}.`;
   const change = weekAgo ? landed - (num(weekAgo.landed) ?? 0) : undefined;
@@ -157,6 +161,7 @@ export function page(found: Read, components: string): string {
   )}<p class="note">Landed in the last day: ${num(feed.landed_last_day) ?? '–'}; worker ${html(text(feed.worker) || 'unknown')}.</p>`;
   return [
     verdict(said, tone),
+    problems([praxisStale, shipruStale]),
     tiles(numbers),
     `<div class="charts">${chart}</div>`,
     `<h2>Open alerts</h2>${open}`,

@@ -6,7 +6,7 @@
 import { heading, pct, type Tile, type Tone, table, tiles, usd, verdict } from './blocks.ts';
 import { line } from './chart.ts';
 import { html } from './page.ts';
-import { type Json, num, object, text } from './record.ts';
+import { type Json, num, object, stale, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 /** Where the records are, relative to their buckets. Layouts, not deployment facts. */
@@ -19,8 +19,8 @@ export const KEYS = {
 };
 /** The model slots, each with its own champion record. */
 const SLOTS: Record<string, string> = { r: 'Research', m: 'Model', s: 'Sizing', u: 'Universe' };
-/** The single-name limit the optimizer must hold (Brian's ruling: 25% per name). */
-const NAME_LIMIT_PCT = 25;
+/** A trading record older than this is out of date: a long weekend is four days. */
+const TRADING_MAX_MS = 5 * 86_400_000;
 /** How many days of checks against the broker the page shows. */
 const RECONCILIATIONS = 20;
 
@@ -106,8 +106,28 @@ const series = (map: unknown): [string, number][] =>
     .filter((entry): entry is [string, number] => typeof entry[1] === 'number')
     .sort(([a], [b]) => a.localeCompare(b));
 
-/** The page as HTML. */
-export function page(found: Read, components: string): string {
+/** What can't be trusted at `now`: unread records, and records past their age (one rule for every page and Home). */
+export function problemsAt(found: Read, now: Date): string[] {
+  const day = (value: unknown, what: string): string | undefined => {
+    const at = Date.parse(`${text(value)}T21:00:00Z`);
+    return Number.isNaN(at) || now.getTime() - at > TRADING_MAX_MS
+      ? `The ${what} is out of date: its trading day is ${text(value) || 'unknown'}.`
+      : undefined;
+  };
+  return [
+    ...found.problems,
+    found.perf ? stale(found.perf, now, TRADING_MAX_MS, 'performance record') : undefined,
+    found.orders ? day(found.orders.trading_day, 'latest session record') : undefined,
+    found.book ? day(found.book.trading_day, 'latest order book') : undefined,
+    found.reconciliations.length
+      ? day(found.reconciliations.at(-1)?.trading_day, 'newest check against the broker')
+      : undefined,
+  ].filter((line): line is string => line !== undefined);
+}
+
+/** The page as HTML. `nameLimitPct` is the deployment's single-name limit, from its config; unset shows no limit. */
+export function page(found: Read, components: string, now: Date, nameLimitPct?: number): string {
+  const trouble = problemsAt(found, now);
   const session = object(found.orders?.summary);
   const day = text(found.orders?.trading_day);
   const sent = num(session.n_orders);
@@ -118,7 +138,7 @@ export function page(found: Read, components: string): string {
   const mine = num(object(inception.absolute).return_pct);
   const spy = num(object(inception.vs_spy).benchmark_pct);
   const traded = sent !== undefined && filled !== undefined && sent > 0 && filled === sent;
-  const tone: Tone = found.problems.length ? 'unknown' : traded && clean ? 'good' : 'bad';
+  const tone: Tone = trouble.length ? 'unknown' : traded && clean ? 'good' : 'bad';
   const said = [
     day ? `Trading day ${day}: ${filled ?? '?'} of ${sent ?? '?'} orders filled` : 'No trading session record',
     latest
@@ -160,10 +180,10 @@ export function page(found: Read, components: string): string {
       tone: clean ? 'good' : 'bad',
     },
     {
-      label: 'Largest holding, limit 25%',
+      label: nameLimitPct === undefined ? 'Largest holding' : `Largest holding, limit ${nameLimitPct}%`,
       value: pct(largest),
       note: `${held.length} names held`,
-      tone: largest !== undefined && largest <= NAME_LIMIT_PCT ? 'good' : 'bad',
+      tone: largest === undefined || nameLimitPct === undefined ? 'plain' : largest <= nameLimitPct ? 'good' : 'bad',
     },
     {
       label: 'Cost of trading, last session',
@@ -278,7 +298,7 @@ export function page(found: Read, components: string): string {
     }),
     'No model records.',
   );
-  const problems = found.problems.map((problem) => `<p class="problem">${html(problem)}</p>`).join('');
+  const problems = trouble.map((problem) => `<p class="problem">${html(problem)}</p>`).join('');
   return [
     problems,
     verdict(`${said.join('; ')}.`, tone),

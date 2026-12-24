@@ -2,10 +2,10 @@
  * Costs: will the month end inside its budget, which lines are over, how much of each subscription's week is used,
  * and how many paid CI minutes today will take. Reads the cost ledger's table and the same-day Actions pace record.
  */
-import { type Tile, type Tone, table, tiles, usd, verdict } from './blocks.ts';
+import { problems, type Tile, type Tone, table, tiles, usd, verdict } from './blocks.ts';
 import { line } from './chart.ts';
 import { html } from './page.ts';
-import { type Json, list, num, object, text } from './record.ts';
+import { type Json, list, num, object, stale, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 /** The cost ledger's table: one row per line, `total` first. */
@@ -14,6 +14,10 @@ export const COSTS = 'ops/checks/cost_ledger/table.json';
 export const MINUTES = 'ops/checks/gha-billing-daily/pace.json';
 /** Verdicts that need someone, as the ledger words them. */
 const OVER = new Set(['Over budget now', 'Going over']);
+/** The ledger is rebuilt through the day; past this it is out of date. */
+export const LEDGER_MAX_MS = 6 * 3_600_000;
+/** The minutes pace is written every 150 minutes. */
+const MINUTES_MAX_MS = 6 * 3_600_000;
 
 export type Read = { ledger: Json; minutes: Json; problem?: string };
 
@@ -38,8 +42,11 @@ const daysIn = (period: string): number => {
   return year && month ? new Date(Date.UTC(year, month, 0)).getUTCDate() : 30;
 };
 
-export function page(found: Read): string {
+export function page(found: Read, now: Date): string {
   if (found.problem) return verdict(found.problem, 'unknown');
+  // An old ledger or minutes record says so and never gives a green verdict.
+  const ledgerStale = stale(found.ledger, now, LEDGER_MAX_MS, 'cost ledger');
+  const minutesStale = stale(found.minutes, now, MINUTES_MAX_MS, 'CI minutes record');
   const rows = list(found.ledger.rows);
   const total = rows.find((row) => row.line_id === 'total') ?? {};
   const spent = num(total.mtd_usd);
@@ -47,12 +54,17 @@ export function page(found: Read): string {
   const forecast = num(total.forecast_usd);
   const period = text(total.billing_period);
   const over = rows.filter((row) => row.line_id !== 'total' && OVER.has(text(row.verdict)));
-  const stale = rows.filter((row) => text(row.verdict) === 'Stale data');
-  const minutes = found.minutes;
+  const staleLines = rows.filter((row) => text(row.verdict) === 'Stale data');
+  const minutes = minutesStale ? {} : found.minutes;
   const cap = num(minutes.daily_cap);
   const projected = num(minutes.projected_billed_minutes);
   const heading = forecast !== undefined && budget !== undefined && forecast > budget;
-  const tone: Tone = heading || (projected ?? 0) > (cap ?? Infinity) ? 'bad' : over.length ? 'unknown' : 'good';
+  const tone: Tone =
+    heading || (projected ?? 0) > (cap ?? Infinity)
+      ? 'bad'
+      : over.length || ledgerStale || minutesStale
+        ? 'unknown'
+        : 'good';
   const said = `${period || 'This month'}: ${usd(spent)} spent of ${usd(budget)}, heading for ${usd(forecast)}${heading ? ', over budget' : ''}; ${over.length} line${over.length === 1 ? '' : 's'} over or going over; ${num(minutes.so_far_minutes) ?? '–'} paid CI minutes today, heading for ${projected ?? '–'} of ${cap ?? '–'}.`;
   const usage = list(found.ledger.usage).map((row) => {
     const points = Object.entries(object(row.used_pct)).filter(([, value]) => typeof value === 'number');
@@ -69,7 +81,7 @@ export function page(found: Read): string {
     {
       label: 'Lines over or going over',
       value: String(over.length),
-      note: `${stale.length} on stale data`,
+      note: `${staleLines.length} on stale data`,
       tone: over.length ? 'unknown' : 'good',
     },
     {
@@ -121,6 +133,7 @@ export function page(found: Read): string {
   );
   return [
     verdict(said, tone),
+    problems([ledgerStale, minutesStale]),
     tiles(numbers),
     `<div class="charts">${chart}</div>`,
     `<h2>Lines with a dollar or more this month</h2>${lines}`,

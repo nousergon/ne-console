@@ -3,9 +3,9 @@
  * routes cannot be used. Reads the daily usage table (the router's own log and Praxis's traces), its daily verdict
  * and the funded-routes check.
  */
-import { type Tile, type Tone, table, tiles, verdict } from './blocks.ts';
+import { problems, type Tile, type Tone, table, tiles, verdict } from './blocks.ts';
 import { line } from './chart.ts';
-import { type Json, list, num, object, text } from './record.ts';
+import { DAILY_MAX_MS, type Json, list, num, object, stale, text, verdictOf } from './record.ts';
 import type { S3 } from './s3.ts';
 
 export const USAGE = 'ops/checks/llm_usage/table.json';
@@ -14,7 +14,7 @@ export const FUNDED = 'ops/checks/router-funded-depth/latest.json';
 /** Calls no program owns are calls nobody can be asked about; past this share the gap needs closing. */
 export const UNATTRIBUTED_LIMIT_PCT = 10;
 
-export type Read = { rows: Json[]; daily: Json; funded: Json; problem?: string };
+export type Read = { rows: Json[]; written?: string; daily: Json; funded: Json; problem?: string };
 
 const json = async (s3: S3, key: string): Promise<Json> => {
   try {
@@ -28,9 +28,10 @@ export async function read(s3: S3 | undefined): Promise<Read> {
   if (s3 === undefined) return { rows: [], daily: {}, funded: {}, problem: 'No records bucket is set.' };
   const [usage, daily, funded] = await Promise.all([json(s3, USAGE), json(s3, DAILY), json(s3, FUNDED)]);
   const rows = list(usage.rows);
+  const written = text(usage.generated_utc);
   return rows.length
-    ? { rows, daily, funded }
-    : { rows, daily, funded, problem: 'The model usage table could not be read.' };
+    ? { rows, written, daily, funded }
+    : { rows, written, daily, funded, problem: 'The model usage table could not be read.' };
 }
 
 const seconds = (ms: number | undefined): string => (ms === undefined ? '–' : `${(ms / 1000).toFixed(1)} s`);
@@ -63,8 +64,11 @@ function sum(
   return [...found.values()].sort((a, b) => b.calls - a.calls);
 }
 
-export function page(found: Read, components: string): string {
+export function page(found: Read, components: string, now: Date): string {
   if (found.problem) return verdict(found.problem, 'unknown');
+  // The usage table is written once a day; the routes check names its cadence.
+  const usageStale = stale({ generated_utc: found.written }, now, DAILY_MAX_MS, 'model usage table');
+  const routesKnown = verdictOf(found.funded, now) !== 'unknown';
   const totals = found.rows
     .filter((row) => row.model === 'ALL' && row.source === 'ALL' && row.category === 'ALL')
     .sort((a, b) => text(a.day).localeCompare(text(b.day)));
@@ -80,11 +84,15 @@ export function page(found: Read, components: string): string {
   const unattributed = programs.find((row) => row.key === 'unattributed')?.calls ?? 0;
   const unattributedPct = calls ? (100 * unattributed) / calls : 0;
   const failed = num(latest.calls_failed) ?? 0;
-  const coverage = object(found.funded.coverage);
-  const unfunded = list(found.funded.findings);
-  const dailyOk = text(found.daily.status) === 'ok';
+  const coverage = routesKnown ? object(found.funded.coverage) : {};
+  const unfunded = routesKnown ? list(found.funded.findings) : [];
+  const dailyOk = verdictOf(found.daily, now) === 'ok';
   const tone: Tone =
-    !dailyOk || unattributedPct > UNATTRIBUTED_LIMIT_PCT ? 'bad' : unfunded.length ? 'unknown' : 'good';
+    !dailyOk || unattributedPct > UNATTRIBUTED_LIMIT_PCT
+      ? 'bad'
+      : unfunded.length || usageStale || !routesKnown
+        ? 'unknown'
+        : 'good';
   const change = (now: number | undefined, then: number | undefined): string =>
     now === undefined || then === undefined || then === 0
       ? 'no week-ago day'
@@ -153,6 +161,7 @@ export function page(found: Read, components: string): string {
   );
   return [
     verdict(said, tone),
+    problems([usageStale, routesKnown ? undefined : 'The routes check is missing or out of date.']),
     tiles(numbers),
     `<div class="charts">${chart}${spend}</div>`,
     `<h2>By program, ${day}</h2>${byProgram}`,

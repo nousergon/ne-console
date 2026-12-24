@@ -5,47 +5,22 @@
  */
 import { asks } from './actions.ts';
 import { pct, type Tile, type Tone, tiles, usd, verdict } from './blocks.ts';
-import { COSTS } from './costs.ts';
-import type { Read as Trading } from './crucible.ts';
+import { type Read as Costs, LEDGER_MAX_MS } from './costs.ts';
+import { problemsAt, type Read as Trading } from './crucible.ts';
 import type { Line } from './now.ts';
 import { table as running } from './now.ts';
 import { html } from './page.ts';
-import { PRAXIS } from './praxis.ts';
+import type { Read as Praxis } from './praxis.ts';
 import { count, products } from './products.ts';
-import { type Json, num, object, problem, type Record_, text } from './record.ts';
-import type { S3 } from './s3.ts';
-
-export type Money = { total?: Json; generated?: string };
-export type Building = { summary?: string; ranAt?: string; status?: string };
-
-export async function money(s3: S3 | undefined): Promise<Money> {
-  if (s3 === undefined) return {};
-  try {
-    const found = object(JSON.parse(await s3.get(COSTS)));
-    const rows = Array.isArray(found.rows) ? found.rows.map(object) : [];
-    return { total: rows.find((row) => row.line_id === 'total') ?? {}, generated: text(found.generated_utc) };
-  } catch {
-    return {};
-  }
-}
-
-export async function building(s3: S3 | undefined): Promise<Building> {
-  if (s3 === undefined) return {};
-  try {
-    const found = object(JSON.parse(await s3.get(PRAXIS)));
-    return { summary: text(found.summary), ranAt: text(found.ran_at), status: text(found.status) };
-  } catch {
-    return {};
-  }
-}
+import { type Json, list, num, object, problem, type Record_, stale, text } from './record.ts';
 
 export type Parts = {
   waiting: Record_;
   lines: Line[];
   components: Record_;
   trading: Trading;
-  money: Money;
-  building: Building;
+  costs: Costs;
+  praxis: Praxis;
 };
 
 /** The page as HTML. */
@@ -58,8 +33,13 @@ export function page(parts: Parts, now: Date): string {
   const sent = num(session.n_orders);
   const filled = num(session.n_filled);
   const clean = parts.trading.reconciliations.at(-1)?.clean === true;
-  const tradedWell = sent !== undefined && filled === sent && clean;
-  const total = parts.money.total ?? {};
+  // The same records and the same age rule as the Crucible, Costs and Praxis pages.
+  const tradingTrouble = problemsAt(parts.trading, now);
+  const tradedWell = tradingTrouble.length === 0 && sent !== undefined && filled === sent && clean;
+  const ledgerStale = parts.costs.problem ?? stale(parts.costs.ledger, now, LEDGER_MAX_MS, 'cost ledger');
+  const praxisStale = parts.praxis.problem ?? stale(parts.praxis.praxis, now, LEDGER_MAX_MS, 'Praxis record');
+  const total = ledgerStale ? {} : (list(parts.costs.ledger.rows).find((row) => row.line_id === 'total') ?? {});
+  const building = praxisStale ? '' : text(parts.praxis.praxis.summary);
   const spent = num(total.mtd_usd);
   const budget = num(total.budget_usd);
   const forecast = num(total.forecast_usd);
@@ -81,7 +61,11 @@ export function page(parts: Parts, now: Date): string {
       : broken
         ? `${broken} component${broken === 1 ? '' : 's'} need someone`
         : 'no component needs someone',
-    tradedWell ? 'trading ran and the books agree' : 'trading needs a look',
+    tradedWell
+      ? 'trading ran and the books agree'
+      : tradingTrouble.length
+        ? 'the trading records are missing or old'
+        : 'trading needs a look',
     spendUnknown ? 'spend is not known' : over ? 'spend is heading over budget' : 'spend is inside budget',
   ];
   const tone: Tone =
@@ -90,7 +74,9 @@ export function page(parts: Parts, now: Date): string {
     {
       label: 'Last trading day',
       value: sent !== undefined ? `${filled ?? '?'} of ${sent} filled` : 'no record',
-      note: `${parts.trading.orders?.trading_day ?? ''}; books ${clean ? 'agree with' : 'differ from'} the broker`,
+      note:
+        tradingTrouble[0] ??
+        `${parts.trading.orders?.trading_day ?? ''}; books ${clean ? 'agree with' : 'differ from'} the broker`,
       tone: tradedWell ? 'good' : 'bad',
     },
     {
@@ -101,9 +87,9 @@ export function page(parts: Parts, now: Date): string {
     },
     {
       label: 'Building today',
-      value: parts.building.summary?.match(/^(\d+) items? landed/)?.[1] ?? '–',
-      note: 'items landed by Praxis today',
-      tone: parts.building.summary ? 'plain' : 'unknown',
+      value: building.match(/^(\d+) items? landed/)?.[1] ?? '–',
+      note: praxisStale ?? 'items landed by Praxis today',
+      tone: building ? 'plain' : 'unknown',
     },
     {
       label: 'Components needing someone',

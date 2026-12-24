@@ -12,8 +12,8 @@ test('home never says nothing waits or nothing is broken when its records could 
       lines: [],
       components: unread,
       trading: { reconciliations: [], champions: [], problems: [] } as never,
-      money: {},
-      building: {},
+      costs: { ledger: {}, minutes: {}, problem: 'unread' },
+      praxis: { praxis: {}, shipru: {}, problem: 'unread' },
     },
     now,
   );

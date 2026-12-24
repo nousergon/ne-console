@@ -7,7 +7,7 @@ import { page as crucible, read as trading } from './crucible.ts';
 import { page as data, read as feeds } from './data.ts';
 import { page as delivery, read as work } from './delivery.ts';
 import { page as gen, read as genRead } from './gen.ts';
-import { building, page as home, money } from './home.ts';
+import { page as home } from './home.ts';
 import { page as media, read as readings } from './media.ts';
 import { MENU } from './menu.ts';
 import { judge, read, type Sources } from './now.ts';
@@ -23,7 +23,15 @@ export type Log = (event: string, fields?: Record<string, unknown>) => void;
 /** The path the console is served under on its host, such as `/next`; empty at the root. */
 export const BASE_PATH = /^(\/[a-z0-9-]+)*$/;
 /** Where the shell's own pages read their records: deployment facts, from the environment. */
-export type Records = { s3?: S3; trading?: S3; sources: Sources; asks?: string; components?: string };
+export type Records = {
+  s3?: S3;
+  trading?: S3;
+  sources: Sources;
+  asks?: string;
+  components?: string;
+  /** The deployment's single-name limit, shown beside the largest holding. */
+  nameLimitPct?: number;
+};
 /** Reads of the records are shared for this long, so open pages and reloads don't multiply them. */
 const SHARED_MS = 30_000;
 /** Records written once a day or less are read at most this often: their pages list many objects. */
@@ -38,7 +46,7 @@ function recent<T>(records: Records, name: string, at: Date, read: () => Promise
   mine.set(name, { at: at.getTime(), found });
   return found;
 }
-/** The shell's own pages: each reads its records in S3, never Grafana or the database. */
+/** The pages: each reads its records in S3, never the database. */
 const OWN: Record<string, (records: Records, at: Date, log: Log) => Promise<string>> = {
   home: async (records, at, log) => {
     const [running, waiting, parts, trades, spend, built] = await Promise.all([
@@ -46,8 +54,8 @@ const OWN: Record<string, (records: Records, at: Date, log: Log) => Promise<stri
       recent(records, 'asks', at, () => record(records.s3, records.asks, 'list of asks')),
       recent(records, 'components', at, () => record(records.s3, records.components, 'table of components')),
       recent(records, 'crucible', at, () => trading(records.s3, records.trading)),
-      recent(records, 'money', at, () => money(records.s3)),
-      recent(records, 'building', at, () => building(records.s3)),
+      recent(records, 'costs', at, () => ledger(records.s3)),
+      recent(records, 'praxis', at, () => builder(records.s3, records.sources.shipru)),
     ]);
     const lines = judge(running, at);
     log('home', {
@@ -56,7 +64,7 @@ const OWN: Record<string, (records: Records, at: Date, log: Log) => Promise<stri
       lines: lines.length,
       unknown: lines.filter((line) => line.state === 'Unknown').length,
     });
-    return home({ waiting, lines, components: parts, trading: trades, money: spend, building: built }, at);
+    return home({ waiting, lines, components: parts, trading: trades, costs: spend, praxis: built }, at);
   },
   data: async (records, at, log) => {
     const [found, parts] = await Promise.all([
@@ -73,7 +81,7 @@ const OWN: Record<string, (records: Records, at: Date, log: Log) => Promise<stri
   delivery: async (records, at, log) => {
     const found = await recent(records, 'delivery', at, () => work(records.s3));
     log('delivery', { repos: found.lines.length });
-    return delivery(found);
+    return delivery(found, at);
   },
   gen: async (records, at, log) => {
     const [found, parts] = await Promise.all([
@@ -89,7 +97,7 @@ const OWN: Record<string, (records: Records, at: Date, log: Log) => Promise<stri
       recent(records, 'components', at, () => record(records.s3, records.components, 'table of components')),
     ]);
     log('router', { rows: found.rows.length });
-    return router(found, components(parts, ['Router'], at));
+    return router(found, components(parts, ['Router'], at), at);
   },
   media: async (records, at, log) => {
     const found = await recent(records, 'media', at, () => readings(records.s3));
@@ -102,7 +110,7 @@ const OWN: Record<string, (records: Records, at: Date, log: Log) => Promise<stri
       recent(records, 'components', at, () => record(records.s3, records.components, 'table of components')),
     ]);
     log('praxis', { read: found.problem === undefined });
-    return praxis(found, components(parts, ['Praxis'], at));
+    return praxis(found, components(parts, ['Praxis'], at), at);
   },
   platform: async (records, at, log) => {
     const [found, parts] = await Promise.all([
@@ -118,7 +126,7 @@ const OWN: Record<string, (records: Records, at: Date, log: Log) => Promise<stri
   costs: async (records, at, log) => {
     const found = await recent(records, 'costs', at, () => ledger(records.s3));
     log('costs', { read: found.problem === undefined });
-    return costs(found);
+    return costs(found, at);
   },
   crucible: async (records, at, log) => {
     const [found, parts] = await Promise.all([
@@ -126,7 +134,7 @@ const OWN: Record<string, (records: Records, at: Date, log: Log) => Promise<stri
       recent(records, 'components', at, () => record(records.s3, records.components, 'table of components')),
     ]);
     log('crucible', { problems: found.problems.length, checks: found.reconciliations.length });
-    return crucible(found, components(parts, ['Crucible'], at));
+    return crucible(found, components(parts, ['Crucible'], at), at, records.nameLimitPct);
   },
 };
 /** Pages that Home replaced: their saved links land on Home. */
@@ -158,11 +166,9 @@ async function answer(
   const slug = /^\/p\/([a-z0-9-]+)$/.exec(url)?.[1];
   if (slug === undefined) return void response.writeHead(404).end('No such page');
   if (MOVED.has(slug)) return void response.writeHead(301, { location: `${base}/p/home` }).end();
-  // An own page's records are read beside the menu, never after it: they don't wait on Grafana.
   const build = Object.hasOwn(OWN, slug) ? OWN[slug] : undefined;
-  const found = MENU;
   const content = await build?.(records, new Date(), log);
-  const current = found.items.find((item) => item.slug === slug);
+  const current = MENU.items.find((item) => item.slug === slug);
   let own: string | undefined;
   if (content !== undefined) {
     const script = `setInterval(async()=>{try{const a=await fetch(${JSON.stringify(`${base}/own/${slug}`)});if(a.ok)document.getElementById('own').innerHTML=await a.text()}catch{}},${REFRESH_MS})`;
@@ -171,7 +177,7 @@ async function answer(
   const status = current !== undefined ? 200 : 404;
   response
     .writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
-    .end(render(found, current, base, own));
+    .end(render(MENU, current, base, own));
 }
 
 /** The server. The caller gives it a logger, the base path and where the records are, so a test can run it. */
@@ -207,6 +213,8 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
     if (tradingBucket && region) records.trading = bucket(tradingBucket, region);
     if (process.env.CONSOLE_ACTIONS_CHECK) records.asks = process.env.CONSOLE_ACTIONS_CHECK;
     if (process.env.CONSOLE_COMPONENTS_CHECK) records.components = process.env.CONSOLE_COMPONENTS_CHECK;
+    const limit = Number(process.env.CONSOLE_NAME_LIMIT_PCT);
+    if (process.env.CONSOLE_NAME_LIMIT_PCT && Number.isFinite(limit) && limit > 0) records.nameLimitPct = limit;
     serve(log, base, records).listen(port, '127.0.0.1', () => log('listening', { port, base }));
   }
 }
