@@ -22,6 +22,10 @@ export function line(title: string, series: Series[], unit = '', marks: Mark[] =
   const drawn = series.filter((one) => one.points.length > 0);
   if (drawn.length === 0) return `<figure><figcaption>${html(title)}</figcaption><p>No points yet.</p></figure>`;
   const days = [...new Set(drawn.flatMap((one) => one.points.map(([day]) => day)))].sort();
+  if (days.length < 2)
+    return `<figure><figcaption>${html(title)}</figcaption><p>One day so far (${html(days[0] ?? '')}): ${drawn
+      .map((one) => `${html(one.name)} ${html(number(one.points[0]?.[1] ?? 0, unit))}`)
+      .join(', ')}. The line starts with the second day.</p></figure>`;
   const values = drawn.flatMap((one) => one.points.map(([, value]) => value));
   const low = Math.min(...(fromZero ? [0] : []), ...values);
   const high = Math.max(...(fromZero ? [0] : []), ...values);

@@ -48,6 +48,36 @@ export function table(heads: string[], rows: { cells: Cell[]; tone?: Tone }[], e
   return `<table><thead><tr>${heads.map((head) => `<th>${html(head)}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table>`;
 }
 
+/** How long ago, in the unit a reader takes in at a glance. */
+export const ago = (iso: string, now: Date): string => {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return '–';
+  const minutes = Math.round((now.getTime() - at.getTime()) / 60_000);
+  return minutes < 120
+    ? `${minutes} min ago`
+    : minutes < 2880
+      ? `${Math.round(minutes / 60)} h ago`
+      : `${Math.round(minutes / 1440)} d ago`;
+};
+
+/** A row per check verdict (`latest.json`): its state, when it ran and what it found. */
+export const checks = (found: { id: string; found: Record<string, unknown> }[], now: Date): string => {
+  const said = (value: unknown): string => (typeof value === 'string' ? value : '');
+  return table(
+    ['Check', 'State', 'Ran', 'What it found'],
+    found.map((check) => ({
+      cells: [
+        said(check.found.label) || check.id,
+        said(check.found.status) || 'not read',
+        said(check.found.ran_at) ? ago(said(check.found.ran_at), now) : '–',
+        said(check.found.summary),
+      ],
+      tone: said(check.found.status) === 'ok' ? ('good' as const) : ('bad' as const),
+    })),
+    'No check was read.',
+  );
+};
+
 export const heading = (text: string): string => `<h2>${html(text)}</h2>`;
 
 /** Numbers as people read them. */

@@ -2,7 +2,7 @@
  * Platform: is the box healthy and does an alert reach someone. Reads the host-units table, the disk record and the
  * box's own checks; never the host itself.
  */
-import { type Tile, type Tone, table, tiles, verdict } from './blocks.ts';
+import { ago, checks as checkTable, type Tile, type Tone, table, tiles, verdict } from './blocks.ts';
 import { type Json, num, object, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
@@ -40,17 +40,6 @@ export async function read(s3: S3 | undefined): Promise<Read> {
 }
 
 const mib = (bytes: number | undefined): string => (bytes === undefined ? '–' : `${Math.round(bytes / 1_048_576)} MiB`);
-const ago = (iso: string, now: Date): string => {
-  const at = new Date(iso);
-  if (Number.isNaN(at.getTime())) return '–';
-  const minutes = Math.round((now.getTime() - at.getTime()) / 60_000);
-  return minutes < 120
-    ? `${minutes} min ago`
-    : minutes < 2880
-      ? `${Math.round(minutes / 60)} h ago`
-      : `${Math.round(minutes / 1440)} d ago`;
-};
-
 export function page(found: Read, components: string, now: Date): string {
   const failed = found.units.filter((row) => row.active_state === 'failed');
   const services = found.units.filter((row) => row.kind === 'service' && row.active_state === 'active');
@@ -137,19 +126,7 @@ export function page(found: Read, components: string, now: Date): string {
       })),
     'No running service was read.',
   );
-  const checks = table(
-    ['Check', 'State', 'Ran', 'What it found'],
-    found.checks.map((check) => ({
-      cells: [
-        text(check.found.label) || check.id,
-        text(check.found.status) || 'not read',
-        text(check.found.ran_at) ? ago(text(check.found.ran_at), now) : '–',
-        text(check.found.summary),
-      ],
-      tone: text(check.found.status) === 'ok' ? ('good' as const) : ('bad' as const),
-    })),
-    'No check was read.',
-  );
+  const checks = checkTable(found.checks, now);
   return [
     verdict(`${said}.`, tone),
     tiles(numbers),

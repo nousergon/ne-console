@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { fileURLToPath } from 'node:url';
 import { page as crucible, read as trading } from './crucible.ts';
 import { page as data, read as feeds } from './data.ts';
+import { page as gen, read as genRead } from './gen.ts';
 import { building, page as home, money } from './home.ts';
 import { page as media, read as readings } from './media.ts';
 import { MENU } from './menu.ts';
@@ -13,6 +14,7 @@ import { read as box, page as platform } from './platform.ts';
 import { read as builder, page as praxis } from './praxis.ts';
 import { components } from './products.ts';
 import { record } from './record.ts';
+import { page as router, read as routes } from './router.ts';
 import { bucket, type S3 } from './s3.ts';
 
 export type Log = (event: string, fields?: Record<string, unknown>) => void;
@@ -65,6 +67,22 @@ const OWN: Record<string, (records: Records, at: Date, log: Log) => Promise<stri
       days: found.history.length,
     });
     return data(found, components(parts, ['Data'], at), at);
+  },
+  gen: async (records, at, log) => {
+    const [found, parts] = await Promise.all([
+      recent(records, 'gen', at, () => genRead(records.s3)),
+      recent(records, 'components', at, () => record(records.s3, records.components, 'table of components')),
+    ]);
+    log('gen', { checks: found.checks.length, calls: found.usage.length });
+    return gen(found, components(parts, ['Gen'], at), at);
+  },
+  router: async (records, at, log) => {
+    const [found, parts] = await Promise.all([
+      recent(records, 'router', at, () => routes(records.s3)),
+      recent(records, 'components', at, () => record(records.s3, records.components, 'table of components')),
+    ]);
+    log('router', { rows: found.rows.length });
+    return router(found, components(parts, ['Router'], at));
   },
   media: async (records, at, log) => {
     const found = await recent(records, 'media', at, () => readings(records.s3));
