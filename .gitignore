@@ -1,4 +1,4 @@
-/node_modules/
+/node_modules
 /coverage/
 /local/
 /ne_console/shell/*.js
