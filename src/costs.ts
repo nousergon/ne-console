@@ -5,7 +5,7 @@
 import { problems, type Tile, type Tone, table, tiles, usd, verdict } from './blocks.ts';
 import { line } from './chart.ts';
 import { html } from './page.ts';
-import { DAILY_MAX_MS, type Json, list, num, object, stale, text } from './record.ts';
+import { DAILY_MAX_MS, fresh, type Json, list, num, object, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 /** The cost ledger's table: one row per line, `total` first. */
@@ -44,10 +44,10 @@ const daysIn = (period: string): number => {
 
 export function page(found: Read, now: Date): string {
   if (found.problem) return verdict(found.problem, 'unknown');
-  // An old ledger or minutes record says so and never gives a green verdict.
-  const ledgerStale = stale(found.ledger, now, LEDGER_MAX_MS, 'cost ledger');
-  const minutesStale = stale(found.minutes, now, MINUTES_MAX_MS, 'CI minutes record');
-  const rows = list(found.ledger.rows);
+  // An old ledger or minutes record is not used at all: its numbers read as not known, with the reason shown.
+  const ledger = fresh(found.ledger, now, LEDGER_MAX_MS, 'cost ledger');
+  const minutesRead = fresh(found.minutes, now, MINUTES_MAX_MS, 'CI minutes record');
+  const rows = list(ledger.value.rows);
   const total = rows.find((row) => row.line_id === 'total') ?? {};
   const spent = num(total.mtd_usd);
   const budget = num(total.budget_usd);
@@ -55,18 +55,24 @@ export function page(found: Read, now: Date): string {
   const period = text(total.billing_period);
   const over = rows.filter((row) => row.line_id !== 'total' && OVER.has(text(row.verdict)));
   const staleLines = rows.filter((row) => text(row.verdict) === 'Stale data');
-  const minutes = minutesStale ? {} : found.minutes;
+  const minutes = minutesRead.value;
   const cap = num(minutes.daily_cap);
   const projected = num(minutes.projected_billed_minutes);
   const heading = forecast !== undefined && budget !== undefined && forecast > budget;
+  // The month is known only from a current ledger that gives spend, budget and forecast.
+  const known = spent !== undefined && budget !== undefined && forecast !== undefined;
+  const minutesOver = projected !== undefined && cap !== undefined && projected > cap;
   const tone: Tone =
-    heading || (projected ?? 0) > (cap ?? Infinity)
+    heading || minutesOver
       ? 'bad'
-      : over.length || ledgerStale || minutesStale
+      : !known || over.length || projected === undefined || cap === undefined
         ? 'unknown'
         : 'good';
-  const said = `${period || 'This month'}: ${usd(spent)} spent of ${usd(budget)}, heading for ${usd(forecast)}${heading ? ', over budget' : ''}; ${over.length} line${over.length === 1 ? '' : 's'} over or going over; ${num(minutes.so_far_minutes) ?? '–'} paid CI minutes today, heading for ${projected ?? '–'} of ${cap ?? '–'}.`;
-  const usage = list(found.ledger.usage).map((row) => {
+  const month = known
+    ? `${period || 'This month'}: ${usd(spent)} spent of ${usd(budget)}, heading for ${usd(forecast)}${heading ? ', over budget' : ''}; ${over.length} line${over.length === 1 ? '' : 's'} over or going over`
+    : `This month's spend is not known`;
+  const said = `${month}; ${num(minutes.so_far_minutes) ?? '–'} paid CI minutes today, heading for ${projected ?? '–'} of ${cap ?? '–'}.`;
+  const usage = list(ledger.value.usage).map((row) => {
     const points = Object.entries(object(row.used_pct)).filter(([, value]) => typeof value === 'number');
     return { label: text(row.label) || text(row.model), used: num(points.at(-1)?.[1]), resets: text(row.week_resets) };
   });
@@ -74,21 +80,26 @@ export function page(found: Read, now: Date): string {
     {
       label: 'Spent this month',
       value: usd(spent),
-      note: `${budget ? Math.round((100 * (spent ?? 0)) / budget) : '–'}% of ${usd(budget)}`,
-      tone: spent !== undefined && budget !== undefined && spent > budget ? 'bad' : 'plain',
+      note: `${spent !== undefined && budget ? Math.round((100 * spent) / budget) : '–'}% of ${usd(budget)}`,
+      tone: spent === undefined || budget === undefined ? 'unknown' : spent > budget ? 'bad' : 'plain',
     },
-    { label: 'Month heading for', value: usd(forecast), note: `budget ${usd(budget)}`, tone: heading ? 'bad' : 'good' },
+    {
+      label: 'Month heading for',
+      value: usd(forecast),
+      note: `budget ${usd(budget)}`,
+      tone: !known ? 'unknown' : heading ? 'bad' : 'good',
+    },
     {
       label: 'Lines over or going over',
-      value: String(over.length),
+      value: ledger.problem ? '–' : String(over.length),
       note: `${staleLines.length} on stale data`,
-      tone: over.length ? 'unknown' : 'good',
+      tone: ledger.problem || over.length ? 'unknown' : 'good',
     },
     {
       label: 'Paid CI minutes today',
       value: String(num(minutes.so_far_minutes) ?? '–'),
       note: `heading for ${projected ?? '–'}; cap ${cap ?? '–'}`,
-      tone: projected === undefined ? 'unknown' : projected > (cap ?? Infinity) ? 'bad' : 'good',
+      tone: projected === undefined || cap === undefined ? 'unknown' : minutesOver ? 'bad' : 'good',
     },
     ...usage.map(
       (row): Tile => ({
@@ -106,7 +117,7 @@ export function page(found: Read, now: Date): string {
     { name: 'Spent', points: trend },
     {
       name: 'Budget pace',
-      points: trend.map(([day]) => [day, ((budget ?? 0) * Number(day.slice(8))) / length]),
+      points: budget === undefined ? [] : trend.map(([day]) => [day, (budget * Number(day.slice(8))) / length]),
       colour: '#9ca3af',
     },
   ]);
@@ -133,7 +144,7 @@ export function page(found: Read, now: Date): string {
   );
   return [
     verdict(said, tone),
-    problems([ledgerStale, minutesStale]),
+    problems([ledger.problem, minutesRead.problem]),
     tiles(numbers),
     `<div class="charts">${chart}</div>`,
     `<h2>Lines with a dollar or more this month</h2>${lines}`,

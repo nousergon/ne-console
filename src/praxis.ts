@@ -5,7 +5,7 @@
 import { problems, type Tile, type Tone, table, tiles, usd, verdict } from './blocks.ts';
 import { line } from './chart.ts';
 import { html } from './page.ts';
-import { type Json, list, num, object, stale, text } from './record.ts';
+import { fresh, type Json, list, num, object, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 /** Praxis's day record. */
@@ -13,7 +13,8 @@ export const PRAXIS = 'ops/checks/praxis-metrics/latest.json';
 /** Items landed a day below this is a day the builder did not earn its keep. */
 export const LANDED_FLOOR = 10;
 const RUNS = 12;
-const HOUR_MS = 3_600_000;
+/** Both records name their own cadence; this is the age limit for one that does not. Home uses the same. */
+export const PRAXIS_MAX_MS = 3_600_000;
 
 export type Read = { praxis: Json; shipru: Json; problem?: string };
 
@@ -40,25 +41,29 @@ const share = (part: number | undefined, whole: number | undefined): string =>
 
 export function page(found: Read, components: string, now: Date): string {
   if (found.problem) return verdict(found.problem, 'unknown');
-  // Both records name their cadence; an old one says so and never reads green.
-  const praxisStale = stale(found.praxis, now, HOUR_MS, 'Praxis record');
-  const shipruStale = stale(found.shipru, now, HOUR_MS, 'Shipru record');
-  const days = rows(found.praxis, 'day').sort((a, b) => text(a.day).localeCompare(text(b.day)));
+  // An old record is not used: its numbers read as not known, with the reason shown.
+  const praxisRead = fresh(found.praxis, now, PRAXIS_MAX_MS, 'Praxis record');
+  const shipruRead = fresh(found.shipru, now, PRAXIS_MAX_MS, 'Shipru record');
+  const builder = praxisRead.value;
+  const other = shipruRead.value;
+  const days = rows(builder, 'day').sort((a, b) => text(a.day).localeCompare(text(b.day)));
   const today = days.at(-1) ?? {};
   const weekAgo = days.at(-8);
-  const landed = num(today.landed) ?? 0;
+  const landed = num(today.landed);
   const week = days.slice(-7).reduce((sum, row) => sum + (num(row.landed) ?? 0), 0);
-  const alerts = rows(found.praxis, 'alert');
-  const tone: Tone = landed < LANDED_FLOOR ? 'bad' : alerts.length || praxisStale ? 'unknown' : 'good';
+  const alerts = rows(builder, 'alert');
+  const tone: Tone =
+    landed === undefined ? 'unknown' : landed < LANDED_FLOOR ? 'bad' : alerts.length ? 'unknown' : 'good';
   const spent = num(today.cost_usd);
-  const said = `${text(today.day) || 'Today'}: ${landed} items landed (floor ${LANDED_FLOOR}), ${num(today.last20_final_pct) ?? '–'}% of the last 20 finished items landed; ${alerts.length ? `${alerts.length} alert${alerts.length === 1 ? '' : 's'} open` : 'no alert open'}.`;
-  const change = weekAgo ? landed - (num(weekAgo.landed) ?? 0) : undefined;
+  const said = `${text(today.day) || 'Today'}: ${landed ?? 'an unknown number of'} items landed (floor ${LANDED_FLOOR}), ${num(today.last20_final_pct) ?? '–'}% of the last 20 finished items landed; ${alerts.length ? `${alerts.length} alert${alerts.length === 1 ? '' : 's'} open` : 'no alert open'}.`;
+  const before = num(weekAgo?.landed);
+  const change = landed !== undefined && before !== undefined ? landed - before : undefined;
   const numbers: Tile[] = [
     {
       label: 'Items landed',
-      value: String(landed),
-      note: `floor ${LANDED_FLOOR}; ${change === undefined ? '' : `${change >= 0 ? '+' : ''}${change} on a week ago; `}${week} in 7 days`,
-      tone: landed < LANDED_FLOOR ? 'bad' : 'good',
+      value: landed === undefined ? '–' : String(landed),
+      note: `floor ${LANDED_FLOOR}; ${change === undefined ? '' : `${change >= 0 ? '+' : ''}${change} on a week ago; `}${landed === undefined ? '' : `${week} in 7 days`}`,
+      tone: landed === undefined ? 'unknown' : landed < LANDED_FLOOR ? 'bad' : 'good',
     },
     {
       label: 'Last 20 finished that landed',
@@ -81,8 +86,8 @@ export function page(found: Read, components: string, now: Date): string {
     {
       label: 'Waiting on a person',
       value: String(num(today.waiting_for_person) ?? '–'),
-      note: `oldest ${num(today.waiting_for_person_oldest_h) ?? 0} h`,
-      tone: (num(today.waiting_for_person) ?? 0) > 0 ? 'unknown' : 'plain',
+      note: `oldest ${num(today.waiting_for_person_oldest_h) ?? '–'} h`,
+      tone: (num(today.waiting_for_person) ?? 1) > 0 ? 'unknown' : 'plain',
     },
   ];
   const chart = line(
@@ -95,13 +100,13 @@ export function page(found: Read, components: string, now: Date): string {
     '',
   );
   const meters = new Map(
-    rows(found.praxis, 'family')
+    rows(builder, 'family')
       .filter((row) => text(row.key).startsWith('meter:'))
       .map((row) => [text(row.family), num(row.used_pct)]),
   );
   const families = table(
     ['Model family', 'Drafts', 'Landed', 'Landed share', 'Cost'],
-    rows(found.praxis, 'family')
+    rows(builder, 'family')
       .filter((row) => text(row.key).startsWith('family:'))
       .map((row) => ({
         cells: [
@@ -130,7 +135,7 @@ export function page(found: Read, components: string, now: Date): string {
   );
   const runs = table(
     ['Item', 'Drafted by', 'Outcome', 'Why'],
-    rows(found.praxis, 'run')
+    rows(builder, 'run')
       .sort((a, b) => text(b.ended_at).localeCompare(text(a.ended_at)))
       .slice(0, RUNS)
       .map((row) => ({
@@ -144,9 +149,9 @@ export function page(found: Read, components: string, now: Date): string {
       })),
     'No run recorded.',
   );
-  const feed = rows(found.shipru, 'feed')[0] ?? {};
-  const shipruModels = rows(found.shipru, 'model');
-  const shipru = `<p>${html(text(found.shipru.summary) || 'Shipru’s record could not be read.')}</p>${table(
+  const feed = rows(other, 'feed')[0] ?? {};
+  const shipruModels = rows(other, 'model');
+  const shipru = `<p>${html(text(other.summary) || 'Shipru’s record could not be read.')}</p>${table(
     ['Model', 'Role', 'Sessions', 'Landed', 'Cost'],
     shipruModels.map((row) => ({
       cells: [
@@ -161,7 +166,7 @@ export function page(found: Read, components: string, now: Date): string {
   )}<p class="note">Landed in the last day: ${num(feed.landed_last_day) ?? '–'}; worker ${html(text(feed.worker) || 'unknown')}.</p>`;
   return [
     verdict(said, tone),
-    problems([praxisStale, shipruStale]),
+    problems([praxisRead.problem, shipruRead.problem]),
     tiles(numbers),
     `<div class="charts">${chart}</div>`,
     `<h2>Open alerts</h2>${open}`,

@@ -1,0 +1,119 @@
+import assert from 'node:assert/strict';
+import type { AddressInfo } from 'node:net';
+import { test } from 'node:test';
+import { page as crucible, read as crucibleRead } from '../src/crucible.ts';
+import { serve } from '../src/main.ts';
+import { MENU } from '../src/menu.ts';
+import { page as platform } from '../src/platform.ts';
+import { page as router } from '../src/router.ts';
+import type { S3 } from '../src/s3.ts';
+
+const GOOD = '#d7f5dd';
+const ALL_CLEAR = /Every feed ran|Every route can be used|No unit failed|nothing waits for you|books agree/;
+const OLD = '2026-11-01T00:00:00Z';
+
+/** A store whose every record is a healthy answer written weeks ago: what a writer that stopped leaves behind. */
+const oldOk = JSON.stringify({
+  status: 'ok',
+  summary: { n_orders: 3, n_filled: 3 },
+  ran_at: OLD,
+  generated_utc: OLD,
+  valid_until: OLD,
+  cadence_minutes: 15,
+  trading_day: '2026-11-01',
+  clean: true,
+  metrics: { open_count: 5, opened_last_24h: 0, closed_last_24h: 1, parked_last_24h: 0, median_age_days: 3 },
+  clauses_met: 10,
+  clauses_total: 10,
+  rows: [
+    { line_id: 'total', mtd_usd: 10, budget_usd: 100, forecast_usd: 20 },
+    { table: 'day', day: '2026-11-01', landed: 50 },
+    { model: 'ALL', source: 'ALL', category: 'ALL', state: 'complete', day: '2026-11-01', calls: 9 },
+    { unit: 'a.service', kind: 'service', active_state: 'active' },
+  ],
+});
+const stores: Record<string, S3> = {
+  'none of its records can be read': {
+    list: async () => [],
+    get: async () => Promise.reject(new Error('unread')),
+    folders: async () => [],
+  },
+  'every record is weeks old': {
+    list: async (prefix) => [{ key: `${prefix}2026-11-01.json`, modified: new Date(OLD) }],
+    get: async () => oldOk,
+    folders: async (prefix) => [`${prefix}2026-11-01/`],
+  },
+};
+
+for (const [when, s3] of Object.entries(stores)) {
+  test(`no page reads green or all clear when ${when}`, async () => {
+    const server = serve(() => {}, '', { s3, trading: s3, sources: {}, asks: 'a/', components: 'c/' });
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    const { port } = server.address() as AddressInfo;
+    try {
+      for (const item of MENU.items) {
+        if (item.slug === 'media') continue; // Media is the one page without a health verdict.
+        const body = await (await fetch(`http://127.0.0.1:${port}/own/${item.slug}`)).text();
+        const first = /<p class="verdict" style="background:([^"]+)"/.exec(body)?.[1];
+        assert.notEqual(first, GOOD, `${item.slug}: verdict is green`);
+        assert.doesNotMatch(body, ALL_CLEAR, `${item.slug}: says all clear`);
+      }
+    } finally {
+      server.close();
+    }
+  });
+}
+
+const now = new Date('2026-12-24T18:00:00Z');
+const recent = new Date(now.getTime() - 600_000).toISOString();
+const verdictTone = (html: string) => /<p class="verdict" style="background:([^"]+)"/.exec(html)?.[1];
+
+test('an unreadable newest broker check is not covered by the clean check of the day before', async () => {
+  const days: Record<string, string> = {
+    'crucible/trader/reconciliation/2026-12-23.json': JSON.stringify({ trading_day: '2026-12-23', clean: true }),
+    'crucible/trader/execution_shortfall/2026-12-24.json': JSON.stringify({
+      trading_day: '2026-12-24',
+      summary: { n_orders: 2, n_filled: 2 },
+    }),
+    'crucible/trader/order_books/2026-12-24.json': JSON.stringify({ trading_day: '2026-12-24', rows: [] }),
+  };
+  const store: S3 = {
+    list: async (prefix) =>
+      [...Object.keys(days), 'crucible/trader/reconciliation/2026-12-24.json']
+        .filter((key) => key.startsWith(prefix))
+        .map((key) => ({ key, modified: now })),
+    get: async (key) =>
+      days[key] ??
+      (key.endsWith('latest.json') ? JSON.stringify({ generated_utc: recent }) : Promise.reject(new Error('unread'))),
+  };
+  const found = await crucibleRead(store, store);
+  const html = crucible(found, '', now);
+  assert.notEqual(verdictTone(html), GOOD);
+  assert.doesNotMatch(html, /books agree/);
+});
+
+test('a missing disk record or routes check is unknown, not healthy', () => {
+  const box = platform(
+    {
+      units: [{ unit: 'a.service', kind: 'service', active_state: 'active' }],
+      unitsAt: recent,
+      diskRecord: {},
+      checks: [{ id: 'alert-delivery', found: { status: 'ok', ran_at: recent, cadence_minutes: 180 } }],
+    },
+    '',
+    now,
+  );
+  assert.notEqual(verdictTone(box), GOOD);
+  const routes = router(
+    {
+      rows: [{ model: 'ALL', source: 'ALL', category: 'ALL', state: 'complete', day: '2026-12-23', calls: 4 }],
+      written: recent,
+      daily: { status: 'ok', ran_at: recent, cadence_minutes: 60 },
+      funded: {},
+    },
+    '',
+    now,
+  );
+  assert.notEqual(verdictTone(routes), GOOD);
+  assert.doesNotMatch(routes, /Every route can be used/);
+});

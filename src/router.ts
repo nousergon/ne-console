@@ -3,7 +3,7 @@
  * routes cannot be used. Reads the daily usage table (the router's own log and Praxis's traces), its daily verdict
  * and the funded-routes check.
  */
-import { problems, type Tile, type Tone, table, tiles, verdict } from './blocks.ts';
+import { heading, problems, type Tile, type Tone, table, tiles, verdict } from './blocks.ts';
 import { line } from './chart.ts';
 import { DAILY_MAX_MS, type Json, list, num, object, stale, text, verdictOf } from './record.ts';
 import type { S3 } from './s3.ts';
@@ -13,6 +13,7 @@ export const DAILY = 'ops/checks/llm_usage_daily/latest.json';
 export const FUNDED = 'ops/checks/router-funded-depth/latest.json';
 /** Calls no program owns are calls nobody can be asked about; past this share the gap needs closing. */
 export const UNATTRIBUTED_LIMIT_PCT = 10;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 export type Read = { rows: Json[]; written?: string; daily: Json; funded: Json; problem?: string };
 
@@ -67,43 +68,51 @@ function sum(
 export function page(found: Read, components: string, now: Date): string {
   if (found.problem) return verdict(found.problem, 'unknown');
   // The usage table is written once a day; the routes check names its cadence.
+  // An old table is not used: its numbers read as not known, with the reason shown.
   const usageStale = stale({ generated_utc: found.written }, now, DAILY_MAX_MS, 'model usage table');
+  const rows = usageStale ? [] : found.rows;
   const routesKnown = verdictOf(found.funded, now) !== 'unknown';
-  const totals = found.rows
-    .filter((row) => row.model === 'ALL' && row.source === 'ALL' && row.category === 'ALL')
+  // Only rows whose day is a real date are used: the day is shown and does date arithmetic.
+  const totals = rows
+    .filter((row) => row.model === 'ALL' && row.source === 'ALL' && row.category === 'ALL' && DAY.test(text(row.day)))
     .sort((a, b) => text(a.day).localeCompare(text(b.day)));
   const latest = totals.filter((row) => row.state === 'complete').at(-1) ?? {};
   const day = text(latest.day);
-  const weekAgo = totals.find(
-    (row) => row.day === new Date(Date.parse(`${day}T00:00:00Z`) - 7 * 86_400_000).toISOString().slice(0, 10),
-  );
-  const detail = found.rows.filter((row) => row.day === day && row.model !== 'ALL' && row.category !== 'ALL');
+  const weekBefore = day ? new Date(Date.parse(`${day}T00:00:00Z`) - 7 * 86_400_000).toISOString().slice(0, 10) : '';
+  const weekAgo = day ? totals.find((row) => row.day === weekBefore) : undefined;
+  const detail = rows.filter((row) => day && row.day === day && row.model !== 'ALL' && row.category !== 'ALL');
   const programs = sum(detail, 'category');
   const models = sum(detail, 'model');
-  const calls = num(latest.calls) ?? 0;
+  const calls = num(latest.calls);
   const unattributed = programs.find((row) => row.key === 'unattributed')?.calls ?? 0;
-  const unattributedPct = calls ? (100 * unattributed) / calls : 0;
-  const failed = num(latest.calls_failed) ?? 0;
+  const unattributedPct = calls ? (100 * unattributed) / calls : undefined;
+  const failed = num(latest.calls_failed);
+  const over = unattributedPct !== undefined && unattributedPct > UNATTRIBUTED_LIMIT_PCT;
   const coverage = routesKnown ? object(found.funded.coverage) : {};
   const unfunded = routesKnown ? list(found.funded.findings) : [];
   const dailyOk = verdictOf(found.daily, now) === 'ok';
   const tone: Tone =
-    !dailyOk || unattributedPct > UNATTRIBUTED_LIMIT_PCT
+    over || verdictOf(found.daily, now) === 'bad'
       ? 'bad'
-      : unfunded.length || usageStale || !routesKnown
+      : unfunded.length || !dailyOk || calls === undefined || unattributedPct === undefined || !routesKnown
         ? 'unknown'
         : 'good';
   const change = (now: number | undefined, then: number | undefined): string =>
     now === undefined || then === undefined || then === 0
       ? 'no week-ago day'
       : `${now >= then ? '+' : ''}${Math.round((100 * (now - then)) / then)}% on a week ago`;
-  const said = `${day || 'No complete day'}: ${calls} model calls cost ${dollars(num(latest.spend_usd))}; ${Math.round(unattributedPct)}% belong to no program; ${num(coverage.ok) ?? '–'} of ${num(coverage.owed) ?? '–'} routes can be used${dailyOk ? '' : `; the daily count is behind: ${text(found.daily.summary)}`}.`;
+  const said = `${day ? `${day}: ${calls ?? '–'} model calls cost ${dollars(num(latest.spend_usd))}; ${unattributedPct === undefined ? '–' : Math.round(unattributedPct)}% belong to no program` : 'No current complete day of model calls'}; ${num(coverage.ok) ?? '–'} of ${num(coverage.owed) ?? '–'} routes can be used${dailyOk ? '' : `; the daily count is behind: ${text(found.daily.summary)}`}.`;
   const numbers: Tile[] = [
-    { label: 'Model calls', value: String(calls), note: change(calls, num(weekAgo?.calls)) },
+    {
+      label: 'Model calls',
+      value: calls === undefined ? '–' : String(calls),
+      note: change(calls, num(weekAgo?.calls)),
+      ...(calls === undefined ? { tone: 'unknown' as const } : {}),
+    },
     {
       label: 'Spend',
       value: dollars(num(latest.spend_usd)),
-      note: `${change(num(latest.spend_usd), num(weekAgo?.spend_usd))}; ${num(latest.calls_unpriced) ?? 0} calls unpriced`,
+      note: `${change(num(latest.spend_usd), num(weekAgo?.spend_usd))}; ${num(latest.calls_unpriced) ?? '–'} calls unpriced`,
     },
     {
       label: 'Slowest 5% take over',
@@ -112,9 +121,9 @@ export function page(found: Read, components: string, now: Date): string {
     },
     {
       label: 'Calls that belong to no program',
-      value: `${Math.round(unattributedPct)}%`,
-      note: `limit ${UNATTRIBUTED_LIMIT_PCT}%; ${failed} calls failed`,
-      tone: unattributedPct > UNATTRIBUTED_LIMIT_PCT ? 'bad' : 'good',
+      value: unattributedPct === undefined ? '–' : `${Math.round(unattributedPct)}%`,
+      note: `limit ${UNATTRIBUTED_LIMIT_PCT}%; ${failed ?? '–'} calls failed`,
+      tone: unattributedPct === undefined ? 'unknown' : over ? 'bad' : 'good',
     },
     {
       label: 'Routes that can be used',
@@ -125,14 +134,14 @@ export function page(found: Read, components: string, now: Date): string {
           : unfunded.length
             ? `${unfunded.length} unfunded or cooled down`
             : 'all funded',
-      tone: unfunded.length || num(coverage.owed) === undefined ? 'unknown' : 'good',
+      tone: unfunded.length || !routesKnown || num(coverage.owed) === undefined ? 'unknown' : 'good',
     },
   ];
   const chart = line('Model calls by day', [
     { name: 'All calls', points: totals.map((row) => [text(row.day), num(row.calls) ?? 0]) },
     {
       name: 'Through the router',
-      points: found.rows
+      points: rows
         .filter((row) => row.model === 'ALL' && row.source === 'router' && row.category === 'ALL')
         .sort((a, b) => text(a.day).localeCompare(text(b.day)))
         .map((row) => [text(row.day), num(row.calls) ?? 0]),
@@ -145,7 +154,7 @@ export function page(found: Read, components: string, now: Date): string {
     ['Program', 'Calls', 'Spend', 'Unpriced calls', 'Slowest 5%'],
     programs.map((row) => ({
       cells: [row.key, String(row.calls), dollars(row.spend), String(row.unpriced), seconds(row.p95)],
-      ...(row.key === 'unattributed' && unattributedPct > UNATTRIBUTED_LIMIT_PCT ? { tone: 'bad' as const } : {}),
+      ...(row.key === 'unattributed' && over ? { tone: 'bad' as const } : {}),
     })),
     'No calls on that day.',
   );
@@ -157,15 +166,19 @@ export function page(found: Read, components: string, now: Date): string {
   const routes = table(
     ['Route', 'Why it cannot be used'],
     unfunded.map((row) => ({ cells: [text(row.key), text(row.detail)], tone: 'unknown' as const })),
-    'Every route can be used.',
+    routesKnown
+      ? 'Every route can be used.'
+      : 'The routes check is missing or out of date, so which routes work is not known.',
   );
   return [
     verdict(said, tone),
     problems([usageStale, routesKnown ? undefined : 'The routes check is missing or out of date.']),
     tiles(numbers),
     `<div class="charts">${chart}${spend}</div>`,
-    `<h2>By program, ${day}</h2>${byProgram}`,
-    `<h2>By model, ${day}</h2>${byModel}`,
+    heading(`By program, ${day || 'no current day'}`),
+    byProgram,
+    heading(`By model, ${day || 'no current day'}`),
+    byModel,
     `<h2>Routes that cannot be used</h2>${routes}`,
     `<h2>Components</h2>${components}`,
   ].join('');

@@ -5,7 +5,7 @@
 import { problems, type Tile, type Tone, table, tiles, verdict } from './blocks.ts';
 import { line } from './chart.ts';
 import { html } from './page.ts';
-import { list, num, object, stale, text } from './record.ts';
+import { fresh, list, num, object, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 export const BOARD = 'data_collection/gates/board/latest.json';
@@ -80,24 +80,28 @@ const back = (now: Date, days: number): string[] =>
 
 export function page(found: Read, components: string, now: Date): string {
   if (found.problem) return verdict(found.problem, 'unknown');
-  const board = found.board;
-  // The board is written once a trading day; past three days it is out of date (a long weekend included).
-  const boardStale = stale(board, now, BOARD_MAX_MS, 'data-collection board');
+  // The board is written once a trading day; past three days it is out of date (a long weekend included), and
+  // neither it nor the feeds read from it are used.
+  const read = fresh(found.board, now, BOARD_MAX_MS, 'data-collection board');
+  const boardStale = read.problem;
+  const board = read.value;
+  const feeds = boardStale ? [] : found.feeds;
+  const known = feeds.length > 0;
   const met = num(board.clauses_met);
   const total = num(board.clauses_total);
-  const late = found.feeds.filter((feed) => !feed.met);
+  const late = feeds.filter((feed) => !feed.met);
   const links = object(board.connection_counts);
   const weekAgo = found.history.at(-8);
   const newest = found.history.at(-1);
   const moved = newest && weekAgo ? newest.met - weekAgo.met : undefined;
-  const tone: Tone = late.length ? 'bad' : boardStale || found.feeds.length === 0 ? 'unknown' : 'good';
-  const said = `Trading day ${text(board.trading_day) || '–'}: ${found.feeds.length - late.length} of ${found.feeds.length} feeds ran when due; the board has ${met ?? '–'} of ${total ?? '–'} checks met${moved === undefined ? '' : ` (${moved >= 0 ? '+' : ''}${moved} in a week)`}.`;
+  const tone: Tone = late.length ? 'bad' : !known ? 'unknown' : 'good';
+  const said = `Trading day ${text(board.trading_day) || '–'}: ${known ? `${feeds.length - late.length} of ${feeds.length}` : 'an unknown number of'} feeds ran when due; the board has ${met ?? '–'} of ${total ?? '–'} checks met${moved === undefined ? '' : ` (${moved >= 0 ? '+' : ''}${moved} in a week)`}.`;
   const numbers: Tile[] = [
     {
       label: 'Feeds that ran when due',
-      value: `${found.feeds.length - late.length} of ${found.feeds.length}`,
+      value: known ? `${feeds.length - late.length} of ${feeds.length}` : '–',
       note: 'target: all',
-      tone: late.length ? 'bad' : 'good',
+      tone: late.length ? 'bad' : known ? 'good' : 'unknown',
     },
     {
       label: 'Board checks met',
@@ -107,7 +111,7 @@ export function page(found: Read, components: string, now: Date): string {
     {
       label: 'Feeds connected',
       value: `${num(links.connected) ?? '–'} of ${num(links.units_total) ?? '–'}`,
-      note: `${num(links.unconnected) ?? 0} not connected, ${num(links.unconnected_undecided) ?? 0} of them undecided`,
+      note: `${num(links.unconnected) ?? '–'} not connected, ${num(links.unconnected_undecided) ?? '–'} of them undecided`,
       tone: (num(links.unconnected_undecided) ?? 0) > 0 ? 'unknown' : 'plain',
     },
     {
@@ -125,7 +129,7 @@ export function page(found: Read, components: string, now: Date): string {
   );
   const days = back(now, GRID_DAYS);
   const head = `<tr><th>Feed</th>${days.map((day) => `<th title="${day}">${day.slice(8)}</th>`).join('')}</tr>`;
-  const body = [...found.feeds]
+  const body = [...feeds]
     .sort((a, b) => Number(a.met) - Number(b.met) || a.id.localeCompare(b.id, 'en', { numeric: true }))
     .map(
       (feed) =>
@@ -143,11 +147,11 @@ export function page(found: Read, components: string, now: Date): string {
       cells: [`${feed.id} ${feed.name}`, feed.detail.split(/ — |\. (?=[A-Z])/)[0] ?? ''],
       tone: 'bad' as const,
     })),
-    'Every feed ran when due.',
+    known ? 'Every feed ran when due.' : 'Which feeds ran is not known.',
   );
   return [
     verdict(said, tone),
-    problems([boardStale, found.feeds.length ? undefined : 'The board lists no feeds.']),
+    problems([boardStale ?? (known ? undefined : 'The board lists no feeds.')]),
     tiles(numbers),
     `<div class="charts">${chart}</div>`,
     `<h2>Feeds that missed a run</h2>${missed}`,

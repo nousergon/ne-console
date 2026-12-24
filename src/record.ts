@@ -55,6 +55,21 @@ export function stale(found: Json, now: Date, maxMs: number, what: string): stri
     : undefined;
 }
 
+/**
+ * A record as a page may use it: the record itself while it can be trusted, else an empty record and the reason. A
+ * page reads every record that sets its verdict through this, so an old record's last values never reach a tile, a
+ * verdict or an all-clear line: they read as unknown, with the reason shown.
+ */
+export function fresh(
+  found: Json | undefined,
+  now: Date,
+  maxMs: number,
+  what: string,
+): { value: Json; problem?: string } {
+  const problem = stale(found ?? {}, now, maxMs, what);
+  return problem === undefined ? { value: found ?? {} } : { value: {}, problem };
+}
+
 /** A daily writer's record, with six hours' slack: the age past which a record that names no cadence of its own is out of date. */
 export const DAILY_MAX_MS = 30 * 3_600_000;
 /** A check verdict as a page reads it: ok, not ok, or unknown when it is missing or out of date. */

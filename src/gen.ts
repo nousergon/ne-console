@@ -5,7 +5,7 @@
  */
 import { ago, checks, type Tile, type Tone, table, tiles, verdict } from './blocks.ts';
 import { line } from './chart.ts';
-import { type Json, list, num, object, stale, text, verdictOf } from './record.ts';
+import { fresh, type Json, list, num, object, text, verdictOf } from './record.ts';
 import { USAGE } from './router.ts';
 import type { S3 } from './s3.ts';
 
@@ -50,12 +50,13 @@ export function page(found: Read, components: string, now: Date): string {
   const healthy = state === 'ok';
   const answering = state === 'unknown' ? 'not known' : healthy ? 'yes' : 'check failed';
   // An old test record says nothing about the newest build.
-  const testsFresh = stale(found.tests, now, TESTS_MAX_MS, 'test record') === undefined;
-  const cases = testsFresh ? list(found.tests.cases) : [];
+  const testRecord = fresh(found.tests, now, TESTS_MAX_MS, 'test record');
+  const cases = list(testRecord.value.cases);
   const passed = cases.filter((one) => one.passed === true).length;
   const failing = cases.filter((one) => one.passed !== true);
   const swap = check('agent-swap-gen');
-  const live = verdictOf(swap, now) === 'ok';
+  const swapState = verdictOf(swap, now);
+  const live = swapState === 'ok';
   const backedUp = verdictOf(check('gen_state_backup'), now) === 'ok';
   const tone: Tone =
     health === ''
@@ -73,8 +74,14 @@ export function page(found: Read, components: string, now: Date): string {
         : `Gen's health check failed: ${text(check('gen_health').summary) || 'no reason given'}`,
     cases.length
       ? `its newest build passed ${passed} of ${cases.length} conversation tests`
-      : 'its newest build has no test record',
-    live ? 'the newest passing build is live' : `the newest build is not live: ${text(swap.summary) || 'no record'}`,
+      : testRecord.problem
+        ? 'whether its newest build passes its conversation tests is not known'
+        : 'its newest build has no conversation tests',
+    live
+      ? 'the newest passing build is live'
+      : swapState === 'unknown'
+        ? 'whether the newest build is live is not known'
+        : `the newest build is not live: ${text(swap.summary) || 'no reason given'}`,
     backedUp ? 'its memory was backed up in the last two days' : 'its memory backup is late or not known',
   ].join('; ');
   const days = [...new Set(found.usage.map((row) => text(row.day)))].sort();
@@ -97,13 +104,13 @@ export function page(found: Read, components: string, now: Date): string {
     {
       label: 'Conversation tests passed',
       value: cases.length ? `${passed} of ${cases.length}` : '–',
-      note: `build ${text(found.tests.ops_sha).slice(0, 12) || 'newest'}, tested ${ago(text(found.tests.ran_at), now)}; target all`,
+      note: `build ${text(testRecord.value.ops_sha).slice(0, 12) || 'newest'}, tested ${ago(text(testRecord.value.ran_at), now)}; target all`,
       tone: !cases.length ? 'unknown' : failing.length ? 'bad' : 'good',
     },
     {
       label: 'Newest build live',
-      value: live ? 'yes' : 'no',
-      note: text(check('gen_deploy').summary),
+      value: live ? 'yes' : swapState === 'unknown' ? 'not known' : 'no',
+      note: swapState === 'unknown' ? 'the release check is missing or out of date' : text(swap.summary),
       tone: live ? 'good' : 'unknown',
     },
     {
@@ -127,7 +134,7 @@ export function page(found: Read, components: string, now: Date): string {
       ],
       tone: one.passed === true ? ('good' as const) : ('bad' as const),
     })),
-    'No test record.',
+    testRecord.problem ?? 'No conversation tests on the newest build.',
   );
   return [
     verdict(`${said}.`, tone),

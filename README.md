@@ -4,7 +4,7 @@ The operations console: one menu over ten pages. Each page opens with a verdict 
 
 ## How a page gets its data
 
-Each page module reads the records it needs, such as a check's `latest.json` and `rows.json`, the cost ledger's table or the trading records. A record that is missing or unreadable, or older than its `valid_until`, twice its `cadence_minutes` or the age its page allows, is shown as unknown or out of date, never as healthy (`record.ts` `stale()`, one rule for every page). Reads are shared for 30 seconds, and for 15 minutes on pages that list many objects.
+Each page module reads the records it needs, such as a check's `latest.json` and `rows.json`, the cost ledger's table or the trading records. A record that is missing or unreadable, or older than its `valid_until`, twice its `cadence_minutes` or the age its page allows, is not used at all: a page reads it through `record.ts` `fresh()`, which hands back an empty record and the reason, so its numbers show as not known and the verdict as unknown, never the last good answer. `test/unknown.test.ts` renders every page from a store that can't be read and from one whose records are weeks old, and fails if any page then reads green or all clear. Reads are shared for 30 seconds, and for 15 minutes on pages that list many objects.
 
 The component rows on Home and at the foot of each page come from `nousergon_lib.console_metrics`, which writes one row per registered component with the page it belongs to.
 

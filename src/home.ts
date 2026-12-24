@@ -10,9 +10,9 @@ import { problemsAt, type Read as Trading } from './crucible.ts';
 import type { Line } from './now.ts';
 import { table as running } from './now.ts';
 import { html } from './page.ts';
-import type { Read as Praxis } from './praxis.ts';
+import { PRAXIS_MAX_MS, type Read as Praxis } from './praxis.ts';
 import { count, products } from './products.ts';
-import { type Json, list, num, object, problem, type Record_, stale, text } from './record.ts';
+import { fresh, list, num, object, problem, type Record_, text } from './record.ts';
 
 export type Parts = {
   waiting: Record_;
@@ -36,10 +36,11 @@ export function page(parts: Parts, now: Date): string {
   // The same records and the same age rule as the Crucible, Costs and Praxis pages.
   const tradingTrouble = problemsAt(parts.trading, now);
   const tradedWell = tradingTrouble.length === 0 && sent !== undefined && filled === sent && clean;
-  const ledgerStale = parts.costs.problem ?? stale(parts.costs.ledger, now, LEDGER_MAX_MS, 'cost ledger');
-  const praxisStale = parts.praxis.problem ?? stale(parts.praxis.praxis, now, LEDGER_MAX_MS, 'Praxis record');
-  const total = ledgerStale ? {} : (list(parts.costs.ledger.rows).find((row) => row.line_id === 'total') ?? {});
-  const building = praxisStale ? '' : text(parts.praxis.praxis.summary);
+  const ledger = fresh(parts.costs.ledger, now, LEDGER_MAX_MS, 'cost ledger');
+  const praxis = fresh(parts.praxis.praxis, now, PRAXIS_MAX_MS, 'Praxis record');
+  const praxisStale = parts.praxis.problem ?? praxis.problem;
+  const total = list(ledger.value.rows).find((row) => row.line_id === 'total') ?? {};
+  const building = praxisStale ? '' : text(praxis.value.summary);
   const spent = num(total.mtd_usd);
   const budget = num(total.budget_usd);
   const forecast = num(total.forecast_usd);
@@ -68,8 +69,13 @@ export function page(parts: Parts, now: Date): string {
         : 'trading needs a look',
     spendUnknown ? 'spend is not known' : over ? 'spend is heading over budget' : 'spend is inside budget',
   ];
+  const tradingUnknown = tradingTrouble.length > 0;
   const tone: Tone =
-    broken || !tradedWell || over ? 'bad' : unmet || asksUnknown || partsUnknown || spendUnknown ? 'unknown' : 'good';
+    broken || (!tradedWell && !tradingUnknown) || over
+      ? 'bad'
+      : unmet || asksUnknown || partsUnknown || spendUnknown || tradingUnknown
+        ? 'unknown'
+        : 'good';
   const numbers: Tile[] = [
     {
       label: 'Last trading day',
@@ -77,13 +83,13 @@ export function page(parts: Parts, now: Date): string {
       note:
         tradingTrouble[0] ??
         `${parts.trading.orders?.trading_day ?? ''}; books ${clean ? 'agree with' : 'differ from'} the broker`,
-      tone: tradedWell ? 'good' : 'bad',
+      tone: tradingUnknown ? 'unknown' : tradedWell ? 'good' : 'bad',
     },
     {
       label: 'Spent this month, of the budget',
       value: spent !== undefined && budget ? pct((100 * spent) / budget) : '–',
       note: `${usd(spent)} of ${usd(budget)}; forecast ${usd(forecast)}`,
-      tone: spent === undefined ? 'unknown' : over ? 'bad' : 'good',
+      tone: spendUnknown || spent === undefined ? 'unknown' : over ? 'bad' : 'good',
     },
     {
       label: 'Building today',
