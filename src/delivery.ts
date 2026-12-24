@@ -65,11 +65,19 @@ export function page(found: Read): string {
     if (known.size >= 0.9 * latest.length)
       codeDays.push([day, [...known.values()].reduce((sum, value) => sum + value, 0)]);
   }
-  const firstDay = codeDays[0]?.[0] ?? '';
   const code = codeDays.at(-1)?.[1];
-  const codeChange = code !== undefined && codeDays.length > 1 && codeDays[0] ? code - codeDays[0][1] : undefined;
+  // Growth is each repository's own change since it was first counted, so a repository counted for the first time
+  // today doesn't read as new code.
+  const codeChange =
+    scanDays.length > 1
+      ? latest.reduce(
+          (sum, row) => sum + (num(row.code) ?? 0) - (first.get(text(row.repo))?.code ?? num(row.code) ?? 0),
+          0,
+        )
+      : undefined;
+  const since = scanDays[0] ?? '';
   const tone: Tone = open === undefined ? 'unknown' : net > 0 ? 'bad' : 'good';
-  const said = `${open ?? 'An unknown number of'} issues open (${net > 0 ? 'up' : 'down'} ${Math.abs(net)} on the day: ${opened} opened, ${closed} closed, ${parked} parked); ${landedWeek} items landed in 7 days; code ${code === undefined ? 'size unknown' : `${code.toLocaleString('en-US')} lines`}${codeChange === undefined ? '' : `, ${signed(codeChange)} since ${firstDay}`}.`;
+  const said = `${open ?? 'An unknown number of'} issues open (${net > 0 ? 'up' : 'down'} ${Math.abs(net)} on the day: ${opened} opened, ${closed} closed, ${parked} parked); ${landedWeek} items landed in 7 days; code ${code === undefined ? 'size unknown' : `${code.toLocaleString('en-US')} lines`}${codeChange === undefined ? '' : `, ${signed(codeChange)} since ${since}`}.`;
   const numbers: Tile[] = [
     {
       label: 'Issues open',
@@ -95,7 +103,7 @@ export function page(found: Read): string {
     {
       label: 'Lines of code',
       value: code === undefined ? '–' : code.toLocaleString('en-US'),
-      note: codeChange === undefined ? 'one day so far' : `${signed(codeChange)} since ${firstDay}; fewer is better`,
+      note: codeChange === undefined ? 'one day so far' : `${signed(codeChange)} since ${since}; fewer is better`,
       tone: codeChange !== undefined && codeChange > 0 ? 'unknown' : 'plain',
     },
   ];
