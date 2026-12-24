@@ -92,7 +92,7 @@ export function page(found: Read, now: Date): string {
     {
       label: 'Lines over or going over',
       value: ledger.problem ? '–' : String(over.length),
-      note: `${staleLines.length} on stale data`,
+      note: ledger.problem ? 'the ledger is not current' : `${staleLines.length} on stale data`,
       tone: ledger.problem || over.length ? 'unknown' : 'good',
     },
     {
@@ -140,7 +140,7 @@ export function page(found: Read, now: Date): string {
         ],
         ...(OVER.has(text(row.verdict)) ? { tone: 'bad' as const } : {}),
       })),
-    'No line has spent a dollar this month.',
+    ledger.problem ? 'Not known: the cost ledger is not current.' : 'No line has spent a dollar this month.',
   );
   return [
     verdict(said, tone),

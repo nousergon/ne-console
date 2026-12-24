@@ -147,12 +147,19 @@ export function page(found: Read, components: string, now: Date, nameLimitPct?: 
   const trouble = problemsAt(found, now);
   // An old performance record is not used: its returns read as not known.
   const perf = found.perf && !stale(found.perf, now, TRADING_MAX_MS, 'performance record') ? found.perf : undefined;
-  const session = object(found.orders?.summary);
-  const day = text(found.orders?.trading_day);
+  // Old trading records are not used either: what they said reads as not known.
+  const current = (one: Json | undefined): Json | undefined => (one && !oldDay(one.trading_day, now) ? one : undefined);
+  const sessionRecord = current(found.orders);
+  const bookRecord = current(found.book);
+  const session = object(sessionRecord?.summary);
+  const day = text(sessionRecord?.trading_day);
   const sent = num(session.n_orders);
   const filled = num(session.n_filled);
   const latest = found.reconciliations.at(-1);
-  const clean = latest?.clean === true;
+  // The books are known to agree only from a readable, current check of the latest session itself.
+  const checked =
+    latest !== undefined && !latest.unread && !oldDay(latest.trading_day, now) && text(latest.trading_day) >= day;
+  const clean = checked && latest?.clean === true;
   const inception = object(window(perf, 'inception').cells);
   const mine = num(object(inception.absolute).return_pct);
   const spy = num(object(inception.vs_spy).benchmark_pct);
@@ -163,8 +170,8 @@ export function page(found: Read, components: string, now: Date, nameLimitPct?: 
     latest
       ? latest.unread
         ? 'the newest check against the broker could not be read'
-        : oldDay(latest.trading_day, now)
-          ? 'the newest check against the broker is out of date'
+        : !checked
+          ? `the books of ${day || 'the latest session'} have not been checked against the broker yet`
           : clean
             ? 'books agree with the broker'
             : `books differ from the broker on ${text(latest.trading_day)}`
@@ -173,7 +180,7 @@ export function page(found: Read, components: string, now: Date, nameLimitPct?: 
   ].filter(Boolean);
   const risk = object(window(perf, 'inception').risk);
   const mtd = object(window(perf, 'mtd').cells);
-  const rows = Array.isArray(found.book?.rows) ? (found.book.rows as unknown[]).map(object) : [];
+  const rows = Array.isArray(bookRecord?.rows) ? (bookRecord.rows as unknown[]).map(object) : [];
   const held = rows
     .filter((row) => (num(row.target_weight_pct) ?? 0) > 0)
     .sort((a, b) => (num(b.target_weight_pct) ?? 0) - (num(a.target_weight_pct) ?? 0));
@@ -198,15 +205,22 @@ export function page(found: Read, components: string, now: Date, nameLimitPct?: 
     },
     {
       label: 'Clean days against the broker in a row',
-      value: latest?.unread ? '–' : String(cleanRun(found.reconciliations)),
-      note: `of the last ${found.reconciliations.length} checked`,
-      tone: latest?.unread || !latest ? 'unknown' : clean ? 'good' : 'bad',
+      value: checked ? String(cleanRun(found.reconciliations)) : '–',
+      note: checked ? `of the last ${found.reconciliations.length} checked` : 'the latest session is not checked yet',
+      tone: !checked ? 'unknown' : clean ? 'good' : 'bad',
     },
     {
       label: nameLimitPct === undefined ? 'Largest holding' : `Largest holding, limit ${nameLimitPct}%`,
       value: pct(largest),
       note: `${held.length} names held`,
-      tone: largest === undefined || nameLimitPct === undefined ? 'plain' : largest <= nameLimitPct ? 'good' : 'bad',
+      tone:
+        largest === undefined
+          ? 'unknown'
+          : nameLimitPct === undefined
+            ? 'plain'
+            : largest <= nameLimitPct
+              ? 'good'
+              : 'bad',
     },
     {
       label: 'Cost of trading, last session',
@@ -252,9 +266,9 @@ export function page(found: Read, components: string, now: Date, nameLimitPct?: 
         ],
       };
     }),
-    'No windows in the performance record.',
+    perf ? 'No windows in the performance record.' : 'Not known: the performance record is missing or old.',
   );
-  const orders = (Array.isArray(found.orders?.orders) ? (found.orders.orders as unknown[]) : []).map(object);
+  const orders = (Array.isArray(sessionRecord?.orders) ? (sessionRecord.orders as unknown[]) : []).map(object);
   const sessionTable = table(
     ['Symbol', 'Side', 'Shares', 'Filled', 'Fill price', 'Cost (bps)'],
     orders.map((order) => ({
@@ -268,7 +282,7 @@ export function page(found: Read, components: string, now: Date, nameLimitPct?: 
       ],
       tone: (num(order.filled_quantity) ?? 0) === (num(order.quantity) ?? -1) ? 'good' : 'bad',
     })),
-    'No orders in the latest session.',
+    sessionRecord ? 'No orders in the latest session.' : 'Not known: the latest session record is missing or old.',
   );
   const holdings = table(
     ['Name', 'Sector', 'Target weight', 'Change', 'Action'],
@@ -281,7 +295,7 @@ export function page(found: Read, components: string, now: Date, nameLimitPct?: 
         text(row.action),
       ],
     })),
-    'No target holdings in the latest order book.',
+    bookRecord ? 'No target holdings in the latest order book.' : 'Not known: the latest order book is missing or old.',
   );
   const checks = table(
     ['Trading day', 'Books agree', 'Positions matched', 'Cash difference', 'Planted faults caught'],
@@ -333,7 +347,7 @@ export function page(found: Read, components: string, now: Date, nameLimitPct?: 
     returns,
     heading(`Last session: orders sent and filled (${day || 'unknown day'})`),
     sessionTable,
-    heading(`Target holdings, largest first (${text(found.book?.trading_day) || 'unknown day'})`),
+    heading(`Target holdings, largest first (${text(bookRecord?.trading_day) || 'unknown day'})`),
     holdings,
     heading('Checks against the broker, newest first'),
     checks,

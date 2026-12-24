@@ -22,3 +22,25 @@ test('home never says nothing waits or nothing is broken when its records could 
   assert.match(html, /the components could not be read/);
   assert.match(html, /spend is not known/);
 });
+
+test('home does not say no component needs someone while one cannot be told', () => {
+  const until = new Date(now.getTime() + 3_600_000);
+  const html = page(
+    {
+      waiting: { rows: [], status: 'ok', ranAt: now, validUntil: until },
+      lines: [],
+      components: {
+        rows: [{ lifecycle: 'in-service', state: 'unknown', product: 'Gen', component_id: 'gen' }],
+        status: 'ok',
+        ranAt: now,
+        validUntil: until,
+      },
+      trading: { reconciliations: [], champions: [], problems: [] } as never,
+      costs: { ledger: {}, minutes: {}, problem: 'unread' },
+      praxis: { praxis: {}, shipru: {}, problem: 'unread' },
+    },
+    now,
+  );
+  assert.doesNotMatch(html, /no component needs someone/);
+  assert.match(html, /1 can&#39;t be told/);
+});

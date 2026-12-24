@@ -74,7 +74,14 @@ export function page(found: Read, components: string, now: Date): string {
   const routesKnown = verdictOf(found.funded, now) !== 'unknown';
   // Only rows whose day is a real date are used: the day is shown and does date arithmetic.
   const totals = rows
-    .filter((row) => row.model === 'ALL' && row.source === 'ALL' && row.category === 'ALL' && DAY.test(text(row.day)))
+    .filter(
+      (row) =>
+        row.model === 'ALL' &&
+        row.source === 'ALL' &&
+        row.category === 'ALL' &&
+        DAY.test(text(row.day)) &&
+        !Number.isNaN(Date.parse(text(row.day))),
+    )
     .sort((a, b) => text(a.day).localeCompare(text(b.day)));
   const latest = totals.filter((row) => row.state === 'complete').at(-1) ?? {};
   const day = text(latest.day);

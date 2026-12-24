@@ -9,7 +9,9 @@ import { page as router } from '../src/router.ts';
 import type { S3 } from '../src/s3.ts';
 
 const GOOD = '#d7f5dd';
-const ALL_CLEAR = /Every feed ran|Every route can be used|No unit failed|nothing waits for you|books agree/;
+/** Every line a page uses to say nothing is wrong: none may stand on a record that could not be read or is old. */
+const ALL_CLEAR =
+  /Every feed ran|Every route can be used|No unit failed|nothing waits for you|books agree|no alert open|No alert is open|No line has spent|0 on stale data|no component needs someone|components are ok|No open issue|spend is inside budget|every source was read/;
 const OLD = '2026-11-01T00:00:00Z';
 
 /** A store whose every record is a healthy answer written weeks ago: what a writer that stopped leaves behind. */
@@ -30,6 +32,7 @@ const oldOk = JSON.stringify({
     { table: 'day', day: '2026-11-01', landed: 50 },
     { model: 'ALL', source: 'ALL', category: 'ALL', state: 'complete', day: '2026-11-01', calls: 9 },
     { unit: 'a.service', kind: 'service', active_state: 'active' },
+    { lifecycle: 'in-service', state: 'ok', product: 'Crucible', component_id: 'x' },
   ],
 });
 const stores: Record<string, S3> = {
@@ -52,9 +55,11 @@ for (const [when, s3] of Object.entries(stores)) {
     const { port } = server.address() as AddressInfo;
     try {
       for (const item of MENU.items) {
-        if (item.slug === 'media') continue; // Media is the one page without a health verdict.
-        const body = await (await fetch(`http://127.0.0.1:${port}/own/${item.slug}`)).text();
+        const answer = await fetch(`http://127.0.0.1:${port}/own/${item.slug}`);
+        const body = await answer.text();
+        assert.equal(answer.status, 200, `${item.slug}: no page`);
         const first = /<p class="verdict" style="background:([^"]+)"/.exec(body)?.[1];
+        assert.ok(first, `${item.slug}: no verdict`);
         assert.notEqual(first, GOOD, `${item.slug}: verdict is green`);
         assert.doesNotMatch(body, ALL_CLEAR, `${item.slug}: says all clear`);
       }
@@ -68,7 +73,7 @@ const now = new Date('2026-12-24T18:00:00Z');
 const recent = new Date(now.getTime() - 600_000).toISOString();
 const verdictTone = (html: string) => /<p class="verdict" style="background:([^"]+)"/.exec(html)?.[1];
 
-test('an unreadable newest broker check is not covered by the clean check of the day before', async () => {
+test('an unreadable or not-yet-written broker check is not covered by the clean check of the day before', async () => {
   const days: Record<string, string> = {
     'crucible/trader/reconciliation/2026-12-23.json': JSON.stringify({ trading_day: '2026-12-23', clean: true }),
     'crucible/trader/execution_shortfall/2026-12-24.json': JSON.stringify({
@@ -90,6 +95,10 @@ test('an unreadable newest broker check is not covered by the clean check of the
   const html = crucible(found, '', now);
   assert.notEqual(verdictTone(html), GOOD);
   assert.doesNotMatch(html, /books agree/);
+  // The session of the 24th arrives before its broker check: the clean check of the 23rd does not cover it.
+  const unchecked = crucible({ ...found, reconciliations: found.reconciliations.slice(0, -1) }, '', now);
+  assert.doesNotMatch(unchecked, /books agree/);
+  assert.match(unchecked, /have not been checked against the broker yet/);
 });
 
 test('a missing disk record or routes check is unknown, not healthy', () => {

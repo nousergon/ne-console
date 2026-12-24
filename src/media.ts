@@ -40,11 +40,11 @@ export function page(found: Read, now: Date): string {
   const late = ageDays === undefined || ageDays > LATE_DAYS;
   const sources = list(index.sources);
   const failed = sources.filter((source) => source.ok !== true);
-  const unread = num(summary.still_unread) ?? 0;
-  const tone: Tone = late ? 'bad' : failed.length ? 'unknown' : 'good';
+  const unread = num(summary.still_unread) ?? '–';
+  const tone: Tone = late ? 'bad' : failed.length || sources.length === 0 ? 'unknown' : 'good';
   const said = late
     ? `The reading list is late: the newest week is ${week || 'unknown'}.`
-    : `Week of ${week}: five picks, ${unread} carried over unread; ${failed.length ? `${failed.length} of ${sources.length} sources failed` : 'every source was read'}.`;
+    : `Week of ${week}: five picks, ${unread} carried over unread; ${failed.length ? `${failed.length} of ${sources.length} sources failed` : sources.length ? 'every source was read' : 'which sources were read is not known'}.`;
   const numbers: Tile[] = [
     {
       label: 'New candidates this week',
@@ -60,7 +60,7 @@ export function page(found: Read, now: Date): string {
       label: 'Carried over unread',
       value: String(unread),
       note: 'a pick still unread comes back next week',
-      tone: unread > 2 ? 'unknown' : 'plain',
+      tone: typeof unread !== 'number' || unread > 2 ? 'unknown' : 'plain',
     },
     { label: 'Backlog', value: String(num(summary.backlog_size) ?? '–'), note: 'candidates kept for later weeks' },
   ];

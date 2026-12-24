@@ -55,7 +55,7 @@ export function page(found: Read, components: string, now: Date): string {
   const tone: Tone =
     landed === undefined ? 'unknown' : landed < LANDED_FLOOR ? 'bad' : alerts.length ? 'unknown' : 'good';
   const spent = num(today.cost_usd);
-  const said = `${text(today.day) || 'Today'}: ${landed ?? 'an unknown number of'} items landed (floor ${LANDED_FLOOR}), ${num(today.last20_final_pct) ?? '–'}% of the last 20 finished items landed; ${alerts.length ? `${alerts.length} alert${alerts.length === 1 ? '' : 's'} open` : 'no alert open'}.`;
+  const said = `${text(today.day) || 'Today'}: ${landed ?? 'an unknown number of'} items landed (floor ${LANDED_FLOOR}), ${num(today.last20_final_pct) ?? '–'}% of the last 20 finished items landed; ${praxisRead.problem ? 'open alerts not known' : alerts.length ? `${alerts.length} alert${alerts.length === 1 ? '' : 's'} open` : 'no alert open'}.`;
   const before = num(weekAgo?.landed);
   const change = landed !== undefined && before !== undefined ? landed - before : undefined;
   const numbers: Tile[] = [
@@ -117,7 +117,7 @@ export function page(found: Read, components: string, now: Date): string {
           usd(num(row.cost_usd)),
         ],
       })),
-    'No model drafted today.',
+    praxisRead.problem ? 'Not known: the Praxis record is not current.' : 'No model drafted today.',
   );
   const meterLine = meters.size
     ? `<p class="note">Budget meters used: ${[...meters].map(([name, used]) => `${html(name)} ${used ?? '–'}%`).join(', ')}.</p>`
@@ -131,7 +131,7 @@ export function page(found: Read, components: string, now: Date): string {
       ],
       tone: 'bad' as const,
     })),
-    'No alert is open.',
+    praxisRead.problem ? 'Not known: the Praxis record is not current.' : 'No alert is open.',
   );
   const runs = table(
     ['Item', 'Drafted by', 'Outcome', 'Why'],
@@ -147,7 +147,7 @@ export function page(found: Read, components: string, now: Date): string {
         ],
         tone: text(row.outcome) === 'landed' ? ('good' as const) : ('plain' as const),
       })),
-    'No run recorded.',
+    praxisRead.problem ? 'Not known: the Praxis record is not current.' : 'No run recorded.',
   );
   const feed = rows(other, 'feed')[0] ?? {};
   const shipruModels = rows(other, 'model');
@@ -162,7 +162,7 @@ export function page(found: Read, components: string, now: Date): string {
         usd(num(row.usd)),
       ],
     })),
-    'No Shipru model ran today.',
+    shipruRead.problem ? 'Not known: the Shipru record is not current.' : 'No Shipru model ran today.',
   )}<p class="note">Landed in the last day: ${num(feed.landed_last_day) ?? '–'}; worker ${html(text(feed.worker) || 'unknown')}.</p>`;
   return [
     verdict(said, tone),

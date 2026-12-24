@@ -61,7 +61,9 @@ export function page(parts: Parts, now: Date): string {
       ? 'the components could not be read'
       : broken
         ? `${broken} component${broken === 1 ? '' : 's'} need someone`
-        : 'no component needs someone',
+        : unknown
+          ? `no component is known to need someone, but ${unknown} can't be told`
+          : 'no component needs someone',
     tradedWell
       ? 'trading ran and the books agree'
       : tradingTrouble.length
@@ -73,7 +75,7 @@ export function page(parts: Parts, now: Date): string {
   const tone: Tone =
     broken || (!tradedWell && !tradingUnknown) || over
       ? 'bad'
-      : unmet || asksUnknown || partsUnknown || spendUnknown || tradingUnknown
+      : unmet || asksUnknown || partsUnknown || unknown || spendUnknown || tradingUnknown
         ? 'unknown'
         : 'good';
   const numbers: Tile[] = [
@@ -101,7 +103,7 @@ export function page(parts: Parts, now: Date): string {
       label: 'Components needing someone',
       value: partsUnknown ? '–' : String(broken),
       note: partsUnknown ? 'the components could not be read' : `${unknown} more can't be told yet`,
-      tone: partsUnknown ? 'unknown' : broken ? 'bad' : 'good',
+      tone: partsUnknown || (!broken && unknown) ? 'unknown' : broken ? 'bad' : 'good',
     },
   ];
   const part = (title: string, body: string): string => `<h2>${html(title)}</h2>${body}`;

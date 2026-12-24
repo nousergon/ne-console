@@ -5,7 +5,7 @@
  */
 import { MENU } from './menu.ts';
 import { html } from './page.ts';
-import { head, type Record_, text } from './record.ts';
+import { head, problem, type Record_, text } from './record.ts';
 
 const WHAT = 'table of components';
 /** Shown by name beside the counts: what needs someone, then what can't be told. */
@@ -32,8 +32,12 @@ export function count(found: Record_): Count[] {
   );
 }
 
-/** The table as HTML. A product with nothing ok and nothing wrong reads as not known, never as fine. */
+/**
+ * The table as HTML. A product with nothing ok and nothing wrong reads as not known, never as fine. A table that is
+ * unread, old or failed shows only why: its last counts are not shown as current.
+ */
 export function products(found: Record_, now: Date): string {
+  if (problem(found, now, WHAT)) return head(found, now, WHAT);
   const rows = count(found)
     .map((line) => {
       const named = [...line.bad, ...line.unknown];
@@ -52,6 +56,7 @@ export function products(found: Record_, now: Date): string {
  * healthy ones as a count. `names` are the product names the page covers.
  */
 export function components(found: Record_, names: string[], now: Date): string {
+  if (problem(found, now, WHAT)) return head(found, now, WHAT);
   const mine = found.rows.filter((row) => text(row.lifecycle) === 'in-service' && names.includes(text(row.product)));
   const ok = mine.filter((row) => text(row.state) === 'ok').length;
   const rank = (state: string): number => (state === 'error' ? 0 : state === 'attention' ? 1 : 2);
