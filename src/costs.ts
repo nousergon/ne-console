@@ -5,7 +5,7 @@
 import { problems, type Tile, type Tone, table, tiles, usd, verdict } from './blocks.ts';
 import { line } from './chart.ts';
 import { html } from './page.ts';
-import { type Json, list, num, object, stale, text } from './record.ts';
+import { DAILY_MAX_MS, type Json, list, num, object, stale, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 /** The cost ledger's table: one row per line, `total` first. */
@@ -16,8 +16,8 @@ export const MINUTES = 'ops/checks/gha-billing-daily/pace.json';
 const OVER = new Set(['Over budget now', 'Going over']);
 /** The ledger is rebuilt through the day; past this it is out of date. */
 export const LEDGER_MAX_MS = 6 * 3_600_000;
-/** The minutes pace is written every 150 minutes. */
-const MINUTES_MAX_MS = 6 * 3_600_000;
+/** The minutes pace is rewritten only when the day's billed minutes change, so a quiet day is not an old record. */
+const MINUTES_MAX_MS = DAILY_MAX_MS;
 
 export type Read = { ledger: Json; minutes: Json; problem?: string };
 

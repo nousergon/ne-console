@@ -29,6 +29,7 @@ The shell runs with `node src/main.ts` in development, behind a sign-in proxy. E
 | `CONSOLE_TRADING_BUCKET`                             | the bucket the trading records are read from                              |
 | `CONSOLE_NOW_PRAXIS_RUNS`, `CONSOLE_NOW_SHIPRU`      | the runners' records for Home's working-now table and the Praxis page     |
 | `CONSOLE_ACTIONS_CHECK`, `CONSOLE_COMPONENTS_CHECK`  | the asks and component checks                                             |
+| `CONSOLE_NAME_LIMIT_PCT` (optional)                  | the deployment's single-name limit, shown on Crucible                     |
 
 Run `npm run check` before pushing.
 
