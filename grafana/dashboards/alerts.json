@@ -1,0 +1,324 @@
+{
+  "uid": "alerts",
+  "title": "Alerts",
+  "tags": ["org"],
+  "schemaVersion": 41,
+  "editable": false,
+  "refresh": "",
+  "description": "Open faults from the alert sorter's catalog, by treatment and age, and what each channel delivered per day.",
+  "time": {
+    "from": "now-30d",
+    "to": "now"
+  },
+  "timepicker": {
+    "refresh_intervals": []
+  },
+  "templating": {
+    "list": []
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Open faults",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT count(*) FROM console.fault_open",
+          "format": "table",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "unknown",
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"]
+        },
+        "colorMode": "none"
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Open incidents",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT count(*) FILTER (WHERE treatment = 'incident') FROM console.fault_open",
+          "format": "table",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "unknown",
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"]
+        },
+        "colorMode": "none"
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Oldest open fault, hours",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT max(age_hours) FROM console.fault_open",
+          "format": "table",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "none open",
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"]
+        },
+        "colorMode": "none"
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Telegram messages today (UTC)",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT coalesce(sum(delivered), 0) FROM console.sent_per_day WHERE channel = 'telegram' AND day = (now() AT TIME ZONE 'UTC')::date",
+          "format": "table",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "unknown",
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"]
+        },
+        "colorMode": "none"
+      }
+    },
+    {
+      "id": 5,
+      "type": "table",
+      "title": "Open faults by treatment and age",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT treatment,\n  count(*) FILTER (WHERE age_hours < 24) AS under_1_day,\n  count(*) FILTER (WHERE age_hours >= 24 AND age_hours < 72) AS \"1_to_3_days\",\n  count(*) FILTER (WHERE age_hours >= 72 AND age_hours < 168) AS \"3_to_7_days\",\n  count(*) FILTER (WHERE age_hours >= 168) AS over_7_days,\n  count(*) AS total\nFROM console.fault_open GROUP BY treatment\nORDER BY CASE treatment WHEN 'incident' THEN 0 WHEN 'unrouted' THEN 1 WHEN 'person' THEN 2 WHEN 'fix' THEN 3 WHEN 'fix-alert' THEN 4 ELSE 5 END",
+          "format": "table",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "no open faults"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
+      }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Alerts delivered per day, by channel",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT day::timestamp AS time, channel AS metric, delivered AS value FROM console.sent_per_day\nWHERE $__timeFilter(day::timestamp) ORDER BY 1",
+          "format": "time_series",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "nothing delivered",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "lineWidth": 1,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "interval": "1d"
+    },
+    {
+      "id": 7,
+      "type": "table",
+      "title": "Every open fault, oldest first",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "gridPos": {
+        "h": 14,
+        "w": 24,
+        "x": 0,
+        "y": 11
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT component, condition, treatment, age_hours, event_count AS events, last_seen_at AS last_seen, wait_until, work_link\nFROM console.fault_open ORDER BY age_hours DESC",
+          "format": "table",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "no open faults"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "work_link"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open",
+                    "url": "${__value.raw}",
+                    "targetBlank": true
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "footer": {
+          "show": false
+        }
+      }
+    }
+  ]
+}
