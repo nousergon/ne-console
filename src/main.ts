@@ -8,6 +8,8 @@ export type Log = (event: string, fields?: Record<string, unknown>) => void;
 /** The header the sign-in proxy adds. It is passed on, so Grafana sees the same person. */
 export const IDENTITY = 'cf-access-jwt-assertion';
 const TIMEOUT_MS = 5_000;
+/** The path the console is served under on its host, such as `/next`; empty at the root. */
+export const BASE_PATH = /^(\/[a-z0-9-]+)*$/;
 
 /** A Fetch that asks Grafana with the identity of the request being answered. */
 export function grafana(base: string, request: IncomingMessage): Fetch {
@@ -27,9 +29,18 @@ export function grafana(base: string, request: IncomingMessage): Fetch {
   };
 }
 
-async function answer(request: IncomingMessage, response: ServerResponse, ask: Fetch, log: Log): Promise<void> {
-  const url = request.url ?? '/';
-  if (url === '/') return void response.writeHead(302, { location: '/p/home' }).end();
+async function answer(
+  request: IncomingMessage,
+  response: ServerResponse,
+  ask: Fetch,
+  log: Log,
+  base: string,
+): Promise<void> {
+  // The proxy passes the full path, base included.
+  const full = request.url ?? '/';
+  const url = full.startsWith(`${base}/`) ? full.slice(base.length) : full === base ? '/' : undefined;
+  if (url === undefined) return void response.writeHead(404).end('No such page');
+  if (url === '/') return void response.writeHead(302, { location: `${base}/p/home` }).end();
   if (url === '/healthz') return void response.writeHead(200, { 'content-type': 'text/plain' }).end('ok');
   const slug = /^\/p\/([a-z0-9-]+)$/.exec(url)?.[1];
   if (slug === undefined) return void response.writeHead(404).end('No such page');
@@ -40,17 +51,18 @@ async function answer(request: IncomingMessage, response: ServerResponse, ask: F
   const status = current !== undefined ? 200 : found.problems.length ? 503 : 404;
   response
     .writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
-    .end(render(found, current));
+    .end(render(found, current, base));
 }
 
-/** The server. The caller gives it Grafana's internal address and a logger, so a test can run it. */
+/** The server. The caller gives it Grafana's internal address, a logger and the base path, so a test can run it. */
 export function serve(
   grafanaBase: string,
   log: Log,
   ask = (request: IncomingMessage) => grafana(grafanaBase, request),
+  base = '',
 ): Server {
   return createServer((request, response) => {
-    answer(request, response, ask(request), log).catch((error: unknown) => {
+    answer(request, response, ask(request), log, base).catch((error: unknown) => {
       log('failed', { error: error instanceof Error ? error.name : 'unknown' });
       if (!response.headersSent) response.writeHead(500).end('The page could not be built.');
     });
@@ -62,11 +74,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const log: Log = (event, fields) =>
     void process.stdout.write(`${JSON.stringify({ at: new Date().toISOString(), run, event, ...fields })}\n`);
   const port = Number(process.env.CONSOLE_SHELL_PORT);
-  const base = process.env.CONSOLE_GRAFANA_INTERNAL_URL;
-  if (!Number.isInteger(port) || port <= 0 || !base) {
+  const grafanaBase = process.env.CONSOLE_GRAFANA_INTERNAL_URL;
+  const base = process.env.CONSOLE_BASE_PATH ?? '';
+  if (!Number.isInteger(port) || port <= 0 || !grafanaBase) {
     log('failed', { error: 'CONSOLE_SHELL_PORT and CONSOLE_GRAFANA_INTERNAL_URL must be set' });
     process.exitCode = 1;
+  } else if (!BASE_PATH.test(base)) {
+    log('failed', { error: 'CONSOLE_BASE_PATH must be empty or like /next' });
+    process.exitCode = 1;
   } else {
-    serve(base, log).listen(port, '127.0.0.1', () => log('listening', { port }));
+    serve(grafanaBase, log, undefined, base).listen(port, '127.0.0.1', () => log('listening', { port, base }));
   }
 }
