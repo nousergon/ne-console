@@ -1,0 +1,18 @@
+# The one data source. Every value comes from the host's environment, so no address or name of a
+# deployment is in this repository. The login is read-only.
+apiVersion: 1
+datasources:
+  - name: console
+    uid: console
+    type: grafana-postgresql-datasource
+    url: $CONSOLE_PG_HOST
+    user: $CONSOLE_PG_USER
+    secureJsonData:
+      password: $CONSOLE_PG_PASSWORD
+    jsonData:
+      database: $CONSOLE_PG_DATABASE
+      sslmode: require
+      postgresVersion: 1600
+      maxOpenConns: 2
+      maxIdleConns: 0
+      connMaxLifetime: 60

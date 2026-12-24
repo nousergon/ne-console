@@ -2,6 +2,9 @@
 
 One row per module. A new module adds its row.
 
-| Module        | The one thing it owns                                                                    |
-| ------------- | ---------------------------------------------------------------------------------------- |
-| `src/main.ts` | Start the program, log one JSON line per key step with the run id, and exit 1 on failure |
+| Module        | The one thing it owns                                                                                       |
+| ------------- | ----------------------------------------------------------------------------------------------------------- |
+| `src/main.ts` | Serve the shell, pass the viewer's identity header to Grafana, and log one JSON line per key step           |
+| `src/menu.ts` | Build the menu from Grafana: Home, one item per product in the component table, and dashboards tagged `org` |
+| `src/page.ts` | Render one page: the menu beside the chosen Grafana dashboard in a frame                                    |
+| `grafana/`    | Grafana's settings, its one data source and every dashboard, provisioned from files only                    |
