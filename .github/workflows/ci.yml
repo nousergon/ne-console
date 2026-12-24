@@ -93,8 +93,10 @@ jobs:
           # pip check ignores extras; resolving them offline fails if any extra's dependency is absent.
           "$RUNNER_TEMP/host/bin/pip" install --quiet --no-index --dry-run "$requirement"
           installed=$("$RUNNER_TEMP/host/bin/python" -I -c 'import ne_console, pathlib; print(pathlib.Path(ne_console.__file__).parent)')
+          # Start it through a link to the virtualenv, as the host's units do (current/venv -> venvs/<pin>).
+          ln -s "$RUNNER_TEMP/host" "$RUNNER_TEMP/venv-link"
           CONSOLE_SHELL_PORT=8080 CONSOLE_GRAFANA_INTERNAL_URL=http://127.0.0.1:3000/grafana CONSOLE_BASE_PATH=/next \
-            node "$installed/shell/main.js" > "$RUNNER_TEMP/shell.log" 2>&1 &
+            node "$RUNNER_TEMP/venv-link/${installed#"$RUNNER_TEMP/host/"}/shell/main.js" > "$RUNNER_TEMP/shell.log" 2>&1 &
           curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:8080/next/healthz
           {
             echo "artifact=$(jq -r .ci_artifact <<< "$meta")"
