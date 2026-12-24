@@ -10,7 +10,7 @@ nav a{display:block;padding:6px 8px;border-radius:6px;color:#111;text-decoration
 nav a[aria-current]{background:#e8ecff}nav h2{margin:14px 8px 4px;color:#666;font-size:11px;font-weight:600}
 main{flex:1;display:flex;flex-direction:column;min-width:0}iframe{border:0;flex:1;width:100%}
 p.problem{margin:0;background:#fde8e8;padding:6px 12px}
-section{padding:12px;overflow:auto}table{border-collapse:collapse}td,th{border-bottom:1px solid #eee;padding:4px 8px;text-align:left;vertical-align:top}p.as-of{color:#666;margin:0 0 8px}p.problem{background:#fde2e1;padding:6px 8px;margin:0 0 8px}
+section{padding:12px;overflow:auto}table{border-collapse:collapse}td,th{border-bottom:1px solid #eee;padding:4px 8px;text-align:left;vertical-align:top}p.as-of{color:#666;margin:0 0 8px}
 @media (max-width:700px){body{flex-direction:column}nav{width:auto;border:0;border-bottom:1px solid #ddd;
 display:flex;overflow-x:auto;white-space:nowrap;padding:6px}nav h2{display:none}nav a{display:inline-block}}`;
 
