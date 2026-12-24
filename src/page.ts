@@ -17,6 +17,7 @@ figcaption{font-weight:600;margin-bottom:4px}svg{width:100%;height:auto;font-siz
 .legend i{display:inline-block;width:10px;height:3px;margin-right:4px;vertical-align:middle}
 section{padding:12px;overflow:auto}table{border-collapse:collapse}td,th{border-bottom:1px solid #eee;padding:4px 8px;text-align:left;vertical-align:top}p.as-of{color:#666;margin:0 0 8px}
 td{white-space:nowrap}td:last-child{white-space:normal}
+.grid td.cell{width:14px;min-width:14px;padding:0;border:1px solid #fff;background:#eef0f3}.grid td.ran{background:#4b9b6a}.grid th{font-weight:normal;color:#666;padding:2px}.note{color:#666;font-size:.85em}
 .picks{padding-left:1.4em;max-width:60em}.picks li{margin:0 0 12px}.picks p{margin:4px 0 0;color:#333}.picks small{color:#666}
 @media (max-width:700px){table{display:block;overflow-x:auto}body{flex-direction:column}nav{width:auto;border:0;border-bottom:1px solid #ddd;
 display:flex;overflow-x:auto;white-space:nowrap;padding:6px}nav h2{display:none}nav a{display:inline-block}}`;

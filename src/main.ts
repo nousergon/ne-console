@@ -3,6 +3,7 @@ import { realpathSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { page as crucible, read as trading } from './crucible.ts';
+import { page as data, read as feeds } from './data.ts';
 import { building, page as home, money } from './home.ts';
 import { page as media, read as readings } from './media.ts';
 import { MENU } from './menu.ts';
@@ -20,12 +21,14 @@ export const BASE_PATH = /^(\/[a-z0-9-]+)*$/;
 export type Records = { s3?: S3; trading?: S3; sources: Sources; asks?: string; components?: string };
 /** Reads of the records are shared for this long, so open pages and reloads don't multiply them. */
 const SHARED_MS = 30_000;
+/** Records written once a day or less are read at most this often: their pages list many objects. */
+const SLOW_MS = 900_000;
 const shared = new WeakMap<Records, Map<string, { at: number; found: Promise<unknown> }>>();
-function recent<T>(records: Records, name: string, at: Date, read: () => Promise<T>): Promise<T> {
+function recent<T>(records: Records, name: string, at: Date, read: () => Promise<T>, keep = SHARED_MS): Promise<T> {
   const mine = shared.get(records) ?? new Map<string, { at: number; found: Promise<unknown> }>();
   shared.set(records, mine);
   const last = mine.get(name);
-  if (last && at.getTime() - last.at <= SHARED_MS) return last.found as Promise<T>;
+  if (last && at.getTime() - last.at <= keep) return last.found as Promise<T>;
   const found = read();
   mine.set(name, { at: at.getTime(), found });
   return found;
@@ -49,6 +52,18 @@ const OWN: Record<string, (records: Records, at: Date, log: Log) => Promise<stri
       unknown: lines.filter((line) => line.state === 'Unknown').length,
     });
     return home({ waiting, lines, components: parts, trading: trades, money: spend, building: built }, at);
+  },
+  data: async (records, at, log) => {
+    const [found, parts] = await Promise.all([
+      recent(records, 'data', at, () => feeds(records.s3), SLOW_MS),
+      recent(records, 'components', at, () => record(records.s3, records.components, 'table of components')),
+    ]);
+    log('data', {
+      feeds: found.feeds.length,
+      missed: found.feeds.filter((feed) => !feed.met).length,
+      days: found.history.length,
+    });
+    return data(found, components(parts, ['Data'], at), at);
   },
   media: async (records, at, log) => {
     const found = await recent(records, 'media', at, () => readings(records.s3));

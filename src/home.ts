@@ -10,18 +10,13 @@ import type { Line } from './now.ts';
 import { table as running } from './now.ts';
 import { html } from './page.ts';
 import { count, products } from './products.ts';
-import { type Record_, text } from './record.ts';
+import { type Json, num, object, type Record_, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 /** The cost ledger's table: one row per line, `total` first. */
 export const COSTS = 'ops/checks/cost_ledger/table.json';
 /** Praxis's day record: its summary says what landed today. */
 export const PRAXIS = 'ops/checks/praxis-metrics/latest.json';
-
-type Json = Record<string, unknown>;
-const object = (value: unknown): Json => (typeof value === 'object' && value !== null ? (value as Json) : {});
-const num = (value: unknown): number | undefined =>
-  typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 
 export type Money = { total?: Json; generated?: string };
 export type Building = { summary?: string; ranAt?: string; status?: string };

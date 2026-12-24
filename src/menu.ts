@@ -11,7 +11,7 @@ export const MENU: Menu = {
   items: [
     { slug: 'home', title: 'Home', group: '', path: '' },
     { slug: 'crucible', title: 'Crucible', group: 'Products', path: '' },
-    { slug: 'data', title: 'Data', group: 'Products', path: '/d/product?var-product=Data' },
+    { slug: 'data', title: 'Data', group: 'Products', path: '' },
     { slug: 'praxis', title: 'Praxis', group: 'Products', path: '/d/product?var-product=Praxis' },
     { slug: 'gen', title: 'Gen', group: 'Products', path: '/d/product?var-product=Gen' },
     { slug: 'router', title: 'Router', group: 'Products', path: '/d/product?var-product=Router' },

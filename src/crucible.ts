@@ -6,6 +6,7 @@
 import { heading, pct, type Tile, type Tone, table, tiles, usd, verdict } from './blocks.ts';
 import { line } from './chart.ts';
 import { html } from './page.ts';
+import { type Json, num, object, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 /** Where the records are, relative to their buckets. Layouts, not deployment facts. */
@@ -22,12 +23,6 @@ const SLOTS: Record<string, string> = { r: 'Research', m: 'Model', s: 'Sizing', 
 const NAME_LIMIT_PCT = 25;
 /** How many days of checks against the broker the page shows. */
 const RECONCILIATIONS = 20;
-
-type Json = Record<string, unknown>;
-const object = (value: unknown): Json => (typeof value === 'object' && value !== null ? (value as Json) : {});
-const num = (value: unknown): number | undefined =>
-  typeof value === 'number' && Number.isFinite(value) ? value : undefined;
-const str = (value: unknown): string => (typeof value === 'string' ? value : '');
 
 export type Read = {
   perf?: Json;
@@ -114,7 +109,7 @@ const series = (map: unknown): [string, number][] =>
 /** The page as HTML. */
 export function page(found: Read, components: string): string {
   const session = object(found.orders?.summary);
-  const day = str(found.orders?.trading_day);
+  const day = text(found.orders?.trading_day);
   const sent = num(session.n_orders);
   const filled = num(session.n_filled);
   const latest = found.reconciliations.at(-1);
@@ -129,7 +124,7 @@ export function page(found: Read, components: string): string {
     latest
       ? clean
         ? 'books agree with the broker'
-        : `books differ from the broker on ${str(latest.trading_day)}`
+        : `books differ from the broker on ${text(latest.trading_day)}`
       : 'no check against the broker',
     mine !== undefined ? `since inception ${pct(mine, true)} against the S&P 500's ${pct(spy, true)}` : '',
   ].filter(Boolean);
@@ -183,15 +178,15 @@ export function page(found: Read, components: string): string {
       'Growth since inception (cumulative %); a dashed line marks a new model in its slot',
       [
         { name: 'Crucible', points: series(growth.portfolio) },
-        { name: str(labels.vs_spy) || 'S&P 500', points: series(growth.spy) },
-        { name: str(labels.vs_qqq) || 'Nasdaq 100', points: series(growth.qqq) },
+        { name: text(labels.vs_spy) || 'S&P 500', points: series(growth.spy) },
+        { name: text(labels.vs_qqq) || 'Nasdaq 100', points: series(growth.qqq) },
       ],
       '%',
       found.champions
-        .filter((one) => str(one.decided_at))
+        .filter((one) => text(one.decided_at))
         .map((one) => ({
-          day: str(one.decided_at).slice(0, 10),
-          label: `new ${SLOTS[str(one.slot)] ?? str(one.slot)}`,
+          day: text(one.decided_at).slice(0, 10),
+          label: `new ${SLOTS[text(one.slot)] ?? text(one.slot)}`,
         })),
     ),
     line('Below the running peak (%)', [{ name: 'Crucible', points: series(found.perf?.underwater_pct) }], '%'),
@@ -201,11 +196,11 @@ export function page(found: Read, components: string): string {
     ['Window', 'From', 'Crucible', 'S&P 500', 'Ahead by', 'Nasdaq 100', 'Status'],
     windows.map((one) => {
       const cells = object(one.cells);
-      const status = str(object(cells.absolute).status);
+      const status = text(object(cells.absolute).status);
       return {
         cells: [
-          str(one.label),
-          str(one.base_date),
+          text(one.label),
+          text(one.base_date),
           pct(num(object(cells.absolute).return_pct), true),
           pct(num(object(cells.vs_spy).benchmark_pct), true),
           pct(num(object(cells.vs_spy).excess_pct), true),
@@ -221,8 +216,8 @@ export function page(found: Read, components: string): string {
     ['Symbol', 'Side', 'Shares', 'Filled', 'Fill price', 'Cost (bps)'],
     orders.map((order) => ({
       cells: [
-        str(order.symbol),
-        str(order.side),
+        text(order.symbol),
+        text(order.side),
         String(num(order.quantity) ?? ''),
         String(num(order.filled_quantity) ?? ''),
         num(order.fill_price)?.toFixed(2) ?? '',
@@ -236,11 +231,11 @@ export function page(found: Read, components: string): string {
     ['Name', 'Sector', 'Target weight', 'Change', 'Action'],
     held.slice(0, 15).map((row) => ({
       cells: [
-        str(row.action) === 'cash' ? 'Cash' : str(row.ticker),
-        str(row.action) === 'cash' ? '' : str(row.sector_label) || str(row.sector),
+        text(row.action) === 'cash' ? 'Cash' : text(row.ticker),
+        text(row.action) === 'cash' ? '' : text(row.sector_label) || text(row.sector),
         pct(num(row.target_weight_pct)),
         pct(num(row.weight_change_pct), true),
-        str(row.action),
+        text(row.action),
       ],
     })),
     'No target holdings in the latest order book.',
@@ -251,7 +246,7 @@ export function page(found: Read, components: string): string {
       const arm = object(one.control_arm);
       return {
         cells: [
-          str(one.trading_day),
+          text(one.trading_day),
           one.clean === true ? 'yes' : 'no',
           `${num(one.n_matched) ?? '?'} of ${num(one.n_comparable) ?? '?'}`,
           usd(num(one.cash_residual_usd)),
@@ -267,12 +262,12 @@ export function page(found: Read, components: string): string {
     found.champions.map((one) => {
       const evidence = object(one.evidence);
       const sequence = object(evidence.confidence_sequence);
-      const short = (arm: unknown): string => str(arm).split(':').slice(0, 2).join(':');
+      const short = (arm: unknown): string => text(arm).split(':').slice(0, 2).join(':');
       return {
         cells: [
-          SLOTS[str(one.slot)] ?? str(one.slot),
+          SLOTS[text(one.slot)] ?? text(one.slot),
           short(one.arm_id) || 'no record',
-          str(one.decided_at).slice(0, 10),
+          text(one.decided_at).slice(0, 10),
           short(evidence.incumbent),
           num(evidence.mean_diff)?.toFixed(4) ?? '–',
           String(num(evidence.paired_dates) ?? '–'),
@@ -295,7 +290,7 @@ export function page(found: Read, components: string): string {
     returns,
     heading(`Last session: orders sent and filled (${day || 'unknown day'})`),
     sessionTable,
-    heading(`Target holdings, largest first (${str(found.book?.trading_day) || 'unknown day'})`),
+    heading(`Target holdings, largest first (${text(found.book?.trading_day) || 'unknown day'})`),
     holdings,
     heading('Checks against the broker, newest first'),
     checks,

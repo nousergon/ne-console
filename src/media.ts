@@ -4,7 +4,7 @@
  */
 import { type Cell, cell, type Tile, type Tone, table, tiles, verdict } from './blocks.ts';
 import { html } from './page.ts';
-import { text } from './record.ts';
+import { type Json, list, num, object, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 /** The reading list's weekly index. */
@@ -12,12 +12,6 @@ export const INDEX = 'ops/reading-list/index.json';
 /** The index is written each Sunday; past this many days it is a week late. */
 const LATE_DAYS = 8;
 const PAST_WEEKS = 4;
-
-type Json = Record<string, unknown>;
-const object = (value: unknown): Json => (typeof value === 'object' && value !== null ? (value as Json) : {});
-const list = (value: unknown): Json[] => (Array.isArray(value) ? value.map(object) : []);
-const num = (value: unknown): number | undefined =>
-  typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 
 export type Read = { index?: Json; problem?: string };
 

@@ -17,6 +17,12 @@ export type Record_ = {
 };
 
 export const text = (value: unknown): string => (typeof value === 'string' ? value : '');
+/** A JSON value read loosely: a record's field that is missing or of the wrong kind reads as empty, never throws. */
+export type Json = Record<string, unknown>;
+export const object = (value: unknown): Json => (typeof value === 'object' && value !== null ? (value as Json) : {});
+export const list = (value: unknown): Json[] => (Array.isArray(value) ? value.map(object) : []);
+export const num = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 const time = (value: unknown): Date | undefined => {
   const parsed = typeof value === 'string' ? new Date(value) : undefined;
   return parsed && !Number.isNaN(parsed.getTime()) ? parsed : undefined;

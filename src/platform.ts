@@ -3,7 +3,7 @@
  * box's own checks; never the host itself.
  */
 import { type Tile, type Tone, table, tiles, verdict } from './blocks.ts';
-import { text } from './record.ts';
+import { type Json, num, object, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 export const UNITS = 'ops/checks/box-units/units.json';
@@ -13,11 +13,6 @@ export const CHECKS = ['box-units', 'box_disk', 'box_memory_headroom', 'box-size
 /** Disk past this share of capacity needs a clean-up before it fills. */
 export const DISK_LIMIT_PCT = 85;
 const TOP = 8;
-
-type Json = Record<string, unknown>;
-const object = (value: unknown): Json => (typeof value === 'object' && value !== null ? (value as Json) : {});
-const num = (value: unknown): number | undefined =>
-  typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 
 export type Read = { units: Json[]; unitsAt?: string; disk: Json; checks: { id: string; found: Json }[] };
 

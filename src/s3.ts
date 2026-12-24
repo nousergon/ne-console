@@ -6,7 +6,12 @@
 import { createHash, createHmac } from 'node:crypto';
 
 export type Listed = { key: string; modified: Date };
-export type S3 = { list(prefix: string): Promise<Listed[]>; get(key: string): Promise<string> };
+export type S3 = {
+  list(prefix: string): Promise<Listed[]>;
+  get(key: string): Promise<string>;
+  /** The next path level under `prefix`, such as the day folders of a run log, without listing every file in them. */
+  folders?(prefix: string): Promise<string[]>;
+};
 type Credentials = { id: string; secret: string; token: string; expires: number };
 
 const TIMEOUT_MS = 5_000;
@@ -116,6 +121,19 @@ export function bucket(name: string, region: string, credentials = instanceCrede
           if (key !== undefined && modified !== undefined)
             found.push({ key: xmlText(key), modified: new Date(modified) });
         }
+        token = /<NextContinuationToken>([^<]*)<\/NextContinuationToken>/.exec(page)?.[1];
+      } while (token);
+      return found;
+    },
+    async folders(prefix) {
+      const found: string[] = [];
+      let token: string | undefined;
+      do {
+        const query: Record<string, string> = { 'list-type': '2', prefix, delimiter: '/' };
+        if (token) query['continuation-token'] = token;
+        const page = await get('/', query);
+        for (const [, body] of page.matchAll(/<CommonPrefixes>\s*<Prefix>([\s\S]*?)<\/Prefix>/g))
+          if (body !== undefined) found.push(xmlText(body));
         token = /<NextContinuationToken>([^<]*)<\/NextContinuationToken>/.exec(page)?.[1];
       } while (token);
       return found;
