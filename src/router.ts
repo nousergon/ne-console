@@ -111,8 +111,13 @@ export function page(found: Read, components: string): string {
     {
       label: 'Routes that can be used',
       value: `${num(coverage.ok) ?? '–'} of ${num(coverage.owed) ?? '–'}`,
-      note: unfunded.length ? `${unfunded.length} unfunded or cooled down` : 'all funded',
-      tone: unfunded.length ? 'unknown' : 'good',
+      note:
+        num(coverage.owed) === undefined
+          ? 'the routes check could not be read'
+          : unfunded.length
+            ? `${unfunded.length} unfunded or cooled down`
+            : 'all funded',
+      tone: unfunded.length || num(coverage.owed) === undefined ? 'unknown' : 'good',
     },
   ];
   const chart = line('Model calls by day', [

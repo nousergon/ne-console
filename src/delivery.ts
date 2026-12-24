@@ -77,7 +77,7 @@ export function page(found: Read): string {
       : undefined;
   const since = scanDays[0] ?? '';
   const tone: Tone = open === undefined ? 'unknown' : net > 0 ? 'bad' : 'good';
-  const said = `${open ?? 'An unknown number of'} issues open (${net > 0 ? 'up' : 'down'} ${Math.abs(net)} on the day: ${opened} opened, ${closed} closed, ${parked} parked); ${landedWeek} items landed in 7 days; code ${code === undefined ? 'size unknown' : `${code.toLocaleString('en-US')} lines`}${codeChange === undefined ? '' : `, ${signed(codeChange)} since ${since}`}.`;
+  const said = `${open === undefined ? 'The issue scan could not be read' : `${open} issues open (${net > 0 ? 'up' : 'down'} ${Math.abs(net)} on the day: ${opened} opened, ${closed} closed, ${parked} parked)`}; ${days.length ? `${landedWeek} items landed in 7 days` : 'items landed not known'}; code ${code === undefined ? 'size unknown' : `${code.toLocaleString('en-US')} lines`}${codeChange === undefined ? '' : `, ${signed(codeChange)} since ${since}`}.`;
   const numbers: Tile[] = [
     {
       label: 'Issues open',

@@ -42,7 +42,10 @@ export async function read(s3: S3 | undefined): Promise<Read> {
 
 export function page(found: Read, components: string, now: Date): string {
   const check = (id: string): Json => found.checks.find((one) => one.id === id)?.found ?? {};
-  const healthy = text(check('gen_health').status) === 'ok';
+  const health = text(check('gen_health').status);
+  const healthy = health === 'ok';
+  // No health record is not known, never 'not answering' and never 'answering'.
+  const answering = health === '' ? 'not known' : healthy ? 'yes' : 'no';
   const cases = list(found.tests.cases);
   const passed = cases.filter((one) => one.passed === true).length;
   const failing = cases.filter((one) => one.passed !== true);
@@ -50,9 +53,10 @@ export function page(found: Read, components: string, now: Date): string {
   const live = text(swap.status) === 'ok';
   const backup = check('gen_state_backup');
   const backedUp = text(backup.status) === 'ok' && now.getTime() - Date.parse(text(backup.ran_at)) < 30 * 3_600_000;
-  const tone: Tone = !healthy ? 'bad' : failing.length || !live || !backedUp ? 'unknown' : 'good';
+  const tone: Tone =
+    health === '' ? 'unknown' : !healthy ? 'bad' : failing.length || !live || !backedUp ? 'unknown' : 'good';
   const said = [
-    healthy ? 'Gen is answering' : 'Gen is not answering',
+    health === '' ? 'whether Gen is answering is not known' : healthy ? 'Gen is answering' : 'Gen is not answering',
     cases.length
       ? `its newest build passed ${passed} of ${cases.length} conversation tests`
       : 'its newest build has no test record',
@@ -72,9 +76,9 @@ export function page(found: Read, components: string, now: Date): string {
   const numbers: Tile[] = [
     {
       label: 'Answering',
-      value: healthy ? 'yes' : 'no',
+      value: answering,
       note: `checked ${ago(text(check('gen_health').ran_at), now)}`,
-      tone: healthy ? 'good' : 'bad',
+      tone: health === '' ? 'unknown' : healthy ? 'good' : 'bad',
     },
     {
       label: 'Conversation tests passed',

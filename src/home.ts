@@ -12,7 +12,7 @@ import { table as running } from './now.ts';
 import { html } from './page.ts';
 import { PRAXIS } from './praxis.ts';
 import { count, products } from './products.ts';
-import { type Json, num, object, type Record_, text } from './record.ts';
+import { type Json, num, object, problem, type Record_, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 export type Money = { total?: Json; generated?: string };
@@ -64,13 +64,28 @@ export function page(parts: Parts, now: Date): string {
   const budget = num(total.budget_usd);
   const forecast = num(total.forecast_usd);
   const over = forecast !== undefined && budget !== undefined && forecast > budget;
+  // A record that can't be read or is out of date says so: an empty list never reads as nothing to do.
+  const asksUnknown = problem(parts.waiting, now, 'list of asks') !== undefined;
+  const partsUnknown = problem(parts.components, now, 'table of components') !== undefined;
+  const spendUnknown = forecast === undefined || budget === undefined;
   const said = [
-    unmet === 1 ? '1 ask waits for you' : unmet ? `${unmet} asks wait for you` : 'nothing waits for you',
-    broken ? `${broken} component${broken === 1 ? '' : 's'} need someone` : 'no component needs someone',
+    asksUnknown
+      ? 'the asks could not be read'
+      : unmet === 1
+        ? '1 ask waits for you'
+        : unmet
+          ? `${unmet} asks wait for you`
+          : 'nothing waits for you',
+    partsUnknown
+      ? 'the components could not be read'
+      : broken
+        ? `${broken} component${broken === 1 ? '' : 's'} need someone`
+        : 'no component needs someone',
     tradedWell ? 'trading ran and the books agree' : 'trading needs a look',
-    over ? 'spend is heading over budget' : 'spend is inside budget',
+    spendUnknown ? 'spend is not known' : over ? 'spend is heading over budget' : 'spend is inside budget',
   ];
-  const tone: Tone = broken || !tradedWell || over ? 'bad' : unmet ? 'unknown' : 'good';
+  const tone: Tone =
+    broken || !tradedWell || over ? 'bad' : unmet || asksUnknown || partsUnknown || spendUnknown ? 'unknown' : 'good';
   const numbers: Tile[] = [
     {
       label: 'Last trading day',
@@ -92,9 +107,9 @@ export function page(parts: Parts, now: Date): string {
     },
     {
       label: 'Components needing someone',
-      value: String(broken),
-      note: `${unknown} more can't be told yet`,
-      tone: broken ? 'bad' : 'good',
+      value: partsUnknown ? '–' : String(broken),
+      note: partsUnknown ? 'the components could not be read' : `${unknown} more can't be told yet`,
+      tone: partsUnknown ? 'unknown' : broken ? 'bad' : 'good',
     },
   ];
   const part = (title: string, body: string): string => `<h2>${html(title)}</h2>${body}`;
