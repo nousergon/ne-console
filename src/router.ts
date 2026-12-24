@@ -125,11 +125,9 @@ export function page(found: Read, components: string): string {
         .map((row) => [text(row.day), num(row.calls) ?? 0]),
     },
   ]);
-  const spend = line(
-    'Spend by day',
-    [{ name: 'Spend', points: totals.map((row) => [text(row.day), num(row.spend_usd) ?? 0]) }],
-    '$',
-  );
+  const spend = line('Spend by day, in dollars', [
+    { name: 'Spend', points: totals.map((row) => [text(row.day), num(row.spend_usd) ?? 0]) },
+  ]);
   const byProgram = table(
     ['Program', 'Calls', 'Spend', 'Unpriced calls', 'Slowest 5%'],
     programs.map((row) => ({
