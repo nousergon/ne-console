@@ -15,7 +15,7 @@ const HEIGHT = 180;
 const PAD = { left: 44, right: 8, top: 8, bottom: 20 };
 
 const number = (value: number, unit: string): string =>
-  `${Math.abs(value) >= 100 ? Math.round(value) : value.toFixed(1)}${unit}`;
+  `${Math.abs(value) >= 100 || Number.isInteger(value) ? Math.round(value) : value.toFixed(1)}${unit}`;
 
 /** `unit` follows each number, such as `%`. `fromZero` false fits the scale to the values, for counts that move little. A chart with no point at all says so instead of drawing axes. */
 export function line(title: string, series: Series[], unit = '', marks: Mark[] = [], fromZero = true): string {

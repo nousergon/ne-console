@@ -12,7 +12,7 @@ export const MENU: Menu = {
     { slug: 'home', title: 'Home', group: '', path: '' },
     { slug: 'crucible', title: 'Crucible', group: 'Products', path: '' },
     { slug: 'data', title: 'Data', group: 'Products', path: '' },
-    { slug: 'praxis', title: 'Praxis', group: 'Products', path: '/d/product?var-product=Praxis' },
+    { slug: 'praxis', title: 'Praxis', group: 'Products', path: '' },
     { slug: 'gen', title: 'Gen', group: 'Products', path: '/d/product?var-product=Gen' },
     { slug: 'router', title: 'Router', group: 'Products', path: '/d/product?var-product=Router' },
     { slug: 'delivery', title: 'Delivery', group: 'Organisation', path: '/d/code-size' },

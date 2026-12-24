@@ -10,6 +10,7 @@ import { MENU } from './menu.ts';
 import { judge, read, type Sources } from './now.ts';
 import { render } from './page.ts';
 import { read as box, page as platform } from './platform.ts';
+import { read as builder, page as praxis } from './praxis.ts';
 import { components } from './products.ts';
 import { record } from './record.ts';
 import { bucket, type S3 } from './s3.ts';
@@ -69,6 +70,14 @@ const OWN: Record<string, (records: Records, at: Date, log: Log) => Promise<stri
     const found = await recent(records, 'media', at, () => readings(records.s3));
     log('media', { read: found.index !== undefined });
     return media(found, at);
+  },
+  praxis: async (records, at, log) => {
+    const [found, parts] = await Promise.all([
+      recent(records, 'praxis', at, () => builder(records.s3, records.sources.shipru)),
+      recent(records, 'components', at, () => record(records.s3, records.components, 'table of components')),
+    ]);
+    log('praxis', { read: found.problem === undefined });
+    return praxis(found, components(parts, ['Praxis'], at));
   },
   platform: async (records, at, log) => {
     const [found, parts] = await Promise.all([

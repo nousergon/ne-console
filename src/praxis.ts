@@ -1,0 +1,168 @@
+/**
+ * Praxis, with Shipru beside it: how much work landed, at what cost, and what stops more landing. Reads Praxis's
+ * day record (its rows: one per day, model family, meter, recent run and open alert) and Shipru's.
+ */
+import { type Tile, type Tone, table, tiles, usd, verdict } from './blocks.ts';
+import { line } from './chart.ts';
+import { html } from './page.ts';
+import { type Json, list, num, object, text } from './record.ts';
+import type { S3 } from './s3.ts';
+
+/** Praxis's day record. */
+export const PRAXIS = 'ops/checks/praxis-metrics/latest.json';
+/** Items landed a day below this is a day the builder did not earn its keep. */
+export const LANDED_FLOOR = 10;
+const RUNS = 12;
+
+export type Read = { praxis: Json; shipru: Json; problem?: string };
+
+const json = async (s3: S3, key: string | undefined): Promise<Json> => {
+  if (!key) return {};
+  try {
+    return object(JSON.parse(await s3.get(key)));
+  } catch {
+    return {};
+  }
+};
+
+export async function read(s3: S3 | undefined, shipru: string | undefined): Promise<Read> {
+  if (s3 === undefined) return { praxis: {}, shipru: {}, problem: 'No records bucket is set.' };
+  const [praxis, other] = await Promise.all([json(s3, PRAXIS), json(s3, shipru)]);
+  return Object.keys(praxis).length
+    ? { praxis, shipru: other }
+    : { praxis, shipru: other, problem: 'The Praxis record could not be read.' };
+}
+
+const rows = (found: Json, kind: string): Json[] => list(found.rows).filter((row) => row.table === kind);
+const share = (part: number | undefined, whole: number | undefined): string =>
+  part !== undefined && whole ? `${Math.round((100 * part) / whole)}%` : '–';
+
+export function page(found: Read, components: string): string {
+  if (found.problem) return verdict(found.problem, 'unknown');
+  const days = rows(found.praxis, 'day').sort((a, b) => text(a.day).localeCompare(text(b.day)));
+  const today = days.at(-1) ?? {};
+  const weekAgo = days.at(-8);
+  const landed = num(today.landed) ?? 0;
+  const week = days.slice(-7).reduce((sum, row) => sum + (num(row.landed) ?? 0), 0);
+  const alerts = rows(found.praxis, 'alert');
+  const tone: Tone = landed < LANDED_FLOOR ? 'bad' : alerts.length ? 'unknown' : 'good';
+  const spent = num(today.cost_usd);
+  const said = `${text(today.day) || 'Today'}: ${landed} items landed (floor ${LANDED_FLOOR}), ${num(today.last20_final_pct) ?? '–'}% of the last 20 finished items landed; ${alerts.length ? `${alerts.length} alert${alerts.length === 1 ? '' : 's'} open` : 'no alert open'}.`;
+  const change = weekAgo ? landed - (num(weekAgo.landed) ?? 0) : undefined;
+  const numbers: Tile[] = [
+    {
+      label: 'Items landed',
+      value: String(landed),
+      note: `floor ${LANDED_FLOOR}; ${change === undefined ? '' : `${change >= 0 ? '+' : ''}${change} on a week ago; `}${week} in 7 days`,
+      tone: landed < LANDED_FLOOR ? 'bad' : 'good',
+    },
+    {
+      label: 'Last 20 finished that landed',
+      value: `${num(today.last20_final_pct) ?? '–'}%`,
+      note: `${num(today.last20_first_attempt_pct) ?? '–'}% on the first try`,
+    },
+    {
+      label: 'Cost per landed item',
+      value: num(today.usd_per_landed) === undefined ? '–' : `$${(num(today.usd_per_landed) ?? 0).toFixed(2)}`,
+      note: `${usd(spent)} on paid models today`,
+    },
+    {
+      label: 'Claim to landing, median',
+      value:
+        num(today.claim_to_landing_p50_s) === undefined
+          ? '–'
+          : `${Math.round((num(today.claim_to_landing_p50_s) ?? 0) / 60)} min`,
+      note: `${num(today.claims) ?? '–'} claims, ${num(today.needs_fix) ?? '–'} sent back`,
+    },
+    {
+      label: 'Waiting on a person',
+      value: String(num(today.waiting_for_person) ?? '–'),
+      note: `oldest ${num(today.waiting_for_person_oldest_h) ?? 0} h`,
+      tone: (num(today.waiting_for_person) ?? 0) > 0 ? 'unknown' : 'plain',
+    },
+  ];
+  const chart = line(
+    'Items landed and sent back, by day',
+    [
+      { name: 'Landed', points: days.map((row) => [text(row.day), num(row.landed) ?? 0]) },
+      { name: 'Sent back', points: days.map((row) => [text(row.day), num(row.needs_fix) ?? 0]), colour: '#d97706' },
+      { name: 'Floor', points: days.map((row) => [text(row.day), LANDED_FLOOR]), colour: '#9ca3af' },
+    ],
+    '',
+  );
+  const meters = new Map(
+    rows(found.praxis, 'family')
+      .filter((row) => text(row.key).startsWith('meter:'))
+      .map((row) => [text(row.family), num(row.used_pct)]),
+  );
+  const families = table(
+    ['Model family', 'Drafts', 'Landed', 'Landed share', 'Cost'],
+    rows(found.praxis, 'family')
+      .filter((row) => text(row.key).startsWith('family:'))
+      .map((row) => ({
+        cells: [
+          text(row.family),
+          String(num(row.drafts) ?? 0),
+          String(num(row.landed) ?? 0),
+          share(num(row.landed), num(row.drafts)),
+          usd(num(row.cost_usd)),
+        ],
+      })),
+    'No model drafted today.',
+  );
+  const meterLine = meters.size
+    ? `<p class="note">Budget meters used: ${[...meters].map(([name, used]) => `${html(name)} ${used ?? '–'}%`).join(', ')}.</p>`
+    : '';
+  const open = table(
+    ['Alert', 'What to do'],
+    alerts.map((row) => ({
+      cells: [
+        text(row.alert).replace(/^sweep-producer-failure:/, ''),
+        text(row.message).replace(/ See https:\S+$/, ''),
+      ],
+      tone: 'bad' as const,
+    })),
+    'No alert is open.',
+  );
+  const runs = table(
+    ['Item', 'Drafted by', 'Outcome', 'Why'],
+    rows(found.praxis, 'run')
+      .sort((a, b) => text(b.ended_at).localeCompare(text(a.ended_at)))
+      .slice(0, RUNS)
+      .map((row) => ({
+        cells: [
+          text(row.item),
+          text(row.lane),
+          text(row.outcome).replace('_', ' '),
+          text(row.reason).split(':')[0] ?? '',
+        ],
+        tone: text(row.outcome) === 'landed' ? ('good' as const) : ('plain' as const),
+      })),
+    'No run recorded.',
+  );
+  const feed = rows(found.shipru, 'feed')[0] ?? {};
+  const shipruModels = rows(found.shipru, 'model');
+  const shipru = `<p>${html(text(found.shipru.summary) || 'Shipru’s record could not be read.')}</p>${table(
+    ['Model', 'Role', 'Sessions', 'Landed', 'Cost'],
+    shipruModels.map((row) => ({
+      cells: [
+        text(row.model),
+        text(row.role),
+        String(num(row.sessions) ?? 0),
+        String(num(row.landed) ?? 0),
+        usd(num(row.usd)),
+      ],
+    })),
+    'No Shipru model ran today.',
+  )}<p class="note">Landed in the last day: ${num(feed.landed_last_day) ?? '–'}; worker ${html(text(feed.worker) || 'unknown')}.</p>`;
+  return [
+    verdict(said, tone),
+    tiles(numbers),
+    `<div class="charts">${chart}</div>`,
+    `<h2>Open alerts</h2>${open}`,
+    `<h2>By model family</h2>${families}${meterLine}`,
+    `<h2>Latest runs</h2>${runs}`,
+    `<h2>Shipru</h2>${shipru}`,
+    `<h2>Components</h2>${components}`,
+  ].join('');
+}
