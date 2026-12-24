@@ -2,10 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { asks, page } from './actions.ts';
+import { asks } from './actions.ts';
 import { type Fetch, menu } from './menu.ts';
 import { judge, read, type Sources, table } from './now.ts';
-import { render } from './page.ts';
+import { html, render } from './page.ts';
+import { products } from './products.ts';
+import { record } from './record.ts';
 import { bucket, type S3 } from './s3.ts';
 
 export type Log = (event: string, fields?: Record<string, unknown>) => void;
@@ -15,7 +17,7 @@ const TIMEOUT_MS = 5_000;
 /** The path the console is served under on its host, such as `/next`; empty at the root. */
 export const BASE_PATH = /^(\/[a-z0-9-]+)*$/;
 /** Where the shell's own pages read their records: deployment facts, from the environment. */
-export type Records = { s3?: S3; sources: Sources; asks?: string };
+export type Records = { s3?: S3; sources: Sources; asks?: string; components?: string };
 /** Reads of the records are shared for this long, so open pages and reloads don't multiply them. */
 const SHARED_MS = 30_000;
 const shared = new WeakMap<Records, Map<string, { at: number; found: Promise<unknown> }>>();
@@ -30,17 +32,29 @@ function recent<T>(records: Records, name: string, at: Date, read: () => Promise
 }
 /** The shell's own pages: each reads its records in S3, never Grafana or the database. */
 const OWN: Record<string, (records: Records, at: Date, log: Log) => Promise<string>> = {
-  now: async (records, at, log) => {
-    const found = judge(await recent(records, 'now', at, () => read(records.s3, records.sources, at)), at);
-    log('now', { lines: found.length, unknown: found.filter((line) => line.state === 'Unknown').length });
-    return table(found, at);
-  },
-  actions: async (records, at, log) => {
-    const found = await recent(records, 'actions', at, () => asks(records.s3, records.asks));
-    log('actions', { asks: found.asks.length, unread: found.unread !== undefined });
-    return page(found, at);
+  home: async (records, at, log) => {
+    const [running, waiting, parts] = await Promise.all([
+      recent(records, 'now', at, () => read(records.s3, records.sources, at)),
+      recent(records, 'asks', at, () => record(records.s3, records.asks, 'list of asks')),
+      recent(records, 'components', at, () => record(records.s3, records.components, 'table of components')),
+    ]);
+    const found = judge(running, at);
+    log('home', {
+      asks: waiting.rows.length,
+      components: parts.rows.length,
+      lines: found.length,
+      unknown: found.filter((line) => line.state === 'Unknown').length,
+    });
+    const part = (title: string, body: string): string => `<h2>${html(title)}</h2>${body}`;
+    return [
+      part('Waiting on you', asks(waiting, at)),
+      part('Working now', table(found, at)),
+      part('Products', products(parts, at)),
+    ].join('');
   },
 };
+/** Pages that Home replaced: their saved links land on Home. */
+const MOVED = new Set(['now', 'actions']);
 const REFRESH_MS = 60_000;
 
 /** A Fetch that asks Grafana with the identity of the request being answered. */
@@ -86,6 +100,7 @@ async function answer(
   }
   const slug = /^\/p\/([a-z0-9-]+)$/.exec(url)?.[1];
   if (slug === undefined) return void response.writeHead(404).end('No such page');
+  if (MOVED.has(slug)) return void response.writeHead(301, { location: `${base}/p/home` }).end();
   // An own page's records are read beside the menu, never after it: they don't wait on Grafana.
   const build = Object.hasOwn(OWN, slug) ? OWN[slug] : undefined;
   const [found, content] = await Promise.all([menu(ask), build?.(records, new Date(), log)]);
@@ -140,6 +155,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
     if (process.env.CONSOLE_NOW_SHIPRU) sources.shipru = process.env.CONSOLE_NOW_SHIPRU;
     const records: Records = name && region ? { s3: bucket(name, region), sources } : { sources };
     if (process.env.CONSOLE_ACTIONS_CHECK) records.asks = process.env.CONSOLE_ACTIONS_CHECK;
+    if (process.env.CONSOLE_COMPONENTS_CHECK) records.components = process.env.CONSOLE_COMPONENTS_CHECK;
     serve(grafanaBase, log, undefined, base, records).listen(port, '127.0.0.1', () => log('listening', { port, base }));
   }
 }

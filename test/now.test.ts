@@ -100,7 +100,7 @@ test('the open page refreshes its table from the shell, not from Grafana', async
   );
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   const { port } = server.address() as AddressInfo;
-  const answer = await fetch(`http://127.0.0.1:${port}/own/now`);
+  const answer = await fetch(`http://127.0.0.1:${port}/own/home`);
   const inherited = await fetch(`http://127.0.0.1:${port}/own/constructor`);
   server.close();
   assert.equal(inherited.status, 404);

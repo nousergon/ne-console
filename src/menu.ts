@@ -28,7 +28,7 @@ async function products(fetch: Fetch): Promise<string[]> {
   return values.filter((value): value is string => typeof value === 'string' && value.length > 0);
 }
 
-/** Organisation pages are the dashboards tagged "org", then the shell's own Now page. */
+/** Organisation pages are the dashboards tagged "org". */
 async function organisation(fetch: Fetch): Promise<{ title: string; uid: string }[]> {
   const answer = await fetch('/api/search?type=dash-db&tag=org');
   if (!Array.isArray(answer)) throw new Error('search did not answer a list');
@@ -40,7 +40,7 @@ async function organisation(fetch: Fetch): Promise<{ title: string; uid: string 
 
 /** Every part that can't be read is named in problems; the rest of the menu still shows. */
 export async function menu(fetch: Fetch): Promise<Menu> {
-  const items: Item[] = [{ slug: 'home', title: 'Home', group: '', path: '/d/home' }];
+  const items: Item[] = [{ slug: 'home', title: 'Home', group: '', path: '' }];
   const problems: string[] = [];
   const [named, pages] = await Promise.allSettled([products(fetch), organisation(fetch)]);
   if (named.status === 'fulfilled') {
@@ -63,8 +63,5 @@ export async function menu(fetch: Fetch): Promise<Menu> {
       });
     }
   } else problems.push('The organisation pages could not be read, so they are missing from the menu.');
-  // The shell's own pages read their records in S3, not Grafana, so they are listed even when Grafana is not.
-  items.push({ slug: 'actions', title: 'Actions', group: 'Organisation', path: '' });
-  items.push({ slug: 'now', title: 'Now', group: 'Organisation', path: '' });
   return { items, problems };
 }
