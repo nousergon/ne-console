@@ -19,18 +19,17 @@ test('the menu holds the ten approved pages and nothing else', () => {
 });
 
 test('names cannot inject markup into the page', () => {
-  const item = { slug: 'x', title: '<script>alert(1)</script>', group: 'Products' as const, path: '/d/x?a=%3C' };
-  const html = render({ items: [item], problems: [] }, item);
+  const item = { slug: 'x', title: '<script>alert(1)</script>', group: 'Products' as const };
+  const html = render({ items: [item] }, item);
   assert.doesNotMatch(html, /<script>alert/);
 });
 
-test('under a base path the menu links, the frame and the redirect keep the base', async () => {
+test('under a base path the menu links and the redirect keep the base', async () => {
   const { server, url } = await started('/next');
   const page = await (await fetch(`${url}/next/p/delivery`)).text();
   const root = await fetch(`${url}/next/`, { redirect: 'manual' });
   server.close();
   assert.match(page, /href="\/next\/p\/home"/);
-  assert.match(page, /src="\/next\/grafana\/d\/code-size\?/);
   assert.equal(root.headers.get('location'), '/next/p/home');
 });
 

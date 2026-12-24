@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { page as costs, read as ledger } from './costs.ts';
 import { page as crucible, read as trading } from './crucible.ts';
 import { page as data, read as feeds } from './data.ts';
+import { page as delivery, read as work } from './delivery.ts';
 import { page as gen, read as genRead } from './gen.ts';
 import { building, page as home, money } from './home.ts';
 import { page as media, read as readings } from './media.ts';
@@ -68,6 +69,11 @@ const OWN: Record<string, (records: Records, at: Date, log: Log) => Promise<stri
       days: found.history.length,
     });
     return data(found, components(parts, ['Data'], at), at);
+  },
+  delivery: async (records, at, log) => {
+    const found = await recent(records, 'delivery', at, () => work(records.s3));
+    log('delivery', { repos: found.lines.length });
+    return delivery(found);
   },
   gen: async (records, at, log) => {
     const [found, parts] = await Promise.all([
