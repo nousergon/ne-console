@@ -7,13 +7,14 @@ import type { S3 } from '../src/s3.ts';
 
 const now = new Date('2026-12-24T18:00:00Z');
 const ago = (ms: number) => new Date(now.getTime() - ms).toISOString();
+const FAILS = Symbol('fails');
 const store = (objects: Record<string, unknown>): S3 => ({
   list: async (prefix) =>
     Object.keys(objects)
       .filter((key) => key.startsWith(prefix))
       .map((key) => ({ key, modified: now })),
   get: async (key) => {
-    if (!(key in objects)) throw new Error('missing');
+    if (!(key in objects) || objects[key] === FAILS) throw new Error('missing');
     return JSON.stringify(objects[key]);
   },
 });
@@ -100,8 +101,33 @@ test('the open page refreshes its table from the shell, not from Grafana', async
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   const { port } = server.address() as AddressInfo;
   const answer = await fetch(`http://127.0.0.1:${port}/own/now`);
+  const inherited = await fetch(`http://127.0.0.1:${port}/own/constructor`);
   server.close();
+  assert.equal(inherited.status, 404);
   assert.equal(answer.status, 200);
   assert.match(await answer.text(), /Unknown/);
   assert.deepEqual(asked, []);
+});
+
+test('a run that ended after midnight is not shown working from its record of the day before', async () => {
+  const started = '2026-12-23T23:50:00Z';
+  const s3 = store({
+    'r/2026-12-23/praxis/run1/main.json': run('working', 'x#1', started, '2026-12-23T23:55:00Z'),
+    [`r/${day}/praxis/run1/main.json`]: run('ended', 'x#1', started, '2026-12-24T00:05:00Z'),
+  });
+  assert.deepEqual(
+    (await lines(s3, { praxisRuns: 'r/' }, now)).map((line) => [line.state, line.item]),
+    [['Idle', 'x#1']],
+  );
+});
+
+test('a run record that could not be read makes Praxis Unknown, never Idle', async () => {
+  const s3 = store({
+    [`r/${day}/praxis/a/main.json`]: run('ended', 'x#1', ago(600_000), ago(300_000)),
+    [`r/${day}/praxis/b/main.json`]: FAILS,
+  });
+  assert.deepEqual(
+    (await lines(s3, { praxisRuns: 'r/' }, now)).map((line) => line.state),
+    ['Unknown'],
+  );
 });

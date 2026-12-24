@@ -38,37 +38,82 @@ const time = (value: unknown): Date | undefined => {
   return parsed && !Number.isNaN(parsed.getTime()) ? parsed : undefined;
 };
 
-async function readAll(s3: S3, keys: string[]): Promise<{ found: unknown[]; failed: number }> {
-  const found: unknown[] = [];
+async function readAll(s3: S3, keys: string[]): Promise<{ found: { key: string; value: unknown }[]; failed: number }> {
+  const found: { key: string; value: unknown }[] = [];
   let failed = 0;
   for (let start = 0; start < keys.length; start += READS_AT_ONCE) {
-    const batch = await Promise.allSettled(keys.slice(start, start + READS_AT_ONCE).map((key) => s3.get(key)));
-    for (const one of batch) {
+    const slice = keys.slice(start, start + READS_AT_ONCE);
+    const batch = await Promise.allSettled(slice.map((key) => s3.get(key)));
+    batch.forEach((one, index) => {
       if (one.status === 'rejected') failed += 1;
       else {
         try {
-          found.push(JSON.parse(one.value));
+          found.push({ key: slice[index] as string, value: JSON.parse(one.value) });
         } catch {
           failed += 1;
         }
       }
-    }
+    });
   }
   return { found, failed };
 }
 
+/** What was read, before it is judged: a read can be shared, a judgement is made at the moment it is shown. */
+export type Read = {
+  configured: boolean;
+  praxis?: { listed: false } | { listed: true; runs: { key: string; run: Run }[]; failed: number };
+  shipru?: { report?: Report };
+};
+
+/** Read every configured runner's records. */
+export async function read(s3: S3 | undefined, sources: Sources, now: Date): Promise<Read> {
+  if (s3 === undefined) return { configured: false };
+  const result: Read = { configured: true };
+  await Promise.all([
+    (async () => {
+      if (sources.praxisRuns === undefined) return;
+      const prefix = sources.praxisRuns;
+      const days = [now, new Date(now.getTime() - 86_400_000)].map((day) => day.toISOString().slice(0, 10));
+      let keys: string[];
+      try {
+        keys = (await Promise.all(days.map((day) => s3.list(`${prefix}${day}/praxis/`)))).flat().map((one) => one.key);
+      } catch {
+        result.praxis = { listed: false };
+        return;
+      }
+      const { found, failed } = await readAll(s3, keys);
+      const runs = found
+        .filter((one): one is { key: string; value: Run } => typeof one.value === 'object' && one.value !== null)
+        .map((one) => ({ key: one.key, run: one.value }));
+      result.praxis = { listed: true, runs, failed };
+    })(),
+    (async () => {
+      if (sources.shipru === undefined) return;
+      try {
+        result.shipru = { report: JSON.parse(await s3.get(sources.shipru)) as Report };
+      } catch {
+        result.shipru = {};
+      }
+    })(),
+  ]);
+  return result;
+}
+
+/** A run's id is the folder its record sits in; a run that crosses midnight has a record under each day. */
+const session = (key: string): string => key.split('/').slice(-2, -1)[0] ?? key;
+
 /** Praxis: one line per run still working, or one Idle line with the last item it finished. */
-export async function praxis(s3: S3, prefix: string, now: Date): Promise<Line[]> {
-  const days = [now, new Date(now.getTime() - 86_400_000)].map((day) => day.toISOString().slice(0, 10));
-  let keys: string[];
-  try {
-    keys = (await Promise.all(days.map((day) => s3.list(`${prefix}${day}/praxis/`)))).flat().map((one) => one.key);
-  } catch {
-    return [{ runner: 'Praxis', state: 'Unknown', note: 'Its run records could not be listed.' }];
+export function praxis(found: NonNullable<Read['praxis']>, now: Date): Line[] {
+  if (!found.listed) return [{ runner: 'Praxis', state: 'Unknown', note: 'Its run records could not be listed.' }];
+  // Each run's newest record is its state.
+  const latest = new Map<string, Run>();
+  for (const { key, run } of found.runs) {
+    const id = session(key);
+    const before = latest.get(id);
+    if (before === undefined || (time(run.at)?.getTime() ?? 0) > (time(before.at)?.getTime() ?? 0)) latest.set(id, run);
   }
-  const { found, failed } = await readAll(s3, keys);
-  const runs = found.filter((run): run is Run => typeof run === 'object' && run !== null);
-  const note = failed ? `${failed} run records could not be read.` : undefined;
+  const runs = [...latest.values()];
+  const note = found.failed ? `${found.failed} run records could not be read.` : undefined;
   // A later run of the same item replaces an earlier one that never wrote its end.
   const newest = new Map<string, number>();
   for (const run of runs) {
@@ -94,6 +139,8 @@ export async function praxis(s3: S3, prefix: string, now: Date): Promise<Line[]>
     })
     .sort((a, b) => a.state.localeCompare(b.state) || (a.since?.getTime() ?? 0) - (b.since?.getTime() ?? 0));
   if (lines.some((line) => line.state === 'Working')) return lines;
+  // With records missing, the newest end read may not be the newest there is: that is not Idle.
+  if (note) return [...lines, { runner: 'Praxis', state: 'Unknown', note }];
   const ended = runs
     .filter((run) => run.status === 'ended' && time(run.at))
     .sort((a, b) => (time(b.at)?.getTime() ?? 0) - (time(a.at)?.getTime() ?? 0))[0];
@@ -103,9 +150,9 @@ export async function praxis(s3: S3, prefix: string, now: Date): Promise<Line[]>
         state: 'Idle',
         item: text(ended.issue_ref),
         since: time(ended.at),
-        note: note ?? 'Last finished item shown.',
+        note: 'Last finished item shown.',
       }
-    : { runner: 'Praxis', state: 'Unknown', note: note ?? 'No run records in the last two days.' };
+    : { runner: 'Praxis', state: 'Unknown', note: 'No run records in the last two days.' };
   return [...lines, idle];
 }
 
@@ -121,13 +168,10 @@ type Row = {
 };
 
 /** Shipru: its 5-minute report. Late, or a worker sentence other than "ok", reads Not responding. */
-export async function shipru(s3: S3, key: string, now: Date): Promise<Line[]> {
-  let report: Report;
-  try {
-    report = JSON.parse(await s3.get(key)) as Report;
-  } catch {
+export function shipru(found: NonNullable<Read['shipru']>, now: Date): Line[] {
+  const report = found.report;
+  if (report === undefined || typeof report !== 'object' || report === null)
     return [{ runner: 'Shipru', state: 'Unknown', note: 'Its report could not be read.' }];
-  }
   const ran = time(report.ran_at);
   if (ran === undefined || now.getTime() - ran.getTime() > SHIPRU_LATE_MS)
     return [{ runner: 'Shipru', state: 'Not responding', note: `Last report ${ran?.toISOString() ?? 'unknown'}.` }];
@@ -168,16 +212,16 @@ export async function shipru(s3: S3, key: string, now: Date): Promise<Line[]> {
   ];
 }
 
-/** Every configured runner's lines. A runner with no configured source is left off, not shown as idle. */
-export async function lines(s3: S3 | undefined, sources: Sources, now: Date): Promise<Line[]> {
-  if (s3 === undefined) return [{ runner: 'All', state: 'Unknown', note: 'The page has no record store configured.' }];
-  const parts = await Promise.all([
-    sources.praxisRuns === undefined ? [] : praxis(s3, sources.praxisRuns, now),
-    sources.shipru === undefined ? [] : shipru(s3, sources.shipru, now),
-  ]);
-  return parts.flat();
+/** Judge what was read at the moment `now`. A runner with no configured source is left off, not shown as idle. */
+export function judge(found: Read, now: Date): Line[] {
+  if (!found.configured) return [{ runner: 'All', state: 'Unknown', note: 'The page has no record store configured.' }];
+  return [...(found.praxis ? praxis(found.praxis, now) : []), ...(found.shipru ? shipru(found.shipru, now) : [])];
 }
 
+/** Read and judge at once. */
+export async function lines(s3: S3 | undefined, sources: Sources, now: Date): Promise<Line[]> {
+  return judge(await read(s3, sources, now), now);
+}
 const COLOR: Record<State, string> = {
   Working: '#d7f5dd',
   Idle: '#e3ebff',

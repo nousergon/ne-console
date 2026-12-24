@@ -8,7 +8,8 @@ import { html } from './page.ts';
 import type { S3 } from './s3.ts';
 
 type Ask = { repo: string; number: number; title: string; outcome: string; reason: string };
-export type Asks = { asks: Ask[]; problem?: string; ranAt?: Date };
+/** What was read, before it is judged: the list's age is judged when it is shown, not when it was read. */
+export type Asks = { asks: Ask[]; unread?: string; ranAt?: Date; validUntil?: Date; status?: string; summary?: string };
 
 /** What each closing-condition outcome means to the person reading the list. */
 const OUTCOME: Record<string, string> = {
@@ -26,8 +27,8 @@ const time = (value: unknown): Date | undefined => {
 };
 
 /** Read the check's verdict and rows under `prefix` (for example `ops/checks/open-asks/`). */
-export async function asks(s3: S3 | undefined, prefix: string | undefined, now: Date): Promise<Asks> {
-  if (s3 === undefined || !prefix) return { asks: [], problem: 'The page has no record store configured.' };
+export async function asks(s3: S3 | undefined, prefix: string | undefined): Promise<Asks> {
+  if (s3 === undefined || !prefix) return { asks: [], unread: 'The page has no record store configured.' };
   const [verdict, listed] = await Promise.allSettled([s3.get(`${prefix}latest.json`), s3.get(`${prefix}rows.json`)]);
   let rows: unknown;
   try {
@@ -35,7 +36,7 @@ export async function asks(s3: S3 | undefined, prefix: string | undefined, now: 
   } catch {
     rows = undefined;
   }
-  if (!Array.isArray(rows)) return { asks: [], problem: 'The list of asks could not be read.' };
+  if (!Array.isArray(rows)) return { asks: [], unread: 'The list of asks could not be read.' };
   const found = rows
     .filter((row): row is Record<string, unknown> => typeof row === 'object' && row !== null)
     .map((row) => ({
@@ -51,24 +52,30 @@ export async function asks(s3: S3 | undefined, prefix: string | undefined, now: 
   } catch {
     record = {};
   }
+  const result: Asks = { asks: found, status: text(record.status), summary: text(record.summary) };
   const ranAt = time(record.ran_at);
   const validUntil = time(record.valid_until);
-  const result: Asks = { asks: found };
   if (ranAt) result.ranAt = ranAt;
-  if (validUntil === undefined || validUntil.getTime() < now.getTime()) {
-    result.problem = `This list is out of date: its check last ran ${ranAt?.toISOString() ?? 'at an unknown time'}.`;
-  } else if (record.status !== 'ok') {
-    result.problem = `Its check says ${text(record.status) || 'nothing'}: ${text(record.summary)}`;
-  }
+  if (validUntil) result.validUntil = validUntil;
   return result;
+}
+
+/** Why the list can't be trusted at `now`, if it can't. */
+function problem(found: Asks, now: Date): string | undefined {
+  if (found.unread) return found.unread;
+  if (found.validUntil === undefined || found.validUntil.getTime() < now.getTime())
+    return `This list is out of date: its check last ran ${found.ranAt?.toISOString() ?? 'at an unknown time'}.`;
+  if (found.status !== 'ok') return `Its check says ${found.status || 'nothing'}: ${found.summary ?? ''}`;
+  return undefined;
 }
 
 /** The list as HTML: a problem line first when there is one, then one row per ask. */
 export function page(found: Asks, now: Date): string {
-  const head = found.problem
-    ? `<p class="problem">${html(found.problem)}</p>`
+  const wrong = problem(found, now);
+  const head = wrong
+    ? `<p class="problem">${html(wrong)}</p>`
     : `<p class="as-of">Checked ${html(found.ranAt?.toISOString().replace('T', ' ').slice(0, 16) ?? '')} UTC, read ${html(now.toISOString().replace('T', ' ').slice(0, 16))} UTC</p>`;
-  if (found.asks.length === 0) return `${head}<p>${found.problem ? '' : 'Nothing is waiting on you.'}</p>`;
+  if (found.asks.length === 0) return `${head}<p>${wrong ? '' : 'Nothing is waiting on you.'}</p>`;
   const rows = found.asks
     .map((ask) => {
       const link = `https://github.com/${encodeURI(ask.repo)}/issues/${ask.number}`;

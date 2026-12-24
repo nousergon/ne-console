@@ -17,10 +17,10 @@ test('an empty list from a stopped check never reads as nothing waiting on you',
     'c/latest.json': { status: 'ok', ran_at: '2026-12-24T10:00:00Z', valid_until: '2026-12-24T11:30:00Z' },
     'c/rows.json': { rows: [] },
   });
-  const shown = page(await asks(stale, 'c/', now), now);
+  const shown = page(await asks(stale, 'c/'), now);
   assert.match(shown, /out of date/);
   assert.doesNotMatch(shown, /Nothing is waiting/);
-  const unreadable = page(await asks(store({}), 'c/', now), now);
+  const unreadable = page(await asks(store({}), 'c/'), now);
   assert.match(unreadable, /could not be read/);
   assert.doesNotMatch(unreadable, /Nothing is waiting/);
 });
@@ -30,7 +30,19 @@ test('an ask title is shown as text, never as markup', async () => {
     'c/latest.json': { status: 'ok', ran_at: '2026-12-24T17:20:00Z', valid_until: '2026-12-24T18:50:00Z' },
     'c/rows.json': { rows: [{ repo: 'o/r', number: 7, title: '<script>x</script>', outcome: 'UNMET', reason: '' }] },
   });
-  const shown = page(await asks(fresh, 'c/', now), now);
+  const shown = page(await asks(fresh, 'c/'), now);
   assert.doesNotMatch(shown, /<script>/);
   assert.match(shown, /Waiting on you/);
+});
+
+test('a list read while fresh reads out of date once its valid-until passes, though the read is reused', async () => {
+  const read = await asks(
+    store({
+      'c/latest.json': { status: 'ok', ran_at: '2026-12-24T16:20:00Z', valid_until: '2026-12-24T17:59:00Z' },
+      'c/rows.json': { rows: [] },
+    }),
+    'c/',
+  );
+  assert.match(page(read, new Date('2026-12-24T17:58:00Z')), /Nothing is waiting/);
+  assert.match(page(read, now), /out of date/);
 });

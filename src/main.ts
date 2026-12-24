@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { fileURLToPath } from 'node:url';
 import { asks, page } from './actions.ts';
 import { type Fetch, menu } from './menu.ts';
-import { lines, type Sources, table } from './now.ts';
+import { judge, read, type Sources, table } from './now.ts';
 import { render } from './page.ts';
 import { bucket, type S3 } from './s3.ts';
 
@@ -31,13 +31,13 @@ function recent<T>(records: Records, name: string, at: Date, read: () => Promise
 /** The shell's own pages: each reads its records in S3, never Grafana or the database. */
 const OWN: Record<string, (records: Records, at: Date, log: Log) => Promise<string>> = {
   now: async (records, at, log) => {
-    const found = await recent(records, 'now', at, () => lines(records.s3, records.sources, at));
+    const found = judge(await recent(records, 'now', at, () => read(records.s3, records.sources, at)), at);
     log('now', { lines: found.length, unknown: found.filter((line) => line.state === 'Unknown').length });
     return table(found, at);
   },
   actions: async (records, at, log) => {
-    const found = await recent(records, 'actions', at, () => asks(records.s3, records.asks, at));
-    log('actions', { asks: found.asks.length, problem: found.problem !== undefined });
+    const found = await recent(records, 'actions', at, () => asks(records.s3, records.asks));
+    log('actions', { asks: found.asks.length, unread: found.unread !== undefined });
     return page(found, at);
   },
 };
@@ -78,7 +78,7 @@ async function answer(
   // An own page's content alone, which the open page asks for once a minute.
   const part = /^\/own\/([a-z0-9-]+)$/.exec(url)?.[1];
   if (part !== undefined) {
-    const build = OWN[part];
+    const build = Object.hasOwn(OWN, part) ? OWN[part] : undefined;
     if (build === undefined) return void response.writeHead(404).end('No such page');
     return void response
       .writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
@@ -86,14 +86,15 @@ async function answer(
   }
   const slug = /^\/p\/([a-z0-9-]+)$/.exec(url)?.[1];
   if (slug === undefined) return void response.writeHead(404).end('No such page');
-  const found = await menu(ask);
+  // An own page's records are read beside the menu, never after it: they don't wait on Grafana.
+  const build = Object.hasOwn(OWN, slug) ? OWN[slug] : undefined;
+  const [found, content] = await Promise.all([menu(ask), build?.(records, new Date(), log)]);
   for (const problem of found.problems) log('menu_problem', { problem });
   const current = found.items.find((item) => item.slug === slug);
   let own: string | undefined;
-  const build = OWN[slug];
-  if (build !== undefined) {
+  if (content !== undefined) {
     const script = `setInterval(async()=>{try{const a=await fetch(${JSON.stringify(`${base}/own/${slug}`)});if(a.ok)document.getElementById('own').innerHTML=await a.text()}catch{}},${REFRESH_MS})`;
-    own = `<section id="own">${await build(records, new Date(), log)}</section><script>${script}</script>`;
+    own = `<section id="own">${content}</section><script>${script}</script>`;
   }
   // A saved link whose part of the menu could not be read shows that part's problem, not a bare "not found".
   const status = current !== undefined ? 200 : found.problems.length ? 503 : 404;
