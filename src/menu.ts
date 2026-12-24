@@ -63,7 +63,8 @@ export async function menu(fetch: Fetch): Promise<Menu> {
       });
     }
   } else problems.push('The organisation pages could not be read, so they are missing from the menu.');
-  // The shell's own page: it reads the runners' records, not Grafana, so it is listed even when Grafana is not.
+  // The shell's own pages read their records in S3, not Grafana, so they are listed even when Grafana is not.
+  items.push({ slug: 'actions', title: 'Actions', group: 'Organisation', path: '' });
   items.push({ slug: 'now', title: 'Now', group: 'Organisation', path: '' });
   return { items, problems };
 }

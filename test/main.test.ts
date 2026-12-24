@@ -24,6 +24,7 @@ test('a new product in the registry appears in the menu with no page code', asyn
       ['praxis', 'Products', '/d/product?var-product=Praxis'],
       ['data-collector', 'Products', '/d/product?var-product=Data%20Collector'],
       ['code', 'Organisation', '/d/code'],
+      ['actions', 'Organisation', ''],
       ['now', 'Organisation', ''],
     ],
   );

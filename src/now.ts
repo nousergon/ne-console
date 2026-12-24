@@ -3,6 +3,7 @@
  * S3. State comes from the program that runs each worker, never from an agent's report on itself. A record that is
  * missing, unreadable or late reads Unknown or Not responding, never Idle. Nothing here touches the database.
  */
+import { html } from './page.ts';
 import type { S3 } from './s3.ts';
 
 export type State = 'Working' | 'Idle' | 'Not responding' | 'Unknown';
@@ -177,7 +178,6 @@ export async function lines(s3: S3 | undefined, sources: Sources, now: Date): Pr
   return parts.flat();
 }
 
-const html = (value: string): string => value.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
 const COLOR: Record<State, string> = {
   Working: '#d7f5dd',
   Idle: '#e3ebff',

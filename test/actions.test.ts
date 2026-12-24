@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { asks, page } from '../src/actions.ts';
+import type { S3 } from '../src/s3.ts';
+
+const now = new Date('2026-12-24T18:00:00Z');
+const store = (objects: Record<string, unknown>): S3 => ({
+  list: async () => [],
+  get: async (key) => {
+    if (!(key in objects)) throw new Error('missing');
+    return JSON.stringify(objects[key]);
+  },
+});
+
+test('an empty list from a stopped check never reads as nothing waiting on you', async () => {
+  const stale = store({
+    'c/latest.json': { status: 'ok', ran_at: '2026-12-24T10:00:00Z', valid_until: '2026-12-24T11:30:00Z' },
+    'c/rows.json': { rows: [] },
+  });
+  const shown = page(await asks(stale, 'c/', now), now);
+  assert.match(shown, /out of date/);
+  assert.doesNotMatch(shown, /Nothing is waiting/);
+  const unreadable = page(await asks(store({}), 'c/', now), now);
+  assert.match(unreadable, /could not be read/);
+  assert.doesNotMatch(unreadable, /Nothing is waiting/);
+});
+
+test('an ask title is shown as text, never as markup', async () => {
+  const fresh = store({
+    'c/latest.json': { status: 'ok', ran_at: '2026-12-24T17:20:00Z', valid_until: '2026-12-24T18:50:00Z' },
+    'c/rows.json': { rows: [{ repo: 'o/r', number: 7, title: '<script>x</script>', outcome: 'UNMET', reason: '' }] },
+  });
+  const shown = page(await asks(fresh, 'c/', now), now);
+  assert.doesNotMatch(shown, /<script>/);
+  assert.match(shown, /Waiting on you/);
+});

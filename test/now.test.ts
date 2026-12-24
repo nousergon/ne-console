@@ -99,7 +99,7 @@ test('the open page refreshes its table from the shell, not from Grafana', async
   );
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   const { port } = server.address() as AddressInfo;
-  const answer = await fetch(`http://127.0.0.1:${port}/now/table`);
+  const answer = await fetch(`http://127.0.0.1:${port}/own/now`);
   server.close();
   assert.equal(answer.status, 200);
   assert.match(await answer.text(), /Unknown/);
