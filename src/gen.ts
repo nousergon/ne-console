@@ -48,7 +48,7 @@ export function page(found: Read, components: string, now: Date): string {
   const state = verdictOf(check('gen_health'), now);
   const health = state === 'unknown' ? '' : state;
   const healthy = state === 'ok';
-  const answering = state === 'unknown' ? 'not known' : healthy ? 'yes' : 'no';
+  const answering = state === 'unknown' ? 'not known' : healthy ? 'yes' : 'check failed';
   // An old test record says nothing about the newest build.
   const testsFresh = stale(found.tests, now, TESTS_MAX_MS, 'test record') === undefined;
   const cases = testsFresh ? list(found.tests.cases) : [];
@@ -66,7 +66,11 @@ export function page(found: Read, components: string, now: Date): string {
           ? 'unknown'
           : 'good';
   const said = [
-    health === '' ? 'whether Gen is answering is not known' : healthy ? 'Gen is answering' : 'Gen is not answering',
+    health === ''
+      ? 'whether Gen is answering is not known'
+      : healthy
+        ? 'Gen is answering'
+        : `Gen's health check failed: ${text(check('gen_health').summary) || 'no reason given'}`,
     cases.length
       ? `its newest build passed ${passed} of ${cases.length} conversation tests`
       : 'its newest build has no test record',
