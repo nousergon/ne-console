@@ -56,7 +56,7 @@ export function page(found: Read, components: string, now: Date): string {
   const services = units.filter((row) => row.kind === 'service' && row.active_state === 'active');
   const cpu = services.reduce((sum, row) => sum + (num(row.avg_cpu_share_pct) ?? 0), 0);
   const memory = services.reduce((sum, row) => sum + (num(row.memory_current_bytes) ?? 0), 0);
-  const disk = object(fresh(found.diskRecord, now, DAILY_MAX_MS, 'disk record').value.disk);
+  const disk = object(fresh(found.diskRecord, now, DAILY_MAX_MS, 'disk record', { disk: 'object' }).value.disk);
   const used = num(disk.total_used_bytes);
   const capacity = num(disk.capacity_bytes);
   const diskPct = used !== undefined && capacity ? (100 * used) / capacity : undefined;

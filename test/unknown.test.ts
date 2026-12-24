@@ -35,7 +35,24 @@ const oldOk = JSON.stringify({
     { lifecycle: 'in-service', state: 'ok', product: 'Crucible', component_id: 'x' },
   ],
 });
+/** A store whose every record is current and says ok, but carries none of the fields a page reads. */
+const hollow = (): string => {
+  const at = Date.now();
+  return JSON.stringify({
+    status: 'ok',
+    ran_at: new Date(at - 60_000).toISOString(),
+    generated_utc: new Date(at - 60_000).toISOString(),
+    generated_at: new Date(at - 60_000).toISOString(),
+    valid_until: new Date(at + 3_600_000).toISOString(),
+    cadence_minutes: 60,
+  });
+};
 const stores: Record<string, S3> = {
+  'every record is current but carries none of the fields its page reads': {
+    list: async (prefix) => [{ key: `${prefix}${new Date().toISOString().slice(0, 10)}.json`, modified: new Date() }],
+    get: async () => hollow(),
+    folders: async () => [],
+  },
   'none of its records can be read': {
     list: async () => [],
     get: async () => Promise.reject(new Error('unread')),
@@ -99,6 +116,13 @@ test('an unreadable or not-yet-written broker check is not covered by the clean 
   const unchecked = crucible({ ...found, reconciliations: found.reconciliations.slice(0, -1) }, '', now);
   assert.doesNotMatch(unchecked, /books agree/);
   assert.match(unchecked, /have not been checked against the broker yet/);
+  // The session record itself can't be read: a current clean check of an earlier day does not stand in for it.
+  const unread = crucible(
+    { ...found, orders: undefined, reconciliations: [{ trading_day: '2026-12-24', clean: true }] } as never,
+    '',
+    now,
+  );
+  assert.doesNotMatch(unread, /books agree/);
 });
 
 test('a missing disk record or routes check is unknown, not healthy', () => {

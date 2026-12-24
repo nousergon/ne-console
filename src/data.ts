@@ -82,7 +82,10 @@ export function page(found: Read, components: string, now: Date): string {
   if (found.problem) return verdict(found.problem, 'unknown');
   // The board is written once a trading day; past three days it is out of date (a long weekend included), and
   // neither it nor the feeds read from it are used.
-  const read = fresh(found.board, now, BOARD_MAX_MS, 'data-collection board');
+  const read = fresh(found.board, now, BOARD_MAX_MS, 'data-collection board', {
+    clauses_met: 'number',
+    clauses_total: 'number',
+  });
   const boardStale = read.problem;
   const board = read.value;
   const feeds = boardStale ? [] : found.feeds;

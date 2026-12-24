@@ -156,9 +156,14 @@ export function page(found: Read, components: string, now: Date, nameLimitPct?: 
   const sent = num(session.n_orders);
   const filled = num(session.n_filled);
   const latest = found.reconciliations.at(-1);
-  // The books are known to agree only from a readable, current check of the latest session itself.
+  // The books are known to agree only from a readable, current check of a readable, current latest session.
   const checked =
-    latest !== undefined && !latest.unread && !oldDay(latest.trading_day, now) && text(latest.trading_day) >= day;
+    sessionRecord !== undefined &&
+    day !== '' &&
+    latest !== undefined &&
+    !latest.unread &&
+    !oldDay(latest.trading_day, now) &&
+    text(latest.trading_day) >= day;
   const clean = checked && latest?.clean === true;
   const inception = object(window(perf, 'inception').cells);
   const mine = num(object(inception.absolute).return_pct);

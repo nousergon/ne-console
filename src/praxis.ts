@@ -42,8 +42,8 @@ const share = (part: number | undefined, whole: number | undefined): string =>
 export function page(found: Read, components: string, now: Date): string {
   if (found.problem) return verdict(found.problem, 'unknown');
   // An old record is not used: its numbers read as not known, with the reason shown.
-  const praxisRead = fresh(found.praxis, now, PRAXIS_MAX_MS, 'Praxis record');
-  const shipruRead = fresh(found.shipru, now, PRAXIS_MAX_MS, 'Shipru record');
+  const praxisRead = fresh(found.praxis, now, PRAXIS_MAX_MS, 'Praxis record', { rows: 'list' });
+  const shipruRead = fresh(found.shipru, now, PRAXIS_MAX_MS, 'Shipru record', { rows: 'list' });
   const builder = praxisRead.value;
   const other = shipruRead.value;
   const days = rows(builder, 'day').sort((a, b) => text(a.day).localeCompare(text(b.day)));

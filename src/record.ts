@@ -58,16 +58,34 @@ export function stale(found: Json, now: Date, maxMs: number, what: string): stri
 /**
  * A record as a page may use it: the record itself while it can be trusted, else an empty record and the reason. A
  * page reads every record that sets its verdict through this, so an old record's last values never reach a tile, a
- * verdict or an all-clear line: they read as unknown, with the reason shown.
+ * verdict or an all-clear line: they read as unknown, with the reason shown. `needs` names the fields the page reads
+ * its verdict and all-clear lines from; a record that lacks one is not used either.
  */
 export function fresh(
   found: Json | undefined,
   now: Date,
   maxMs: number,
   what: string,
+  needs: Shape = {},
 ): { value: Json; problem?: string } {
-  const problem = stale(found ?? {}, now, maxMs, what);
+  const problem = stale(found ?? {}, now, maxMs, what) ?? missing(found ?? {}, needs, what);
   return problem === undefined ? { value: found ?? {} } : { value: {}, problem };
+}
+
+/** The fields a page needs a record to carry, and their kind: a record without one is not used. */
+export type Shape = Record<string, 'list' | 'object' | 'number' | 'string'>;
+const KIND: Record<Shape[string], (value: unknown) => boolean> = {
+  list: Array.isArray,
+  object: (value) => typeof value === 'object' && value !== null && !Array.isArray(value),
+  number: (value) => typeof value === 'number' && Number.isFinite(value),
+  string: (value) => typeof value === 'string' && value !== '',
+};
+/** Why a record lacks what its page needs, if it does: a partial record says so, never reads as empty. */
+export function missing(found: Json, needs: Shape, what: string): string | undefined {
+  const lacking = Object.entries(needs)
+    .filter(([field, kind]) => !KIND[kind](found[field]))
+    .map(([field]) => field);
+  return lacking.length ? `The ${what} lacks ${lacking.join(', ')}.` : undefined;
 }
 
 /** A daily writer's record, with six hours' slack: the age past which a record that names no cadence of its own is out of date. */

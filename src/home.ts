@@ -25,8 +25,12 @@ export type Parts = {
 
 /** The page as HTML. */
 export function page(parts: Parts, now: Date): string {
-  const unmet = parts.waiting.rows.filter((row) => text(row.outcome) !== 'MET').length;
-  const counted = count(parts.components);
+  // A record that can't be read or is out of date says so: an empty list never reads as nothing to do, and an old
+  // list's rows are not counted as current.
+  const asksUnknown = problem(parts.waiting, now, 'list of asks') !== undefined;
+  const partsUnknown = problem(parts.components, now, 'table of components') !== undefined;
+  const unmet = asksUnknown ? 0 : parts.waiting.rows.filter((row) => text(row.outcome) !== 'MET').length;
+  const counted = partsUnknown ? [] : count(parts.components);
   const broken = counted.reduce((sum, line) => sum + line.bad.length, 0);
   const unknown = counted.reduce((sum, line) => sum + line.unknown.length, 0);
   const session = object(parts.trading.orders?.summary);
@@ -36,8 +40,8 @@ export function page(parts: Parts, now: Date): string {
   // The same records and the same age rule as the Crucible, Costs and Praxis pages.
   const tradingTrouble = problemsAt(parts.trading, now);
   const tradedWell = tradingTrouble.length === 0 && sent !== undefined && filled === sent && clean;
-  const ledger = fresh(parts.costs.ledger, now, LEDGER_MAX_MS, 'cost ledger');
-  const praxis = fresh(parts.praxis.praxis, now, PRAXIS_MAX_MS, 'Praxis record');
+  const ledger = fresh(parts.costs.ledger, now, LEDGER_MAX_MS, 'cost ledger', { rows: 'list' });
+  const praxis = fresh(parts.praxis.praxis, now, PRAXIS_MAX_MS, 'Praxis record', { summary: 'string' });
   const praxisStale = parts.praxis.problem ?? praxis.problem;
   const total = list(ledger.value.rows).find((row) => row.line_id === 'total') ?? {};
   const building = praxisStale ? '' : text(praxis.value.summary);
@@ -45,9 +49,6 @@ export function page(parts: Parts, now: Date): string {
   const budget = num(total.budget_usd);
   const forecast = num(total.forecast_usd);
   const over = forecast !== undefined && budget !== undefined && forecast > budget;
-  // A record that can't be read or is out of date says so: an empty list never reads as nothing to do.
-  const asksUnknown = problem(parts.waiting, now, 'list of asks') !== undefined;
-  const partsUnknown = problem(parts.components, now, 'table of components') !== undefined;
   const spendUnknown = forecast === undefined || budget === undefined;
   const said = [
     asksUnknown

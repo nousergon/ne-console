@@ -45,7 +45,7 @@ const daysIn = (period: string): number => {
 export function page(found: Read, now: Date): string {
   if (found.problem) return verdict(found.problem, 'unknown');
   // An old ledger or minutes record is not used at all: its numbers read as not known, with the reason shown.
-  const ledger = fresh(found.ledger, now, LEDGER_MAX_MS, 'cost ledger');
+  const ledger = fresh(found.ledger, now, LEDGER_MAX_MS, 'cost ledger', { rows: 'list' });
   const minutesRead = fresh(found.minutes, now, MINUTES_MAX_MS, 'CI minutes record');
   const rows = list(ledger.value.rows);
   const total = rows.find((row) => row.line_id === 'total') ?? {};

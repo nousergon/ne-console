@@ -50,7 +50,7 @@ export function page(found: Read, components: string, now: Date): string {
   const healthy = state === 'ok';
   const answering = state === 'unknown' ? 'not known' : healthy ? 'yes' : 'check failed';
   // An old test record says nothing about the newest build.
-  const testRecord = fresh(found.tests, now, TESTS_MAX_MS, 'test record');
+  const testRecord = fresh(found.tests, now, TESTS_MAX_MS, 'test record', { cases: 'list' });
   const cases = list(testRecord.value.cases);
   const passed = cases.filter((one) => one.passed === true).length;
   const failing = cases.filter((one) => one.passed !== true);

@@ -38,8 +38,8 @@ const issueLink = (row: Json): Cell => {
 
 export function page(found: Read, now: Date): string {
   // An old scan or Praxis record is shown as not known, never as the last good numbers.
-  const issues = fresh(found.issues, now, DAILY_MAX_MS, 'issue scan');
-  const praxis = fresh(found.praxis, now, DAILY_MAX_MS, 'Praxis record');
+  const issues = fresh(found.issues, now, DAILY_MAX_MS, 'issue scan', { metrics: 'object' });
+  const praxis = fresh(found.praxis, now, DAILY_MAX_MS, 'Praxis record', { rows: 'list' });
   const metrics = object(issues.value.metrics);
   const open = num(metrics.open_count);
   const opened = num(metrics.opened_last_24h);

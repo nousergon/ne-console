@@ -4,7 +4,7 @@
  */
 import { type Cell, cell, type Tile, type Tone, table, tiles, verdict } from './blocks.ts';
 import { html } from './page.ts';
-import { type Json, list, num, object, text } from './record.ts';
+import { type Json, list, missing, num, object, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 /** The reading list's weekly index. */
@@ -33,6 +33,9 @@ const title = (row: Json): Cell => {
 export function page(found: Read, now: Date): string {
   if (found.index === undefined) return verdict(found.problem ?? 'The reading list could not be read.', 'unknown');
   const index = found.index;
+  // A list without its picks, sources or week can't say what was picked: it says what it lacks.
+  const lacks = missing(index, { current: 'list', sources: 'list', week: 'string' }, 'reading list');
+  if (lacks) return verdict(lacks, 'unknown');
   const summary = object(index.summary);
   const week = text(index.week);
   const written = new Date(text(index.generated_at));
@@ -64,7 +67,7 @@ export function page(found: Read, now: Date): string {
     },
     { label: 'Backlog', value: String(num(summary.backlog_size) ?? '–'), note: 'candidates kept for later weeks' },
   ];
-  const picks = list(index.current);
+  const picks = late ? [] : list(index.current);
   const current = picks.length
     ? `<ol class="picks">${picks
         .map((row) => {
@@ -73,7 +76,9 @@ export function page(found: Read, now: Date): string {
           return `<li>${link}${by ? ` <small>${html(by)}</small>` : ''}<p>${html(text(row.note) || text(row.why))}</p></li>`;
         })
         .join('')}</ol>`
-    : '<p>No picks this week.</p>';
+    : late
+      ? '<p>The list is late, so this week’s picks are not known.</p>'
+      : '<p>The list names no picks this week.</p>';
   const weeks = [...new Set(list(index.history).map((row) => text(row.week)))].sort().reverse();
   const past = weeks.filter((value) => value !== week).slice(0, PAST_WEEKS);
   const earlier = table(
