@@ -9,6 +9,7 @@
   },
   "scripts": {
     "start": "node src/main.ts",
+    "build": "tsc -p tsconfig.build.json",
     "fix": "biome check --write .",
     "check": "biome ci . && tsc && node --test \"test/**/*.test.ts\""
   },

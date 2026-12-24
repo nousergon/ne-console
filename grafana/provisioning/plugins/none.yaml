@@ -1,0 +1,2 @@
+# Nothing is provisioned here; the file exists so Grafana finds the folder and logs no error.
+apiVersion: 1

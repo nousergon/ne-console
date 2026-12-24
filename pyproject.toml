@@ -1,0 +1,63 @@
+# The console as one wheel for nousergon_lib.host_deploy: the shell compiled to JavaScript
+# (`npm run build` writes ne_console/shell/*.js first) and the Grafana folder. No Python code.
+[build-system]
+requires = ["setuptools>=68", "setuptools-scm>=9.2,<10"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ne-console"
+dynamic = ["version"]
+description = "The operations console: a menu over Grafana pages."
+readme = "README.md"
+license = {text = "AGPL-3.0-only"}
+requires-python = ">=3.12"
+dependencies = [
+    # host_deploy validates and deploys each release with the release's own copy of the lib, so
+    # the host lock must hold it. Exact release: a newer lib is a deliberate bump.
+    "nousergon-lib==0.124.338",
+]
+
+[project.optional-dependencies]
+# The deploy fetches the private configuration repository through the lib's GitHub App
+# credential helper, which needs PyJWT. Unversioned: the pin above is the one home.
+deploy = ["nousergon-lib[github-app]"]
+
+# PEP 735 groups: the one home of the release-channel pin. ci.yml and release.yml install them
+# with `pip install --group` (pip >= 25.1; their venvs use --upgrade-deps).
+[dependency-groups]
+release = ["nousergon-lib==0.124.338"]
+# ci.yml also compiles the host lock with uv.
+release-build = [{include-group = "release"}, "uv==0.13.17"]
+
+[tool.setuptools]
+packages = ["ne_console", "ne_console.grafana"]
+package-dir = {"ne_console.grafana" = "grafana"}
+include-package-data = false
+
+[tool.setuptools.package-data]
+ne_console = ["shell/*.js", "shell/package.json"]
+"ne_console.grafana" = ["grafana.ini", "grafana.lock", "provisioning/*/*.yaml", "dashboards/*.json"]
+
+# Every main commit is a release: `ne-console-version/X.Y.Z` anchors the version and each
+# commit after it adds `.postN`. The release channel restores the first anchor in CI.
+# A checkout with no reachable anchor builds as 0.0.0, which the channel refuses to publish.
+[tool.setuptools_scm]
+tag_regex = "^ne-console-version/(?P<version>[0-9]+[.][0-9]+[.][0-9]+)$"
+version_scheme = "post-release"
+local_scheme = "no-local-version"
+fallback_version = "0.0.0"
+
+[tool.setuptools_scm.scm.git]
+describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--match", "ne-console-version/*"]
+
+# The hash-locked GitHub release that nousergon_lib.host_release installs
+# (nousergon_lib.release_channel). The one home of the asset names, the anchor prefix and the
+# host's extras: ci.yml and release.yml read them from `nousergon-release-channel metadata`.
+[tool.nousergon-release]
+package = "ne-console"
+manifest = "ne-console-wheel.json"
+host-lock = "ne-console-host.lock"
+tag-prefix = "ne-console-version"
+first-anchor = "0.1.0"
+first-anchor-commit = "0aa1c2a1964a4a6b600db26a88178e88226c0a14"
+extras = ["deploy"]

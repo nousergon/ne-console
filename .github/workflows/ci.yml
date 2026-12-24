@@ -16,13 +16,26 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       contents: read
       security-events: write # the secret scan reports to code scanning
+    services:
+      # Grafana's one data source, empty: the smoke below proves Grafana starts and provisions.
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: console
+          POSTGRES_PASSWORD: console
+          POSTGRES_DB: console
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U console" --health-interval 2s --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # Full history: ensure-version-anchor checks the first anchor commit is an ancestor,
+          # and setuptools-scm counts the commits since it.
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -33,3 +46,107 @@ jobs:
       - run: npm run check
       - name: No secrets or deployment facts
         uses: nousergon/nousergon-lib/.github/actions/gitleaks@098827c97d5261cd4cae8338224763164c4ea0b4
+      - name: Compile the shell to JavaScript for the wheel
+        run: npm run build
+
+      # The host runs the compiled shell on its own Node, which has no type stripping.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.14.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+
+      # The release candidate. The host installs the host lock with `pip install --no-deps
+      # --require-hashes` (nousergon_lib.host_release), so the lock must hold every transitive pin
+      # of the install with the channel's extras and then this wheel at its release URL. The smoke
+      # installs that complete lock the same way, with only the wheel's URL pointed at the local
+      # build, after checking the URL is this repository's release download for the tag, then
+      # starts the installed shell as the host does. On main, release.yml publishes these files.
+      # Every name comes from the channel's metadata.
+      - name: Build the wheel, compile the host lock, install it hash-checked and start the shell
+        id: candidate
+        run: |
+          set -euo pipefail
+          python -m venv --upgrade-deps "$RUNNER_TEMP/channel"
+          "$RUNNER_TEMP/channel/bin/pip" install --quiet --group release-build
+          channel="$RUNNER_TEMP/channel/bin/nousergon-release-channel"
+          meta=$("$channel" metadata)
+          lock=$(jq -r .host_lock <<< "$meta")
+          requirement=$(jq -r .requirement <<< "$meta")
+          mapfile -t extras < <(jq -r '.extras[] | "--extra", .' <<< "$meta")
+          "$channel" ensure-version-anchor
+          python -m pip wheel --quiet --no-deps --wheel-dir dist .
+          "$RUNNER_TEMP/channel/bin/uv" pip compile pyproject.toml "${extras[@]}" \
+            --universal --python-version "$(< .python-version)" --generate-hashes --no-header -o dist/host-deps.txt
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          view=$("$channel" record dist "$GITHUB_SHA")
+          wheel=$(jq -r .wheel <<< "$view")
+          url=$(jq -r .wheel_url <<< "$view")
+          test "$url" = "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$(jq -r .tag <<< "$view")/$wheel"
+          test "$(grep -cF "$requirement @ $url " "dist/$lock")" = 1
+          locked=$(< "dist/$lock")
+          printf '%s\n' "${locked/"$requirement @ $url "/"$requirement @ file://$PWD/dist/$wheel "}" > "$RUNNER_TEMP/smoke.lock"
+          python -m venv "$RUNNER_TEMP/host"
+          "$RUNNER_TEMP/host/bin/pip" install --quiet --no-deps --require-hashes -r "$RUNNER_TEMP/smoke.lock"
+          "$RUNNER_TEMP/host/bin/pip" check
+          # pip check ignores extras; resolving them offline fails if any extra's dependency is absent.
+          "$RUNNER_TEMP/host/bin/pip" install --quiet --no-index --dry-run "$requirement"
+          installed=$("$RUNNER_TEMP/host/bin/python" -I -c 'import ne_console, pathlib; print(pathlib.Path(ne_console.__file__).parent)')
+          CONSOLE_SHELL_PORT=8080 CONSOLE_GRAFANA_INTERNAL_URL=http://127.0.0.1:3000/grafana CONSOLE_BASE_PATH=/next \
+            node "$installed/shell/main.js" > "$RUNNER_TEMP/shell.log" 2>&1 &
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:8080/next/healthz
+          {
+            echo "artifact=$(jq -r .ci_artifact <<< "$meta")"
+            echo "manifest=$(jq -r .manifest <<< "$meta")"
+            echo "lock=$lock"
+            echo "wheel=$wheel"
+            echo "installed=$installed"
+          } >> "$GITHUB_OUTPUT"
+
+      # Grafana comes from the version and SHA-256 pinned in grafana/grafana.lock, inside the wheel.
+      # The download must match Grafana's published .sha256 and the pin; it then starts with the
+      # installed wheel's settings and provisioning, and must answer and provision every dashboard.
+      - name: Start the pinned Grafana with the installed settings and provisioning
+        env:
+          GRAFANA_DIR: ${{ steps.candidate.outputs.installed }}/grafana
+          PGPASSWORD: console
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^version=//p' "$GRAFANA_DIR/grafana.lock")
+          pinned=$(sed -n 's/^sha256=//p' "$GRAFANA_DIR/grafana.lock")
+          tarball="grafana-$version.linux-amd64.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$tarball" "https://dl.grafana.com/oss/release/$tarball"
+          official=$(curl -fsSL --retry 3 "https://dl.grafana.com/oss/release/$tarball.sha256" | cut -d' ' -f1)
+          computed=$(sha256sum "$RUNNER_TEMP/$tarball" | cut -d' ' -f1)
+          echo "grafana $version sha256 computed=$computed official=$official pinned=$pinned"
+          test "$computed" = "$official"
+          test "$computed" = "$pinned"
+          mkdir "$RUNNER_TEMP/grafana"
+          tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP/grafana" --strip-components=1
+          psql -h 127.0.0.1 -U console -d console -c 'CREATE SCHEMA console'
+          export CONSOLE_URL=http://127.0.0.1:3000 CONSOLE_GRAFANA_PORT=3000
+          # Fetched only when a signed request arrives, which this smoke never sends.
+          export CONSOLE_ACCESS_CERTS_URL=https://localhost/certs CONSOLE_ACCESS_AUD=smoke
+          export CONSOLE_PG_HOST=127.0.0.1:5432 CONSOLE_PG_DATABASE=console CONSOLE_PG_USER=console CONSOLE_PG_PASSWORD=console
+          export GF_PATHS_PROVISIONING="$GRAFANA_DIR/provisioning" GF_PATHS_DATA="$RUNNER_TEMP/grafana-data" \
+            GF_PATHS_LOGS="$RUNNER_TEMP/grafana-logs" GF_PATHS_PLUGINS="$RUNNER_TEMP/grafana-plugins"
+          "$RUNNER_TEMP/grafana/bin/grafana" server --homepath "$RUNNER_TEMP/grafana" --config "$GRAFANA_DIR/grafana.ini" \
+            > "$RUNNER_TEMP/grafana.log" 2>&1 &
+          if ! curl -fsS --retry 60 --retry-connrefused --retry-all-errors --retry-delay 2 http://127.0.0.1:3000/grafana/api/health; then
+            tail -n 50 "$RUNNER_TEMP/grafana.log"; exit 1
+          fi
+          sleep 5
+          if grep -E 'level=(error|crit)' "$RUNNER_TEMP/grafana.log" | grep -i provisioning; then exit 1; fi
+          grep -F 'finished to provision dashboards' "$RUNNER_TEMP/grafana.log" \
+            || { tail -n 50 "$RUNNER_TEMP/grafana.log"; exit 1; }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: ${{ steps.candidate.outputs.artifact }}-${{ github.run_attempt }}
+          path: |
+            dist/${{ steps.candidate.outputs.wheel }}
+            dist/${{ steps.candidate.outputs.manifest }}
+            dist/${{ steps.candidate.outputs.lock }}
+          if-no-files-found: error

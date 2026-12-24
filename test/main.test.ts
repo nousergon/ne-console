@@ -74,3 +74,20 @@ test('the viewer identity header reaches Grafana unchanged', async () => {
   assert.equal(answer.status, 200);
   assert.deepEqual(seen, ['token']);
 });
+
+test('under a base path the menu links, the frame and the redirect keep the base', async () => {
+  const server = serve(
+    'http://unused',
+    () => {},
+    () => fake(productAnswer(['Praxis']), []),
+    '/next',
+  );
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const { port } = server.address() as AddressInfo;
+  const page = await (await fetch(`http://127.0.0.1:${port}/next/p/praxis`)).text();
+  const root = await fetch(`http://127.0.0.1:${port}/next/`, { redirect: 'manual' });
+  server.close();
+  assert.match(page, /href="\/next\/p\/home"/);
+  assert.match(page, /src="\/next\/grafana\/d\/product\?/);
+  assert.equal(root.headers.get('location'), '/next/p/home');
+});

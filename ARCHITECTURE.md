@@ -8,3 +8,4 @@ One row per module. A new module adds its row.
 | `src/menu.ts` | Build the menu from Grafana: Home, one item per product in the component table, and dashboards tagged `org` |
 | `src/page.ts` | Render one page: the menu beside the chosen Grafana dashboard in a frame                                    |
 | `grafana/`    | Grafana's settings, its one data source and every dashboard, provisioned from files only                    |
+| `ne_console/` | The release wheel: the compiled shell in `shell/` and the `grafana/` folder, no Python code                 |

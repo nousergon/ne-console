@@ -12,8 +12,8 @@ p.problem{margin:0;background:#fde8e8;padding:6px 12px}
 @media (max-width:700px){body{flex-direction:column}nav{width:auto;border:0;border-bottom:1px solid #ddd;
 display:flex;overflow-x:auto;white-space:nowrap;padding:6px}nav h2{display:none}nav a{display:inline-block}}`;
 
-/** Without a current item the page names what is missing beside the menu that could be read. */
-export function render(menu: Menu, current: Item | undefined): string {
+/** Every link starts with `base`, the path the console is served under. Without a current item the page names what is missing beside the menu that could be read. */
+export function render(menu: Menu, current: Item | undefined, base = ''): string {
   const groups = [...new Set(menu.items.map((item) => item.group))];
   const nav = groups
     .map((group) => {
@@ -21,7 +21,7 @@ export function render(menu: Menu, current: Item | undefined): string {
         .filter((item) => item.group === group)
         .map(
           (item) =>
-            `<a href="/p/${html(item.slug)}"${item.slug === current?.slug ? ' aria-current="page"' : ''}>${html(item.title)}</a>`,
+            `<a href="${html(base)}/p/${html(item.slug)}"${item.slug === current?.slug ? ' aria-current="page"' : ''}>${html(item.title)}</a>`,
         )
         .join('');
       return `${group ? `<h2>${html(group)}</h2>` : ''}${links}`;
@@ -32,7 +32,7 @@ export function render(menu: Menu, current: Item | undefined): string {
   const body =
     current === undefined
       ? `<p class="problem">This page is not in the menu${menu.problems.length ? ' that could be read' : ''}.</p>`
-      : `<iframe src="${html(`/grafana${current.path}${current.path.includes('?') ? '&' : '?'}kiosk&theme=light`)}" title="${html(title)}"></iframe>`;
+      : `<iframe src="${html(`${base}/grafana${current.path}${current.path.includes('?') ? '&' : '?'}kiosk&theme=light`)}" title="${html(title)}"></iframe>`;
   return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${html(title)} · Console</title><style>${STYLE}</style><nav>${nav}</nav>
 <main>${problems}${body}</main></html>`;
