@@ -16,7 +16,7 @@ const store = (objects: Record<string, unknown>): S3 => ({
 test('an empty list from a stopped check never reads as nothing waiting on you', async () => {
   const stale = store({
     'c/latest.json': { status: 'ok', ran_at: '2026-12-24T10:00:00Z', valid_until: '2026-12-24T11:30:00Z' },
-    'c/rows.json': { rows: [] },
+    'c/rows.json': { generated_utc: '2026-12-24T10:00:00Z', rows: [] },
   });
   const shown = asks(await record(stale, 'c/', 'list of asks'), now);
   assert.match(shown, /out of date/);
@@ -29,7 +29,10 @@ test('an empty list from a stopped check never reads as nothing waiting on you',
 test('an ask title is shown as text, never as markup', async () => {
   const fresh = store({
     'c/latest.json': { status: 'ok', ran_at: '2026-12-24T17:20:00Z', valid_until: '2026-12-24T18:50:00Z' },
-    'c/rows.json': { rows: [{ repo: 'o/r', number: 7, title: '<script>x</script>', outcome: 'UNMET', reason: '' }] },
+    'c/rows.json': {
+      generated_utc: '2026-12-24T17:20:00Z',
+      rows: [{ repo: 'o/r', number: 7, title: '<script>x</script>', outcome: 'UNMET', reason: '' }],
+    },
   });
   const shown = asks(await record(fresh, 'c/', 'list of asks'), now);
   assert.doesNotMatch(shown, /<script>/);
@@ -40,7 +43,7 @@ test('a list read while fresh reads out of date once its valid-until passes, tho
   const read = await record(
     store({
       'c/latest.json': { status: 'ok', ran_at: '2026-12-24T16:20:00Z', valid_until: '2026-12-24T17:59:00Z' },
-      'c/rows.json': { rows: [] },
+      'c/rows.json': { generated_utc: '2026-12-24T16:20:00Z', rows: [] },
     }),
     'c/',
     'list of asks',

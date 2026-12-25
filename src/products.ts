@@ -3,8 +3,9 @@
  * console-metrics check's `rows.json`, where the hourly copy writes each component's judged state. The judgement
  * has one home, that copy; this only counts it. Nothing here touches the database.
  */
+import { MENU } from './menu.ts';
 import { html } from './page.ts';
-import { head, type Record_, text } from './record.ts';
+import { head, problem, type Record_, text } from './record.ts';
 
 const WHAT = 'table of components';
 /** Shown by name beside the counts: what needs someone, then what can't be told. */
@@ -31,15 +32,50 @@ export function count(found: Record_): Count[] {
   );
 }
 
-/** The table as HTML. A product with nothing ok and nothing wrong reads as not known, never as fine. */
+/**
+ * The table as HTML. A product with nothing ok and nothing wrong reads as not known, never as fine. A table that is
+ * unread, old or failed shows only why: its last counts are not shown as current.
+ */
 export function products(found: Record_, now: Date): string {
+  if (problem(found, now, WHAT)) return head(found, now, WHAT);
   const rows = count(found)
     .map((line) => {
       const named = [...line.bad, ...line.unknown];
       const rest = named.length > NAMED ? ` and ${named.length - NAMED} more` : '';
       const colour = line.bad.length ? '#fdd8d8' : line.unknown.length ? '#fde9c8' : '#d7f5dd';
-      return `<tr><td style="background:${colour}">${html(line.product)}</td><td>${line.ok}</td><td>${line.bad.length}</td><td>${line.unknown.length}</td><td>${html(named.slice(0, NAMED).join(', ') + rest)}</td></tr>`;
+      const page = MENU.items.find((item) => item.title === line.product);
+      const name = page ? `<a href="${html(page.slug)}">${html(line.product)}</a>` : html(line.product);
+      return `<tr><td style="background:${colour}">${name}</td><td>${line.ok}</td><td>${line.bad.length}</td><td>${line.unknown.length}</td><td>${html(named.slice(0, NAMED).join(', ') + rest)}</td></tr>`;
     })
     .join('');
-  return `${head(found, now, WHAT)}<table><thead><tr><th>Product</th><th>OK</th><th>Needs someone</th><th>Not known</th><th>Which</th></tr></thead><tbody>${rows}</tbody></table>`;
+  return `${head(found, now, WHAT)}<table><thead><tr><th>Page</th><th>OK</th><th>Needs someone</th><th>Not known</th><th>Which</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+/**
+ * One page's components: those needing someone and those that can't be told, by name with their last result; the
+ * healthy ones as a count. `names` are the product names the page covers.
+ */
+export function components(found: Record_, names: string[], now: Date): string {
+  if (problem(found, now, WHAT)) return head(found, now, WHAT);
+  const mine = found.rows.filter((row) => text(row.lifecycle) === 'in-service' && names.includes(text(row.product)));
+  const ok = mine.filter((row) => text(row.state) === 'ok').length;
+  const rank = (state: string): number => (state === 'error' ? 0 : state === 'attention' ? 1 : 2);
+  const rest = mine
+    .filter((row) => text(row.state) !== 'ok')
+    .sort(
+      (a, b) => rank(text(a.state)) - rank(text(b.state)) || text(a.component_id).localeCompare(text(b.component_id)),
+    );
+  const rows = rest
+    .map((row) => {
+      const state = text(row.state) || 'unknown';
+      const colour = state === 'error' || state === 'attention' ? '#fdd8d8' : '#fde9c8';
+      const ran = text(row.ran_at).replace('T', ' ').slice(0, 16);
+      return `<tr><td style="background:${colour}">${html(text(row.component_id))}</td><td>${html(state)}</td><td>${html(ran || 'never')}</td><td>${html(text(row.summary))}</td></tr>`;
+    })
+    .join('');
+  const table = rows
+    ? `<table><thead><tr><th>Component</th><th>State</th><th>Last result (UTC)</th><th>What it said</th></tr></thead><tbody>${rows}</tbody></table>`
+    : '';
+  const said = mine.length ? `${ok} of ${mine.length} components are ok.` : 'No component is mapped to this page yet.';
+  return `${head(found, now, WHAT)}<p>${html(said)}</p>${table}`;
 }

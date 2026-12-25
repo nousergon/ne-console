@@ -1,38 +1,35 @@
 # ne-console
 
-The operations console: one menu over a small number of pages. Every product has one page, built from a single template, and a few pages cover the whole organisation. The pages are [Grafana](https://grafana.com/oss/grafana/) dashboards, and this repository holds them as files. A small TypeScript shell owns the menu and shows each Grafana page inside it.
+The operations console: one menu over ten pages. Each page opens with a verdict in words, then a few numbers with their target and their change, charts, and what is wrong by name; the parts that are fine are counted. A small TypeScript shell builds every page from records in S3 that the checks and jobs publish. It reads nothing else and writes nothing.
 
 ## How a page gets its data
 
-The pages read a few shared Postgres views:
+Each page module reads the records it needs, such as a check's `latest.json` and `rows.json`, the cost ledger's table or the trading records. A record that is missing or unreadable, or older than its `valid_until`, twice its `cadence_minutes` or the age its page allows, is not used at all: a page reads it through `record.ts` `fresh()`, which hands back an empty record and the reason, so its numbers show as not known and the verdict as unknown, never the last good answer. `test/unknown.test.ts` renders every page from a store that can't be read and from one whose records are weeks old, and fails if any page then reads green or all clear. Reads are shared for 30 seconds, and for 15 minutes on pages that list many objects.
 
-- One row per component, built from the component registry.
-- The newest result of each check.
-- One number per component, metric and day.
+The component rows on Home and at the foot of each page come from `nousergon_lib.console_metrics`, which writes one row per registered component with the page it belongs to.
 
-The loader that fills them is `nousergon_lib.console_metrics`. A component declares its metrics in its registry row, so a new component or product appears on its page without any page code. A component with no fresh result reads `unknown`, never healthy.
+`grafana/` holds Grafana dashboards over the Postgres console views that `nousergon_lib.console_metrics` fills. No page links to them any more.
 
 ## What is here
 
-| Path                    | What it is                                                                                                               |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `src/`                  | The shell: the menu, built per request from Grafana, and the page around a Grafana frame                                 |
-| `grafana/grafana.ini`   | Grafana's settings: sign-in by the proxy's signed header, embedding on, alerting and automatic refresh off               |
-| `grafana/provisioning/` | The one data source (read-only) and the dashboard folder                                                                 |
-| `grafana/grafana.lock`  | The Grafana release the console runs: its version and the SHA-256 of its Linux tarball                                   |
-| `grafana/dashboards/`   | the `product` template (one page per product, chosen by the `product` variable) and the organisation pages, tagged `org` |
+| Path          | What it is                                                   |
+| ------------- | ------------------------------------------------------------ |
+| `src/`        | The shell: one module per page; see `ARCHITECTURE.md`        |
+| `grafana/`    | Grafana's settings, its read-only data source and dashboards |
+| `ne_console/` | The release wheel                                            |
 
 ## Running it
 
-Grafana reads `grafana/grafana.ini`. The shell runs with `node src/main.ts` in development. Both are reached through one address, behind a sign-in proxy that adds a signed `Cf-Access-Jwt-Assertion` header: `/grafana/` goes to Grafana and everything else goes to the shell. Every address, name and credential comes from the host's environment. The deployment's own values live in its private configuration.
+The shell runs with `node src/main.ts` in development, behind a sign-in proxy. Every address, name and credential comes from the host's environment; the deployment's own values live in its private configuration.
 
-| Variable                                                                                | Read by         |
-| --------------------------------------------------------------------------------------- | --------------- |
-| `CONSOLE_SHELL_PORT`, `CONSOLE_GRAFANA_INTERNAL_URL`, `CONSOLE_BASE_PATH` (optional)    | the shell       |
-| `CONSOLE_URL`, `CONSOLE_GRAFANA_PORT`, `CONSOLE_ACCESS_CERTS_URL`, `CONSOLE_ACCESS_AUD` | `grafana.ini`   |
-| `CONSOLE_PG_HOST`, `CONSOLE_PG_DATABASE`, `CONSOLE_PG_USER`, `CONSOLE_PG_PASSWORD`      | the data source |
-
-`CONSOLE_BASE_PATH` serves the console under a path of its host, such as `/next`: the proxy passes the full path, and `CONSOLE_URL` then includes the same path.
+| Variable                                             | What it is                                                                |
+| ---------------------------------------------------- | ------------------------------------------------------------------------- |
+| `CONSOLE_SHELL_PORT`, `CONSOLE_BASE_PATH` (optional) | where the shell listens, and the path it is served under, such as `/next` |
+| `CONSOLE_RECORDS_BUCKET`, `CONSOLE_RECORDS_REGION`   | the bucket the records are read from                                      |
+| `CONSOLE_TRADING_BUCKET`                             | the bucket the trading records are read from                              |
+| `CONSOLE_NOW_PRAXIS_RUNS`, `CONSOLE_NOW_SHIPRU`      | the runners' records for Home's working-now table and the Praxis page     |
+| `CONSOLE_ACTIONS_CHECK`, `CONSOLE_COMPONENTS_CHECK`  | the asks and component checks                                             |
+| `CONSOLE_NAME_LIMIT_PCT` (optional)                  | the deployment's single-name limit, shown on Crucible                     |
 
 Run `npm run check` before pushing.
 

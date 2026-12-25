@@ -17,6 +17,12 @@ export type Record_ = {
 };
 
 export const text = (value: unknown): string => (typeof value === 'string' ? value : '');
+/** A JSON value read loosely: a record's field that is missing or of the wrong kind reads as empty, never throws. */
+export type Json = Record<string, unknown>;
+export const object = (value: unknown): Json => (typeof value === 'object' && value !== null ? (value as Json) : {});
+export const list = (value: unknown): Json[] => (Array.isArray(value) ? value.map(object) : []);
+export const num = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 const time = (value: unknown): Date | undefined => {
   const parsed = typeof value === 'string' ? new Date(value) : undefined;
   return parsed && !Number.isNaN(parsed.getTime()) ? parsed : undefined;
@@ -29,18 +35,97 @@ const json = (found: PromiseSettledResult<string>): unknown => {
   }
 };
 
+/** When a record was written: the first timestamp field it carries. */
+const WRITTEN = ['ran_at', 'generated_utc', 'generated_at', 'observed_at', 'metrics_at'] as const;
+
+/**
+ * Why a record can't be trusted at `now`, if it can't: it was not read, says nothing of when it was written, or is
+ * older than its own `valid_until`, twice its `cadence_minutes`, or else `maxMs`. Every page judges every record it
+ * shows through this one rule, so a writer that stops leaves an "out of date" line, never its last good answer.
+ */
+export function stale(found: Json, now: Date, maxMs: number, what: string): string | undefined {
+  if (Object.keys(found).length === 0) return `The ${what} could not be read.`;
+  const until = time(found.valid_until);
+  const written = WRITTEN.map((field) => time(found[field])).find((at) => at !== undefined);
+  const cadence = num(found.cadence_minutes);
+  const limit = until ?? (written && new Date(written.getTime() + (cadence ? 2 * cadence * 60_000 : maxMs)));
+  if (limit === undefined) return `The ${what} does not say when it was written.`;
+  return limit.getTime() < now.getTime()
+    ? `The ${what} is out of date: it was written ${written ? `${minute(written)} UTC` : 'at an unknown time'}.`
+    : undefined;
+}
+
+/**
+ * A record as a page may use it: the record itself while it can be trusted, else an empty record and the reason. A
+ * page reads every record that sets its verdict through this, so an old record's last values never reach a tile, a
+ * verdict or an all-clear line: they read as unknown, with the reason shown. `needs` names the fields the page reads
+ * its verdict and all-clear lines from; a record that lacks one is not used either.
+ */
+export function fresh(
+  found: Json | undefined,
+  now: Date,
+  maxMs: number,
+  what: string,
+  needs: Shape = {},
+): { value: Json; problem?: string } {
+  const problem = stale(found ?? {}, now, maxMs, what) ?? missing(found ?? {}, needs, what);
+  return problem === undefined ? { value: found ?? {} } : { value: {}, problem };
+}
+
+/** The fields a page needs a record to carry, and their kind: a record without one is not used. */
+export type Shape = Record<string, 'list' | 'object' | 'number' | 'string'>;
+const KIND: Record<Shape[string], (value: unknown) => boolean> = {
+  list: Array.isArray,
+  object: (value) => typeof value === 'object' && value !== null && !Array.isArray(value),
+  number: (value) => typeof value === 'number' && Number.isFinite(value),
+  string: (value) => typeof value === 'string' && value !== '',
+};
+/** Why a record lacks what its page needs, if it does: a partial record says so, never reads as empty. */
+export function missing(found: Json, needs: Shape, what: string): string | undefined {
+  const lacking = Object.entries(needs)
+    .filter(([field, kind]) => !KIND[kind](found[field]))
+    .map(([field]) => field);
+  return lacking.length ? `The ${what} lacks ${lacking.join(', ')}.` : undefined;
+}
+
+/** A daily writer's record, with six hours' slack: the age past which a record that names no cadence of its own is out of date. */
+export const DAILY_MAX_MS = 30 * 3_600_000;
+/** Whether a daily table's newest day (YYYY-MM-DD) is older than the day before yesterday, or not a day at all. */
+export const dayBehind = (day: string, now: Date): boolean => {
+  const at = Date.parse(`${day}T00:00:00Z`);
+  return Number.isNaN(at) || now.getTime() - at > 2 * 86_400_000;
+};
+/** A check verdict as a page reads it: ok, not ok, or unknown when it is missing or out of date. */
+export function verdictOf(check: Json, now: Date): 'ok' | 'bad' | 'unknown' {
+  if (stale(check, now, DAILY_MAX_MS, 'check') !== undefined) return 'unknown';
+  return text(check.status) === 'ok' ? 'ok' : 'bad';
+}
+
+/**
+ * Whether a table and a verdict come from one run: the writer stores the rows, then that run's verdict, a moment
+ * later. Rows newer than the verdict (beyond clock rounding) belong to a run that has not judged itself yet; a verdict
+ * long after the rows judged other rows. Either way the verdict says nothing about these rows.
+ */
+export const SAME_RUN_MS = 5_000;
+export const sameRun = (rowsAt: unknown, ranAt: unknown): boolean => {
+  const after = Date.parse(text(ranAt)) - Date.parse(text(rowsAt));
+  return after >= -1_000 && after <= SAME_RUN_MS;
+};
+
 /** Read the check's verdict and rows under `prefix`, such as `ops/checks/open-asks/`. `what` names the table. */
 export async function record(s3: S3 | undefined, prefix: string | undefined, what: string): Promise<Record_> {
   if (s3 === undefined || !prefix) return { rows: [], unread: 'The page has no record store configured.' };
   const [verdict, listed] = await Promise.allSettled([s3.get(`${prefix}latest.json`), s3.get(`${prefix}rows.json`)]);
-  const rows = (json(listed) as { rows?: unknown } | undefined)?.rows;
+  const table = json(listed) as { rows?: unknown; generated_utc?: unknown } | undefined;
+  const rows = table?.rows;
   if (!Array.isArray(rows)) return { rows: [], unread: `The ${what} could not be read.` };
   const found: Record_ = {
     rows: rows.filter((row): row is Record<string, unknown> => typeof row === 'object' && row !== null),
   };
   const head = json(verdict);
   const fields = typeof head === 'object' && head !== null ? (head as Record<string, unknown>) : {};
-  found.status = text(fields.status);
+  // A verdict from another run says nothing about these rows: they are treated as not judged.
+  found.status = sameRun(table?.generated_utc, fields.ran_at) ? text(fields.status) : 'from another run';
   found.summary = text(fields.summary);
   const ranAt = time(fields.ran_at);
   const validUntil = time(fields.valid_until);

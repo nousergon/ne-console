@@ -1,0 +1,151 @@
+/**
+ * The parts every page is built from, so pages look alike: the verdict line, a row of numbers, a table, and a
+ * missing-data line. Every value goes through `html`.
+ */
+import { html } from './page.ts';
+import { verdictOf } from './record.ts';
+
+export type Tone = 'good' | 'bad' | 'unknown' | 'plain';
+/**
+ * The page's tone from its signals: one bad signal makes it bad, whatever else is unknown; otherwise one unknown
+ * makes it unknown; only all good is good. Every page judges this way, so not knowing one thing never hides another
+ * that is known to be wrong.
+ */
+export const worst = (...tones: Tone[]): Tone =>
+  tones.includes('bad') ? 'bad' : tones.some((one) => one !== 'good' && one !== 'plain') ? 'unknown' : 'good';
+const TONE: Record<Tone, string> = { good: '#d7f5dd', bad: '#fdd8d8', unknown: '#fde9c8', plain: '#f3f4f6' };
+
+/** The page's first line: what a reader who stops here must know. */
+export const verdict = (text: string, tone: Tone): string =>
+  `<p class="verdict" style="background:${TONE[tone]}">${html(text)}</p>`;
+
+export type Tile = { label: string; value: string; note?: string; tone?: Tone };
+/** A number that is not there, in whole or in part ("12 of –"), is never good, whatever its tile was told. */
+const judged = (tile: Tile): Tile =>
+  tile.tone !== 'bad' && (/(^|\s)[–-](?![\d.])/.test(tile.value) || /not known/i.test(tile.value))
+    ? { ...tile, tone: 'unknown' }
+    : tile;
+/** A named signal the page judges but shows as no number, such as one of its checks. */
+export type Signal = [name: string, tone: Tone];
+/**
+ * The page's verdict, its problems and its numbers, judged together. The verdict's colour is the worst of the page's
+ * own, every number's, every named signal's, and unknown for any record problem; and the line names each number or
+ * signal at that worst level. So nothing wrong or not known on the page can sit
+ * under a green line, or under a red one that does not say why. This is the only way a page shows its numbers.
+ */
+export function top(
+  said: string,
+  tone: Tone,
+  numbers: Tile[],
+  more: { problems?: (string | undefined)[]; signals?: Signal[] } = {},
+): string {
+  const all = numbers.map(judged);
+  const found = (more.problems ?? []).filter((line): line is string => line !== undefined);
+  const items: Signal[] = [...all.map((tile): Signal => [tile.label, tile.tone ?? 'plain']), ...(more.signals ?? [])];
+  const final = worst(tone, ...items.map(([, one]) => one), found.length ? 'unknown' : 'good');
+  // Every item at the worst level is named, even if the words mention it: a mention need not say it is wrong.
+  const named = (want: Tone) => [
+    ...new Set(items.filter(([, one]) => one === want).map(([name]) => name.toLowerCase())),
+  ];
+  const bad = named('bad');
+  const unknown = named('unknown');
+  const extra =
+    final === 'bad' && bad.length
+      ? ` Not ok: ${bad.join(', ')}.`
+      : final === 'unknown' && unknown.length
+        ? ` Not known: ${unknown.join(', ')}.`
+        : final === 'unknown' && found.length && tone === 'good'
+          ? ' Some figures are not current; see below.'
+          : '';
+  return `${verdict(`${said}${extra}`, final)}${problems(found)}${tiles(all)}`;
+}
+/** Three to five numbers, each with what it is compared to in its note. */
+const tiles = (found: Tile[]): string =>
+  `<div class="tiles">${found
+    .map(
+      (tile) =>
+        `<div class="tile" style="background:${TONE[tile.tone ?? 'plain']}"><b>${html(tile.value)}</b><span>${html(tile.label)}</span>${tile.note ? `<small>${html(tile.note)}</small>` : ''}</div>`,
+    )
+    .join('')}</div>`;
+
+/** A cell: text, or text that links to an outside page. Only https links are kept, so a record can't plant a script. */
+export type Cell = string | { text: string; href: string };
+export const cell = (value: Cell): string =>
+  typeof value === 'string'
+    ? html(value)
+    : /^https:\/\//.test(value.href)
+      ? `<a href="${html(value.href)}" rel="noreferrer">${html(value.text)}</a>`
+      : html(value.text);
+
+/** A table; a row's tone colours its first cell. */
+export function table(heads: string[], rows: { cells: Cell[]; tone?: Tone }[], empty: string): string {
+  if (rows.length === 0) return `<p>${html(empty)}</p>`;
+  const body = rows
+    .map(
+      (row) =>
+        `<tr>${row.cells
+          .map((value, index) =>
+            index === 0 && row.tone
+              ? `<td style="background:${TONE[row.tone]}">${cell(value)}</td>`
+              : `<td>${cell(value)}</td>`,
+          )
+          .join('')}</tr>`,
+    )
+    .join('');
+  return `<table><thead><tr>${heads.map((head) => `<th>${html(head)}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table>`;
+}
+
+/** How long ago, in the unit a reader takes in at a glance. */
+export const ago = (iso: string, now: Date): string => {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return '–';
+  const minutes = Math.round((now.getTime() - at.getTime()) / 60_000);
+  return minutes < 120
+    ? `${minutes} min ago`
+    : minutes < 2880
+      ? `${Math.round(minutes / 60)} h ago`
+      : `${Math.round(minutes / 1440)} d ago`;
+};
+
+const TONE_OF = { ok: 'good', bad: 'bad', unknown: 'unknown' } as const;
+/** A row per check verdict (`latest.json`): its state, when it ran and what it found. */
+export const checks = (found: { id: string; found: Record<string, unknown> }[], now: Date): string => {
+  const said = (value: unknown): string => (typeof value === 'string' ? value : '');
+  return table(
+    ['Check', 'State', 'Ran', 'What it found'],
+    found.map((check) => ({
+      cells: [
+        said(check.found.label) || check.id,
+        verdictOf(check.found, now) === 'unknown'
+          ? said(check.found.status)
+            ? 'out of date'
+            : 'not read'
+          : said(check.found.status),
+        said(check.found.ran_at) ? ago(said(check.found.ran_at), now) : '–',
+        said(check.found.summary),
+      ],
+      tone: TONE_OF[verdictOf(check.found, now)],
+    })),
+    'No check was read.',
+  );
+};
+
+/** The lines that say which records are out of date or unread, shown under the verdict. */
+export const problems = (lines: (string | undefined)[]): string =>
+  lines
+    .filter((line): line is string => line !== undefined)
+    .map((line) => `<p class="problem">${html(line)}</p>`)
+    .join('');
+
+export const heading = (text: string): string => `<h2>${html(text)}</h2>`;
+
+/** Numbers as people read them. */
+export const pct = (value: number | null | undefined, signed = false): string =>
+  typeof value === 'number' && Number.isFinite(value) ? `${signed && value > 0 ? '+' : ''}${value.toFixed(1)}%` : '–';
+export const usd = (value: number | null | undefined): string => {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '–';
+  const whole = Math.round(value);
+  return `${whole < 0 ? '-' : ''}$${Math.abs(whole).toLocaleString('en-US')}`;
+};
+export const day = (at: Date): string => at.toISOString().slice(0, 10);
+export const minute = (at: Date): string => at.toISOString().replace('T', ' ').slice(0, 16);

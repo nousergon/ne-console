@@ -1,0 +1,188 @@
+/**
+ * Platform: is the box healthy and does an alert reach someone. Reads the host-units table, the disk record and the
+ * box's own checks; never the host itself.
+ */
+import { ago, checks as checkTable, type Tile, type Tone, table, top, worst } from './blocks.ts';
+import { DAILY_MAX_MS, fresh, type Json, num, object, sameRun, stale, text, verdictOf } from './record.ts';
+import type { S3 } from './s3.ts';
+
+export const UNITS = 'ops/checks/box-units/units.json';
+export const DISK = 'ops/checks/box_disk/latest.json';
+/** The box's own checks, in the order the page lists them. */
+export const CHECKS = ['box-units', 'box_disk', 'box_memory_headroom', 'box-size', 'alert-delivery'] as const;
+/** Disk past this share of capacity needs a clean-up before it fills. */
+export const DISK_LIMIT_PCT = 85;
+const TOP = 8;
+const UNITS_MAX_MS = 45 * 60_000;
+
+export type Read = {
+  units: Json[];
+  unitsAt?: string;
+  diskRecord: Json;
+  checks: { id: string; found: Json }[];
+};
+
+async function json(s3: S3, key: string): Promise<Json> {
+  try {
+    return object(JSON.parse(await s3.get(key)));
+  } catch {
+    return {};
+  }
+}
+
+export async function read(s3: S3 | undefined): Promise<Read> {
+  if (s3 === undefined) return { units: [], diskRecord: {}, checks: [] };
+  const [units, disk, ...checks] = await Promise.all([
+    json(s3, UNITS),
+    json(s3, DISK),
+    ...CHECKS.map((id) => json(s3, `ops/checks/${id}/latest.json`)),
+  ]);
+  return {
+    units: Array.isArray(units.rows) ? units.rows.map(object) : [],
+    unitsAt: text(units.generated_utc),
+    diskRecord: disk,
+    checks: CHECKS.map((id, at) => ({ id, found: checks[at] ?? {} })),
+  };
+}
+
+const mib = (bytes: number | undefined): string => (bytes === undefined ? '–' : `${Math.round(bytes / 1_048_576)} MiB`);
+export function page(found: Read, components: string, now: Date): string {
+  // The units table is written every 15 minutes; past 45 it is out of date, the box can't be seen and none of its
+  // rows is used.
+  const unitsStale = stale({ generated_utc: found.unitsAt }, now, UNITS_MAX_MS, 'units table');
+  // The units check says whether the scan read every unit; a partial scan is not a complete one, so its rows are not
+  // used either.
+  // The verdict must be the same run's: the collector writes the rows, then that run's verdict, a moment apart. Rows
+  // newer than the verdict are a later run that has not judged itself yet, and the verdict must have counted exactly
+  // the rows on hand ("N units read"); otherwise the rows are not used.
+  const scanCheck = found.checks.find((check) => check.id === 'box-units')?.found ?? {};
+  const counted = Number(/(\d+) units read/.exec(text(scanCheck.summary))?.[1]);
+  const paired = sameRun(found.unitsAt, scanCheck.ran_at) && counted === found.units.length;
+  const scan = paired ? verdictOf(scanCheck, now) : 'unknown';
+  const known = found.units.length > 0 && unitsStale === undefined && scan === 'ok';
+  const units = known ? found.units : [];
+  const failed = units.filter((row) => row.active_state === 'failed');
+  const services = units.filter((row) => row.kind === 'service' && row.active_state === 'active');
+  // A counter the collector could not read is null: it is counted as missing, never as zero.
+  const total = (field: string): { sum: number; missing: number } => {
+    const read = services.map((row) => num(row[field]));
+    const known = read.filter((value): value is number => value !== undefined);
+    return { sum: known.reduce((sum, value) => sum + value, 0), missing: read.length - known.length };
+  };
+  const cpu = total('avg_cpu_share_pct');
+  const memory = total('memory_current_bytes');
+  const disk = object(fresh(found.diskRecord, now, DAILY_MAX_MS, 'disk record', { disk: 'object' }).value.disk);
+  const used = num(disk.total_used_bytes);
+  const capacity = num(disk.capacity_bytes);
+  const diskPct = used !== undefined && capacity ? (100 * used) / capacity : undefined;
+  const badChecks = found.checks.filter((check) => verdictOf(check.found, now) !== 'ok');
+  const delivery = verdictOf(found.checks.find((check) => check.id === 'alert-delivery')?.found ?? {}, now);
+  const delivered = delivery === 'ok';
+  // Every signal is judged on its own, and every box check counts: one that is not ok is never hidden by another
+  // that can't be told.
+  const tone: Tone = worst(
+    !known ? 'unknown' : failed.length ? 'bad' : 'good',
+    diskPct === undefined ? 'unknown' : diskPct > DISK_LIMIT_PCT ? 'bad' : 'good',
+    ...found.checks.map((check): Tone => {
+      const said = verdictOf(check.found, now);
+      return said === 'ok' ? 'good' : said;
+    }),
+  );
+  const badNames = found.checks
+    .filter(
+      (check) => check.id !== 'alert-delivery' && check.id !== 'box-units' && verdictOf(check.found, now) === 'bad',
+    )
+    .map((check) => text(check.found.label) || check.id);
+  const said = [
+    !known
+      ? (
+          unitsStale ??
+          (found.units.length === 0
+            ? 'The box cannot be seen: its units table could not be read.'
+            : 'The box cannot be fully seen: its units scan did not read every unit, so which units failed is not known.')
+        ).replace(/\.$/, '')
+      : failed.length
+        ? `${failed.length} of ${found.units.length} units are in a failed state`
+        : 'no unit failed',
+    diskPct === undefined ? 'disk use is not known' : `disk ${diskPct.toFixed(0)}% full`,
+    delivered
+      ? 'a test alert reached the log'
+      : delivery === 'unknown'
+        ? 'whether alerts reach anyone is not known'
+        : 'alerts may not reach anyone',
+    ...(badNames.length ? [`not ok: ${badNames.join(', ')}`] : []),
+  ].join('; ');
+  const numbers: Tile[] = [
+    {
+      label: 'Units failed',
+      value: known ? String(failed.length) : '–',
+      note: `of ${found.units.length} read ${found.unitsAt ? ago(found.unitsAt, now) : ''}`,
+      tone: !known ? 'unknown' : failed.length ? 'bad' : 'good',
+    },
+    {
+      label: 'Disk used',
+      value: diskPct === undefined ? '–' : `${diskPct.toFixed(0)}%`,
+      note: `limit ${DISK_LIMIT_PCT}%`,
+      tone: diskPct === undefined ? 'unknown' : diskPct > DISK_LIMIT_PCT ? 'bad' : 'good',
+    },
+    {
+      label: 'CPU used by services',
+      value: known && services.length > cpu.missing ? `${cpu.sum.toFixed(1)}%` : '–',
+      note: `average since each started, all cores${cpu.missing ? `; ${cpu.missing} services without a reading` : ''}`,
+      tone: known ? 'plain' : 'unknown',
+    },
+    {
+      label: 'Memory held by services',
+      value: known && services.length > memory.missing ? mib(memory.sum) : '–',
+      note: known
+        ? `${services.length} services running${memory.missing ? `, ${memory.missing} without a reading` : ''}`
+        : 'the units table is not current or complete',
+      tone: known ? 'plain' : 'unknown',
+    },
+    {
+      label: 'Alert delivery',
+      value: delivered ? 'works' : delivery === 'unknown' ? 'not known' : 'not proven',
+      note: 'a test alert is sent every 3 hours',
+      tone: delivered ? 'good' : delivery === 'unknown' ? 'unknown' : 'bad',
+    },
+  ];
+  const broken = table(
+    ['Unit', 'Failed', 'Started by'],
+    [...failed]
+      .sort((x, y) => text(y.changed).localeCompare(text(x.changed)))
+      .map((row) => ({
+        cells: [
+          text(row.unit),
+          text(row.changed) ? ago(text(row.changed), now) : '–',
+          Array.isArray(row.started_by) ? row.started_by.map(text).join(', ') : '–',
+        ],
+        tone: 'bad' as const,
+      })),
+    known ? 'No unit failed its last run.' : 'The units table is not current, so failed units are not known.',
+  );
+  const busiest = table(
+    ['Service', 'CPU', 'Memory now', 'Peak', 'Restarts', 'Up since'],
+    [...services]
+      .sort((a, b) => (num(b.avg_cpu_share_pct) ?? -1) - (num(a.avg_cpu_share_pct) ?? -1))
+      .slice(0, TOP)
+      .map((row) => ({
+        cells: [
+          text(row.unit),
+          num(row.avg_cpu_share_pct) === undefined ? '–' : `${num(row.avg_cpu_share_pct)?.toFixed(1)}%`,
+          mib(num(row.memory_current_bytes)),
+          mib(num(row.memory_peak_bytes)),
+          String(num(row.restarts) ?? '–'),
+          text(row.since) ? ago(text(row.since), now) : '–',
+        ],
+      })),
+    known ? 'No running service was read.' : 'The units table is not current.',
+  );
+  const checks = checkTable(found.checks, now);
+  return [
+    top(`${said}.`, tone, numbers),
+    `<h2>Failed units</h2>${broken}`,
+    `<h2>Box checks (${found.checks.length - badChecks.length} of ${found.checks.length} ok)</h2>${checks}`,
+    `<h2>Busiest services</h2>${busiest}`,
+    `<h2>Components</h2>${components}`,
+  ].join('');
+}

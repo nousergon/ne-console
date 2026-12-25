@@ -2,15 +2,27 @@
 
 One row per module. A new module adds its row.
 
-| Module            | The one thing it owns                                                                                                   |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `src/main.ts`     | Serve the shell and its own Home page, pass the viewer's identity header to Grafana, and log one JSON line per key step |
-| `src/menu.ts`     | Build the menu from Grafana: Home, one item per product in the component table, and dashboards tagged `org`             |
-| `src/page.ts`     | Render one page: the menu beside the chosen Grafana dashboard in a frame                                                |
-| `src/actions.ts`  | Home's asks waiting on the operator, from the open-asks check's record                                                  |
-| `src/products.ts` | Home's one row per product: its components ok, needing someone or not known, from the console-metrics check's record    |
-| `src/record.ts`   | Read one check's record in S3 (verdict and rows) and say when it can't be trusted                                       |
-| `src/now.ts`      | Home's working-now table: each runner's Working, Idle, Not responding or Unknown line, read from its own records in S3  |
-| `src/s3.ts`       | Read S3 with the instance's own credentials: signed list and get, nothing else                                          |
-| `grafana/`        | Grafana's settings, its one data source and every dashboard, provisioned from files only                                |
-| `ne_console/`     | The release wheel: the compiled shell in `shell/` and the `grafana/` folder, no Python code                             |
+| Module            | The one thing it owns                                                                                                              |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `src/main.ts`     | Serve the shell, route each page to its module, share record reads for 30 s (15 min for slow ones), log one JSON line per key step |
+| `src/menu.ts`     | The ten approved pages, in order                                                                                                   |
+| `src/page.ts`     | Render one page: the menu beside the page's content, and the shared style                                                          |
+| `src/blocks.ts`   | The parts every page is built from: verdict line, number tiles, tables, check table, number formats                                |
+| `src/chart.ts`    | An inline SVG line chart with dated marks                                                                                          |
+| `src/home.ts`     | Home: the verdict, four numbers, asks, runners and one row per page                                                                |
+| `src/actions.ts`  | Home's asks waiting on the operator, from the open-asks check's record                                                             |
+| `src/now.ts`      | Home's working-now table: each runner's Working, Idle, Not responding or Unknown line                                              |
+| `src/products.ts` | Component rows by page: Home's one row per page, and each page's own components                                                    |
+| `src/crucible.ts` | Crucible: trading day, returns against benchmarks, models in use, holdings, orders, broker checks                                  |
+| `src/data.ts`     | Data: feeds that ran when due, a 14-day feed grid and board progress                                                               |
+| `src/praxis.ts`   | Praxis with Shipru: items landed, cost, review outcomes, alerts and latest runs                                                    |
+| `src/gen.ts`      | Gen: answering, conversation tests on the newest build, release, backup and calls                                                  |
+| `src/router.ts`   | Router: model calls by program and model, latency, spend and routes that cannot be used                                            |
+| `src/delivery.ts` | Delivery: open issues, items landed and lines of code                                                                              |
+| `src/costs.ts`    | Costs: month against budget, lines over, subscription weeks used and paid CI minutes                                               |
+| `src/platform.ts` | Platform: failed units, disk, CPU and memory by service, alert delivery and the box's checks                                       |
+| `src/media.ts`    | Media: the week's five readings and the weeks before                                                                               |
+| `src/record.ts`   | Read one check's record in S3 (verdict and rows), say when it can't be trusted, and read JSON loosely                              |
+| `src/s3.ts`       | Read S3 with the instance's own credentials: signed list, folder list and get, nothing else                                        |
+| `grafana/`        | Grafana's settings, data source and dashboards over the Postgres console views; no page links to it any more                       |
+| `ne_console/`     | The release wheel: the compiled shell in `shell/` and the `grafana/` folder, no Python code                                        |

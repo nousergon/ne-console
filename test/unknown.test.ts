@@ -1,0 +1,249 @@
+import assert from 'node:assert/strict';
+import type { AddressInfo } from 'node:net';
+import { test } from 'node:test';
+import { page as crucible, read as crucibleRead } from '../src/crucible.ts';
+import { serve } from '../src/main.ts';
+import { MENU } from '../src/menu.ts';
+import { page as platform } from '../src/platform.ts';
+import { page as router } from '../src/router.ts';
+import type { S3 } from '../src/s3.ts';
+
+const GOOD = '#d7f5dd';
+/** Every line a page uses to say nothing is wrong: none may stand on a record that could not be read or is old. */
+const ALL_CLEAR =
+  /Every feed ran|Every route can be used|No unit failed|nothing waits for you|books agree|no alert open|No alert is open|No line has spent|0 on stale data|no component needs someone|components are ok|No open issue|spend is inside budget|every source was read/;
+const OLD = '2026-11-01T00:00:00Z';
+
+/** A store whose every record is a healthy answer written weeks ago: what a writer that stopped leaves behind. */
+const oldOk = JSON.stringify({
+  status: 'ok',
+  summary: { n_orders: 3, n_filled: 3 },
+  ran_at: OLD,
+  generated_utc: OLD,
+  valid_until: OLD,
+  cadence_minutes: 15,
+  trading_day: '2026-11-01',
+  clean: true,
+  metrics: { open_count: 5, opened_last_24h: 0, closed_last_24h: 1, parked_last_24h: 0, median_age_days: 3 },
+  clauses_met: 10,
+  clauses_total: 10,
+  rows: [
+    { line_id: 'total', mtd_usd: 10, budget_usd: 100, forecast_usd: 20 },
+    { table: 'day', day: '2026-11-01', landed: 50 },
+    { model: 'ALL', source: 'ALL', category: 'ALL', state: 'complete', day: '2026-11-01', calls: 9 },
+    { unit: 'a.service', kind: 'service', active_state: 'active' },
+    { lifecycle: 'in-service', state: 'ok', product: 'Crucible', component_id: 'x' },
+  ],
+});
+/** A store whose every record is current and says ok, but carries none of the fields a page reads. */
+const hollow = (): string => {
+  const at = Date.now();
+  return JSON.stringify({
+    status: 'ok',
+    ran_at: new Date(at - 60_000).toISOString(),
+    generated_utc: new Date(at - 60_000).toISOString(),
+    generated_at: new Date(at - 60_000).toISOString(),
+    valid_until: new Date(at + 3_600_000).toISOString(),
+    cadence_minutes: 60,
+  });
+};
+const stores: Record<string, S3> = {
+  'every record is current but carries none of the fields its page reads': {
+    list: async (prefix) => [{ key: `${prefix}${new Date().toISOString().slice(0, 10)}.json`, modified: new Date() }],
+    get: async () => hollow(),
+    folders: async () => [],
+  },
+  'none of its records can be read': {
+    list: async () => [],
+    get: async () => Promise.reject(new Error('unread')),
+    folders: async () => [],
+  },
+  'every record is weeks old': {
+    list: async (prefix) => [{ key: `${prefix}2026-11-01.json`, modified: new Date(OLD) }],
+    get: async () => oldOk,
+    folders: async (prefix) => [`${prefix}2026-11-01/`],
+  },
+};
+
+for (const [when, s3] of Object.entries(stores)) {
+  test(`no page reads green or all clear when ${when}`, async () => {
+    const server = serve(() => {}, '', { s3, trading: s3, sources: {}, asks: 'a/', components: 'c/' });
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    const { port } = server.address() as AddressInfo;
+    try {
+      for (const item of MENU.items) {
+        const answer = await fetch(`http://127.0.0.1:${port}/own/${item.slug}`);
+        const body = await answer.text();
+        assert.equal(answer.status, 200, `${item.slug}: no page`);
+        const first = /<p class="verdict" style="background:([^"]+)"/.exec(body)?.[1];
+        assert.ok(first, `${item.slug}: no verdict`);
+        assert.notEqual(first, GOOD, `${item.slug}: verdict is green`);
+        // A current check that says ok may colour its own tile; an unread or old record may colour none.
+        if (!when.startsWith('every record is current'))
+          assert.doesNotMatch(
+            body,
+            new RegExp(`class="tile" style="background:${GOOD}"`),
+            `${item.slug}: a tile is green`,
+          );
+        assert.doesNotMatch(body, ALL_CLEAR, `${item.slug}: says all clear`);
+      }
+    } finally {
+      server.close();
+    }
+  });
+}
+
+const now = new Date('2026-12-24T18:00:00Z');
+const recent = new Date(now.getTime() - 600_000).toISOString();
+const verdictTone = (html: string) => /<p class="verdict" style="background:([^"]+)"/.exec(html)?.[1];
+
+test('an unreadable or not-yet-written broker check is not covered by the clean check of the day before', async () => {
+  const days: Record<string, string> = {
+    'crucible/trader/reconciliation/2026-12-23.json': JSON.stringify({ trading_day: '2026-12-23', clean: true }),
+    // As the trader files them: under the data day before, with the day it traded inside.
+    'crucible/trader/execution_shortfall/2026-12-23.json': JSON.stringify({
+      trading_day: '2026-12-23',
+      calendar_date: '2026-12-24',
+      summary: { n_orders: 2, n_filled: 2 },
+    }),
+    'crucible/trader/order_books/2026-12-23.json': JSON.stringify({
+      trading_day: '2026-12-23',
+      session_date: '2026-12-24',
+      rows: [],
+    }),
+  };
+  const store: S3 = {
+    list: async (prefix) =>
+      [...Object.keys(days), 'crucible/trader/reconciliation/2026-12-24.json']
+        .filter((key) => key.startsWith(prefix))
+        .map((key) => ({ key, modified: now })),
+    get: async (key) =>
+      days[key] ??
+      (key.endsWith('latest.json') ? JSON.stringify({ generated_utc: recent }) : Promise.reject(new Error('unread'))),
+  };
+  const found = await crucibleRead(store, store);
+  const html = crucible(found, '', now);
+  assert.notEqual(verdictTone(html), GOOD);
+  assert.doesNotMatch(html, /books agree/);
+  // The session of the 24th arrives before its broker check: the clean check of the 23rd does not cover it.
+  const unchecked = crucible({ ...found, reconciliations: found.reconciliations.slice(0, -1) }, '', now);
+  assert.doesNotMatch(unchecked, /books agree/);
+  assert.match(unchecked, /have not been checked against the broker yet/);
+  // The session record itself can't be read: a current clean check of an earlier day does not stand in for it.
+  const unread = crucible(
+    { ...found, orders: undefined, reconciliations: [{ trading_day: '2026-12-24', clean: true }] } as never,
+    '',
+    now,
+  );
+  assert.doesNotMatch(unread, /books agree/);
+  // Today's session record is not out yet, so the newest readable one is yesterday's: today's clean check is not
+  // yesterday's.
+  const mismatched = crucible(
+    { ...found, reconciliations: [{ trading_day: '2026-12-25', clean: true }] } as never,
+    '',
+    new Date('2026-12-25T18:00:00Z'),
+  );
+  assert.doesNotMatch(mismatched, /books agree/);
+});
+
+test('a session filed under the day before is paired with the broker check of the day it traded', async () => {
+  const days: Record<string, string> = {
+    'crucible/trader/reconciliation/2026-12-24.json': JSON.stringify({ trading_day: '2026-12-24', clean: true }),
+    'crucible/trader/execution_shortfall/2026-12-23.json': JSON.stringify({
+      trading_day: '2026-12-23',
+      calendar_date: '2026-12-24',
+      summary: { n_orders: 2, n_filled: 2 },
+    }),
+    'crucible/trader/order_books/2026-12-23.json': JSON.stringify({
+      trading_day: '2026-12-23',
+      session_date: '2026-12-24',
+      rows: [],
+    }),
+  };
+  const store: S3 = {
+    list: async (prefix) =>
+      Object.keys(days)
+        .filter((key) => key.startsWith(prefix))
+        .map((key) => ({ key, modified: now })),
+    get: async (key) =>
+      days[key] ??
+      (key.endsWith('latest.json') ? JSON.stringify({ generated_utc: recent }) : Promise.reject(new Error('unread'))),
+  };
+  const found = await crucibleRead(store, store);
+  assert.match(crucible(found, '', now), /books agree/);
+  // A session record that doesn't say which day it traded pairs with no check.
+  const undated = { ...found, orders: { ...found.orders, calendar_date: undefined } } as never;
+  assert.doesNotMatch(crucible(undated, '', now), /books agree/);
+});
+
+test('a missing disk record or routes check is unknown, not healthy', () => {
+  const box = platform(
+    {
+      units: [{ unit: 'a.service', kind: 'service', active_state: 'active' }],
+      unitsAt: recent,
+      diskRecord: {},
+      checks: [
+        { id: 'box-units', found: { status: 'ok', ran_at: recent, cadence_minutes: 15 } },
+        { id: 'alert-delivery', found: { status: 'ok', ran_at: recent, cadence_minutes: 180 } },
+      ],
+    },
+    '',
+    now,
+  );
+  assert.notEqual(verdictTone(box), GOOD);
+  const routes = router(
+    {
+      rows: [{ model: 'ALL', source: 'ALL', category: 'ALL', state: 'complete', day: '2026-12-23', calls: 4 }],
+      written: recent,
+      daily: { status: 'ok', ran_at: recent, cadence_minutes: 60 },
+      funded: {},
+    },
+    '',
+    now,
+  );
+  assert.notEqual(verdictTone(routes), GOOD);
+  assert.doesNotMatch(routes, /Every route can be used/);
+});
+
+test("a units scan that missed a unit never says no unit failed, even beside the last full scan's ok", () => {
+  // The collector restarted 30 seconds after a full scan and published partial rows before its own verdict.
+  const earlier = new Date(Date.parse(recent) - 30_000).toISOString();
+  const mismatched = platform(
+    {
+      units: [{ unit: 'a.service', kind: 'service', active_state: 'active', avg_cpu_share_pct: null }],
+      unitsAt: recent,
+      diskRecord: { generated_utc: recent, disk: { total_used_bytes: 1, capacity_bytes: 10 } },
+      checks: [
+        {
+          id: 'box-units',
+          found: {
+            status: 'ok',
+            ran_at: earlier,
+            summary: '1 of 1 ok. systemd-read: 1 units read',
+            cadence_minutes: 15,
+          },
+        },
+        { id: 'alert-delivery', found: { status: 'ok', ran_at: recent, cadence_minutes: 180 } },
+      ],
+    },
+    '',
+    now,
+  );
+  assert.notEqual(verdictTone(mismatched), GOOD);
+  assert.doesNotMatch(mismatched, /no unit failed|0\.0%/);
+  const html = platform(
+    {
+      units: [{ unit: 'a.service', kind: 'service', active_state: 'active', avg_cpu_share_pct: null }],
+      unitsAt: recent,
+      diskRecord: { generated_utc: recent, disk: { total_used_bytes: 1, capacity_bytes: 10 } },
+      checks: [
+        { id: 'box-units', found: { status: 'unknown', ran_at: recent, cadence_minutes: 15 } },
+        { id: 'alert-delivery', found: { status: 'ok', ran_at: recent, cadence_minutes: 180 } },
+      ],
+    },
+    '',
+    now,
+  );
+  assert.notEqual(verdictTone(html), GOOD);
+  assert.doesNotMatch(html, /no unit failed|No unit failed/);
+});

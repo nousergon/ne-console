@@ -3,7 +3,7 @@
  * issue and measures its closing condition; this only shows that list. Nothing here touches the database or GitHub.
  */
 import { html } from './page.ts';
-import { head, type Record_, text } from './record.ts';
+import { head, problem, type Record_, text } from './record.ts';
 
 const WHAT = 'list of asks';
 /** What each closing-condition outcome means to the person reading the list. */
@@ -17,8 +17,10 @@ const OUTCOME: Record<string, string> = {
 
 /** The list as HTML: its problem line first when there is one, then one row per ask. */
 export function asks(found: Record_, now: Date): string {
+  // An unread, old or failed list shows only why: its last rows are not shown as current.
+  if (problem(found, now, WHAT)) return head(found, now, WHAT);
   const top = head(found, now, WHAT);
-  if (found.rows.length === 0) return `${top}<p>${top.includes('problem') ? '' : 'Nothing is waiting on you.'}</p>`;
+  if (found.rows.length === 0) return `${top}<p>Nothing is waiting on you.</p>`;
   const rows = found.rows
     .map((row) => {
       const repo = text(row.repo);
