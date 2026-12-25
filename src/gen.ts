@@ -73,7 +73,7 @@ export function page(found: Read, components: string, now: Date): string {
       : healthy
         ? 'Gen is answering'
         : // A check killed before it judged anything says nothing about Gen itself: said so, not quoted raw.
-          /killed before publishing/.test(text(check('gen_health').summary))
+          /killed before publishing|exit_status=/.test(text(check('gen_health').summary))
           ? "Gen's health check itself crashed before it could answer, so whether Gen is answering is not known"
           : `Gen's health check failed: ${text(check('gen_health').summary) || 'no reason given'}`,
     cases.length
