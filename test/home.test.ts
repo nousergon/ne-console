@@ -143,3 +143,33 @@ test("Home's Shipru landed count is never taken from an old record, nor counts a
   assert.match(old, /Shipru not known/);
   assert.match(old, /Shipru record/);
 });
+
+test('components judged by one check count as one fault on Home, not one per component', () => {
+  const until = new Date(now.getTime() + 3_600_000);
+  const row = (component_id: string, check_id: string) => ({
+    lifecycle: 'in-service',
+    state: 'attention',
+    product: 'Praxis',
+    component_id,
+    check_id,
+  });
+  const html = page(
+    {
+      waiting: { rows: [], status: 'ok', ranAt: now, validUntil: until },
+      lines: [],
+      components: {
+        rows: [row('shipru', 'shipru-metrics'), row('shipru-check', 'shipru-metrics'), row('praxis', 'praxis-metrics')],
+        status: 'ok',
+        ranAt: now,
+        validUntil: until,
+      },
+      trading: { reconciliations: [], champions: [], problems: [] } as never,
+      costs: { ledger: {}, minutes: {}, problem: 'unread' },
+      praxis: { praxis: {}, shipru: {}, problem: 'unread' },
+      usage: [],
+    },
+    now,
+  );
+  assert.match(html, /2 faults need someone across 3 components/);
+  assert.match(html, /<b>2<\/b><span>Faults needing someone<\/span><small>3 components; /);
+});

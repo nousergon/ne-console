@@ -12,7 +12,8 @@ const WHAT = 'table of components';
 /** Shown by name beside the counts: what needs someone, then what can't be told. */
 const NAMED = 4;
 
-type Count = { product: string; ok: number; bad: string[]; unknown: string[] };
+/** `checks`: the checks that judged the components needing someone; several components can share one. */
+type Count = { product: string; ok: number; bad: string[]; unknown: string[]; checks: string[] };
 
 /** The rows counted per product, products with something wrong first. */
 export function count(found: Record_): Count[] {
@@ -20,13 +21,15 @@ export function count(found: Record_): Count[] {
   for (const row of found.rows) {
     if (text(row.lifecycle) !== 'in-service') continue;
     const product = text(row.product) || 'Unnamed';
-    const mine = by.get(product) ?? { product, ok: 0, bad: [], unknown: [] };
+    const mine = by.get(product) ?? { product, ok: 0, bad: [], unknown: [], checks: [] };
     by.set(product, mine);
     const state = text(row.state);
     const name = text(row.component_id);
     if (state === 'ok') mine.ok += 1;
-    else if (state === 'attention' || state === 'error') mine.bad.push(`${name} (${state})`);
-    else mine.unknown.push(`${name} (${state || 'unknown'})`);
+    else if (state === 'attention' || state === 'error') {
+      mine.bad.push(`${name} (${state})`);
+      mine.checks.push(text(row.check_id) || name);
+    } else mine.unknown.push(`${name} (${state || 'unknown'})`);
   }
   return [...by.values()].sort(
     (a, b) => b.bad.length - a.bad.length || b.unknown.length - a.unknown.length || a.product.localeCompare(b.product),
@@ -59,6 +62,7 @@ export function products(found: Record_, now: Date): string {
               ok: stray.reduce((sum, line) => sum + line.ok, 0),
               bad: stray.flatMap((line) => line.bad.map((one) => `${line.product}: ${one}`)),
               unknown: stray.flatMap((line) => line.unknown.map((one) => `${line.product}: ${one}`)),
+              checks: stray.flatMap((line) => line.checks),
             },
           },
         ]
