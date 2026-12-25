@@ -11,7 +11,7 @@ import type { S3 } from '../src/s3.ts';
 const GOOD = '#d7f5dd';
 /** Every line a page uses to say nothing is wrong: none may stand on a record that could not be read or is old. */
 const ALL_CLEAR =
-  /Every feed ran|Every route can be used|No unit failed|nothing waits for you|books agree|no alert open|No alert is open|No line has spent|0 on stale data|no component needs someone|components are ok|No open issue|spend is inside budget|every source was read/;
+  /Every feed ran|Every route can be used|No unit failed|nothing waits for you|books agree|no alert open|No alert is open|No line has spent|0 on stale data|no component needs someone|components are ok|No open issue|spend is inside budget|every source was read|every open track is moving/;
 const OLD = '2026-11-01T00:00:00Z';
 
 /** A store whose every record is a healthy answer written weeks ago: what a writer that stopped leaves behind. */
