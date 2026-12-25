@@ -318,3 +318,21 @@ test("the comparison never shows Praxis's steps from an old or unreadable issue 
   ])
     assert.equal(praxisSteps(found, now).steps, undefined);
 });
+
+test("Gen's failed test names the check that failed before the wording notes", async () => {
+  const { page } = await import('../src/gen.ts');
+  const html = page(
+    {
+      checks: [],
+      usage: [],
+      tests: {
+        ran_at: recent,
+        cadence_minutes: 60,
+        cases: [{ case: 'github', passed: false, failed: ['consistent'], reasons: ['prose:long_quote'] }],
+      },
+    },
+    '',
+    now,
+  );
+  assert.match(html, /failed: consistent; notes: prose:long_quote/);
+});

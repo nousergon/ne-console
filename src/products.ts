@@ -3,9 +3,10 @@
  * console-metrics check's `rows.json`, where the hourly copy writes each component's judged state. The judgement
  * has one home, that copy; this only counts it. Nothing here touches the database.
  */
+import { type Cell, cell } from './blocks.ts';
 import { MENU } from './menu.ts';
 import { html } from './page.ts';
-import { clock, head, problem, type Record_, text } from './record.ts';
+import { clock, head, type Json, problem, type Record_, text } from './record.ts';
 
 const WHAT = 'table of components';
 /** Shown by name beside the counts: what needs someone, then what can't be told. */
@@ -79,6 +80,14 @@ export function products(found: Record_, now: Date): string {
   return `${head(found, now, WHAT)}<table><thead><tr><th>Page</th><th>OK</th><th>Needs someone</th><th>Not known</th><th>Which</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
+/** A long result's first failing line, after any "N of M ok." count, with the whole result one click away. */
+export function firstLine(summary: string): Cell {
+  const body = summary.replace(/^\d+ of \d+ ok\.\s*/, '');
+  const first = body.split(/;\s+/)[0] ?? '';
+  const short = first.length > 160 ? `${first.slice(0, 157)}...` : first;
+  return short === summary ? summary : { text: short || summary.slice(0, 157), more: summary };
+}
+
 /**
  * One page's components: those needing someone and those that can't be told, by name with their last result; the
  * healthy ones as a count. `names` are the product names the page covers.
@@ -93,12 +102,22 @@ export function components(found: Record_, names: string[], now: Date): string {
     .sort(
       (a, b) => rank(text(a.state)) - rank(text(b.state)) || text(a.component_id).localeCompare(text(b.component_id)),
     );
-  const rows = rest
-    .map((row) => {
+  // Components judged by one shared check carry its one result: they share a row, so its sentence is not repeated as
+  // if each part had everything wrong with the whole.
+  const groups = new Map<string, Json[]>();
+  for (const row of rest) {
+    const key = `${text(row.check_id) || text(row.component_id)}\u0000${text(row.state)}\u0000${text(row.summary)}`;
+    groups.set(key, [...(groups.get(key) ?? []), row]);
+  }
+  const rows = [...groups.values()]
+    .map((group) => {
+      const row = group[0] as Json;
       const state = text(row.state) || 'unknown';
       const colour = state === 'error' || state === 'attention' ? '#fdd8d8' : '#fde9c8';
       const ran = text(row.ran_at) ? clock(new Date(text(row.ran_at))) : '';
-      return `<tr><td style="background:${colour}">${html(text(row.component_id))}</td><td>${html(state)}</td><td>${html(ran || 'never')}</td><td>${html(text(row.summary))}</td></tr>`;
+      const names = group.map((one) => text(one.component_id)).join(', ');
+      const shared = group.length > 1 ? ` (one check: ${text(row.check_id)})` : '';
+      return `<tr><td style="background:${colour}">${html(names + shared)}</td><td>${html(state)}</td><td>${html(ran || 'never')}</td><td>${cell(firstLine(text(row.summary)))}</td></tr>`;
     })
     .join('');
   const table = rows

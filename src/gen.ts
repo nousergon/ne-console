@@ -136,7 +136,14 @@ export function page(found: Read, components: string, now: Date): string {
         text(one.audience) === 'dm' ? 'direct message' : 'channel mention',
         one.passed === true ? 'yes' : 'no',
         String(num(one.seconds) ?? '–'),
-        (Array.isArray(one.reasons) ? one.reasons.map(text) : []).filter(Boolean).join('; '),
+        // The checks that failed come first, since they decide the result; the wording notes follow and block nothing.
+        [
+          (Array.isArray(one.failed) ? one.failed.map(text) : []).filter(Boolean).join(', '),
+          (Array.isArray(one.reasons) ? one.reasons.map(text) : []).filter(Boolean).join(', '),
+        ]
+          .map((part, index) => (part ? (index ? `notes: ${part}` : `failed: ${part}`) : ''))
+          .filter(Boolean)
+          .join('; '),
       ],
       tone: one.passed === true ? ('good' as const) : ('bad' as const),
     })),
