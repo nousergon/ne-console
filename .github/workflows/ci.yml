@@ -49,10 +49,10 @@ jobs:
       - name: Compile the shell to JavaScript for the wheel
         run: npm run build
 
-      # The host runs the compiled shell on its own Node, which has no type stripping.
+      # The host runs the compiled shell on its own Node (Amazon Linux nodejs24, box-apply), which has no type stripping.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22.14.0
+          node-version: 24
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: .python-version
@@ -103,6 +103,20 @@ jobs:
             echo "wheel=$wheel"
             echo "installed=$installed"
           } >> "$GITHUB_OUTPUT"
+
+      # The current server runs Node 22 until its disk is swapped on 2027-01-01; delete these two
+      # steps then. The shell must start on both meanwhile.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.14.0
+      - name: Start the installed shell on Node 22 too
+        env:
+          INSTALLED: ${{ steps.candidate.outputs.installed }}
+        run: |
+          set -euo pipefail
+          CONSOLE_SHELL_PORT=8081 CONSOLE_GRAFANA_INTERNAL_URL=http://127.0.0.1:3000/grafana CONSOLE_BASE_PATH=/next \
+            node "$INSTALLED/shell/main.js" > "$RUNNER_TEMP/shell22.log" 2>&1 &
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:8081/next/healthz
 
       # Grafana comes from the version and SHA-256 pinned in grafana/grafana.lock, inside the wheel.
       # The download must match Grafana's published .sha256 and the pin; it then starts with the
