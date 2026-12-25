@@ -11,10 +11,10 @@ async function started(base: string) {
   return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
 }
 
-test('the menu holds the ten approved pages and nothing else', () => {
+test('the menu holds the approved pages and nothing else', () => {
   assert.deepEqual(
     MENU.items.map((item) => item.title),
-    ['Home', 'Crucible', 'Data', 'Praxis', 'Gen', 'Router', 'Delivery', 'Costs', 'Platform', 'Media'],
+    ['Home', 'Crucible', 'Data', 'Praxis', 'Gen', 'Router', 'Plan', 'Delivery', 'Costs', 'Platform', 'Media'],
   );
 });
 

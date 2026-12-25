@@ -12,6 +12,7 @@ import { page as media, read as readings } from './media.ts';
 import { MENU } from './menu.ts';
 import { judge, read, type Sources } from './now.ts';
 import { render } from './page.ts';
+import { page as plan, read as tracks } from './plan.ts';
 import { read as box, page as platform } from './platform.ts';
 import { read as builder, page as praxis } from './praxis.ts';
 import { components } from './products.ts';
@@ -77,6 +78,11 @@ const OWN: Record<string, (records: Records, at: Date, log: Log) => Promise<stri
       days: found.history.length,
     });
     return data(found, components(parts, ['Data'], at), at);
+  },
+  plan: async (records, at, log) => {
+    const found = await recent(records, 'plan', at, () => tracks(records.s3));
+    log('plan', { read: found.problem === undefined });
+    return plan(found, at);
   },
   delivery: async (records, at, log) => {
     const found = await recent(records, 'delivery', at, () => work(records.s3));
