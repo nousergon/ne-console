@@ -55,3 +55,16 @@ test('a saved Now or Actions link lands on Home, which replaced them', async () 
   assert.match(home, /Waiting on you/);
   assert.match(home, /no record store configured/);
 });
+
+test('a page read as text keeps its colours in words and its record text, and runs nothing', async () => {
+  const { text } = await import('../src/text.ts');
+  const out = text(
+    '<p class="verdict" style="background:#fdd8d8">2 &#60;b&#62;bad&#60;/b&#62; things.</p><script>x()</script>' +
+      '<div class="tiles"><div class="tile" style="background:#fde9c8"><b>–</b><span>Spend</span><small>not read</small></div></div>' +
+      '<table><thead><tr><th>A</th></tr></thead><tbody><tr><td style="background:#d7f5dd">ok | fine</td></tr></tbody></table>',
+  );
+  assert.match(out, /^\[RED\] 2 <b>bad<\/b> things\./);
+  assert.match(out, /- Spend: – \(not read\) \[AMBER, not known\]/);
+  assert.match(out, /\| ok \/ fine \[GREEN\] \|/);
+  assert.doesNotMatch(out, /x\(\)/);
+});

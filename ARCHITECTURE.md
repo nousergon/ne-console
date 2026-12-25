@@ -7,6 +7,7 @@ One row per module. A new module adds its row.
 | `src/main.ts`     | Serve the shell, route each page to its module, share record reads for 30 s (15 min for slow ones), log one JSON line per key step |
 | `src/menu.ts`     | The approved pages, in order                                                                                                       |
 | `src/page.ts`     | Render one page: the menu beside the page's content, and the shared style                                                          |
+| `src/text.ts`     | A page as plain text (verdict and tile colours in words, tables as rows) for readers who cannot open the console                   |
 | `src/blocks.ts`   | The parts every page is built from: verdict line, number tiles, tables, check table, number formats                                |
 | `src/chart.ts`    | An inline SVG line chart with dated marks                                                                                          |
 | `src/home.ts`     | Home: the verdict, four numbers, asks, runners and one row per page                                                                |
