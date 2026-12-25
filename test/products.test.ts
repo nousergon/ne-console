@@ -44,3 +44,27 @@ test('a component name is shown as text, never as markup', () => {
   const shown = products({ ...fresh, rows: [row('<b>P</b>', '<script>x</script>', 'error')] }, now);
   assert.doesNotMatch(shown, /<script>|<b>/);
 });
+
+test('parts judged by one shared check share one row, and a long result shows its first failing line', async () => {
+  const { components } = await import('../src/products.ts');
+  const shared = (id: string) => ({
+    ...row('Praxis', id, 'attention'),
+    check_id: 'shared-metrics',
+    summary: 'compare: no good run; check: no good run',
+  });
+  const html = components(
+    {
+      ...fresh,
+      rows: [
+        shared('a'),
+        shared('b'),
+        { ...row('Praxis', 'n', 'error'), check_id: 'n', summary: `18 of 24 ok. first fault here; ${'x'.repeat(300)}` },
+      ],
+    },
+    ['Praxis'],
+    now,
+  );
+  assert.equal(html.match(/<summary>compare: no good run<\/summary>/g)?.length, 1);
+  assert.match(html, /a, b \(one check: shared-metrics\)/);
+  assert.match(html, /<summary>first fault here<\/summary>/);
+});
