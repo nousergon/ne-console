@@ -6,13 +6,132 @@
 import { type Cell, heading, table, top } from './blocks.ts';
 import { html } from './page.ts';
 import { PRAXIS_MAX_MS, type Read } from './praxis.ts';
-import { clock, fresh, type Json, list, num, text } from './record.ts';
+import { clock, fresh, type Json, list, num, object, text } from './record.ts';
+import type { S3 } from './s3.ts';
 
 /** Praxis outcomes that end a run, and those that do not yet; any other is counted as not known. */
 const PRAXIS_ENDS = new Set(['landed', 'needs_fix', 'failed', 'refused', 'abandoned']);
 const PRAXIS_OPEN = new Set(['pending_merge', 'running', 'claimed', '']);
 /** Praxis's record holds only its newest runs. */
 const PRAXIS_KEPT = 60;
+
+/** Each issue's stage changes, one JSON line per issue, written in the same run as Praxis's record. */
+export const HISTORY = 'ops/checks/praxis-metrics/history.jsonl';
+/** Praxis's steps and failures are counted over the issues it moved in this window. */
+const WINDOW_MS = 7 * 86_400_000;
+/** Praxis's stages, by the Shipru step they match; time in a stage runs until the issue's next stage change. */
+const PRAXIS_STEPS: [string, string[]][] = [
+  ['waiting', ['ready']],
+  ['writing', ['claimed']],
+  ['reviewing', ['drafted']],
+  ['merging', ['reviewed', 'pending_merge']],
+];
+/** Whose a Praxis failure is, by its reason code: our code or a service, the model's draft, or the issue itself. */
+const WHOSE: [string, Set<string>][] = [
+  [
+    'ours',
+    new Set([
+      'setup_failed',
+      'gate_could_not_run',
+      'agent_job_failed',
+      'token_limit',
+      'reconcile',
+      'spend_line_stopped',
+      'review_unavailable',
+      'credential_mint_failed',
+      'merge_conflicted',
+      'merge_unknown',
+      'merge_closed',
+      'merge_ejected',
+    ]),
+  ],
+  [
+    'the model',
+    new Set(['draft_failed', 'checks_red', 'review_findings', 'review_rounds_exhausted', 'untouched_files']),
+  ],
+  [
+    'the issue',
+    new Set([
+      'spec_blocked',
+      'issue_unclear',
+      'issue_not_ready',
+      'issue_file_missing_at_base',
+      'issue_foreign_repository',
+      'found_done_refused',
+      'done_unproven',
+    ]),
+  ],
+];
+
+export type History = { rows: Json[]; written?: Date; bad: number; problem?: string };
+
+/** Praxis's issue history and when it was written; a line that is not JSON is counted, never skipped silently. */
+export async function history(s3: S3 | undefined): Promise<History> {
+  if (s3 === undefined) return { rows: [], bad: 0, problem: 'No records bucket is set.' };
+  try {
+    const [listed, body] = await Promise.all([s3.list(HISTORY), s3.get(HISTORY)]);
+    const rows: Json[] = [];
+    let bad = 0;
+    for (const line of body.split('\n')) {
+      if (!line.trim()) continue;
+      try {
+        rows.push(object(JSON.parse(line)));
+      } catch {
+        bad += 1;
+      }
+    }
+    const written = listed.find((one) => one.key === HISTORY)?.modified;
+    return written
+      ? { rows, written, bad }
+      : { rows, bad, problem: "Praxis's issue history does not say when it was written." };
+  } catch {
+    return { rows: [], bad: 0, problem: "Praxis's issue history could not be read." };
+  }
+}
+
+/**
+ * Praxis's minutes in each step and its failures by whose, over the issues it moved in the last week. Not known when
+ * the history is missing, old, or holds a line that is not JSON or a reason code this page does not sort.
+ */
+export function praxisSteps(found: History, now: Date): { steps?: string; failures?: string; problem?: string } {
+  if (found.problem) return { problem: found.problem };
+  if (!found.written || now.getTime() - found.written.getTime() > PRAXIS_MAX_MS)
+    return {
+      problem: `Praxis's issue history is out of date: it was written ${found.written ? clock(found.written) : 'at an unknown time'}.`,
+    };
+  if (found.bad) return { problem: `Praxis's issue history has ${found.bad} lines that are not JSON.` };
+  const since = now.getTime() - WINDOW_MS;
+  const minutes = new Map<string, number>();
+  const failed = new Map<string, number>();
+  const issues = new Set<string>();
+  let unsorted = 0;
+  let failures = 0;
+  for (const row of found.rows) {
+    const moves = list(row.history)
+      .filter((move) => text(move.stage))
+      .map((move) => ({ stage: text(move.stage), at: Date.parse(text(move.at)), reason: text(move.reason_code) }))
+      .filter((move) => !Number.isNaN(move.at))
+      .sort((x, y) => x.at - y.at);
+    moves.forEach((move, index) => {
+      if (move.at < since) return;
+      issues.add(`${text(row.repo)}#${String(row.issue)}`);
+      const next = moves[index + 1];
+      const step = PRAXIS_STEPS.find(([, stages]) => stages.includes(move.stage))?.[0];
+      if (step && next) minutes.set(step, (minutes.get(step) ?? 0) + (next.at - move.at) / 60_000);
+      if (move.stage !== 'needs_fix') return;
+      failures += 1;
+      const whose = WHOSE.find(([, codes]) => codes.has(move.reason))?.[0];
+      if (whose) failed.set(whose, (failed.get(whose) ?? 0) + 1);
+      else unsorted += 1;
+    });
+  }
+  const steps = `${PRAXIS_STEPS.map(([step]) => `${step} ${Math.round(minutes.get(step) ?? 0)}`).join(', ')} min over ${issues.size} issues moved in 7 days`;
+  const named = WHOSE.map(([whose]) => `${whose} ${failed.get(whose) ?? 0}`).join(', ');
+  return {
+    steps,
+    failures: `${failures} failures${failures ? `; naming ${named}${unsorted ? `, not sorted ${unsorted}` : ''}` : ''}`,
+  };
+}
 
 const share = (part: number, whole: number): string => (whole ? `${Math.round((100 * part) / whole)}%` : '–');
 /** "owner/repo#N" or "repo#N" (Praxis leaves out its owner) as the issue's address, or no link. */
@@ -110,7 +229,9 @@ export function page(
   found: Read,
   links: { signoff?: string | undefined; checklist?: string | undefined },
   now: Date,
+  past: History = { rows: [], bad: 0, problem: "Praxis's issue history was not read." },
 ): string {
+  const told = praxisSteps(past, now);
   const p = fresh(found.praxis, now, PRAXIS_MAX_MS, 'Praxis record', { rows: 'list' });
   const s = fresh(found.shipru, now, PRAXIS_MAX_MS, 'Shipru record', { rows: 'list' });
   const a = s.problem ? undefined : shipru(s.value);
@@ -133,8 +254,8 @@ export function page(
     ['Measure', 'Shipru', 'Praxis'],
     [
       { cells: ['Ended, and the share finished without help', ofTool(a, 'without help'), ofTool(b, 'landed')] },
-      { cells: ["Minutes in each step, and the models' part", a?.steps ?? missingNote, missingNote] },
-      { cells: ['Failures, and whose', a?.failures ?? missingNote, missingNote] },
+      { cells: ["Minutes in each step, and the models' part", a?.steps ?? missingNote, told.steps ?? 'not known'] },
+      { cells: ['Failures, and whose', a?.failures ?? missingNote, told.failures ?? 'not known'] },
       {
         cells: [
           'Drafts, tries and our own faults',
@@ -176,7 +297,7 @@ export function page(
       : `<p>${html(words)}: where it is kept is not set.</p>`;
   const sign = `${link(links.signoff, "The test owner's agreement and verdict")}${link(links.checklist, 'What Praxis does and whether Shipru has it, line by line')}`;
   return [
-    top(said, 'plain', numbers, { problems: [found.problem, p.problem, s.problem] }),
+    top(said, 'plain', numbers, { problems: [found.problem, p.problem, s.problem, told.problem] }),
     sign,
     heading('Side by side'),
     measures,
