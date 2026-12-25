@@ -183,6 +183,6 @@ export function page(found: Read, components: string, now: Date): string {
     `<h2>Failed units</h2>${broken}`,
     `<h2>Box checks (${found.checks.length - badChecks.length} of ${found.checks.length} ok)</h2>${checks}`,
     `<h2>Busiest services</h2>${busiest}`,
-    `<h2>Components</h2>${components}`,
+    components ? `<h2>Components</h2>${components}` : '',
   ].join('');
 }

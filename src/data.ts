@@ -170,6 +170,6 @@ export function page(found: Read, components: string, now: Date): string {
     `<div class="charts">${chart}</div>`,
     `<h2>Feeds that missed a run</h2>${missed}`,
     `<h2>The last ${GRID_DAYS} days, feed by feed</h2>${grid}`,
-    `<h2>Components</h2>${components}`,
+    components ? `<h2>Components</h2>${components}` : '',
   ].join('');
 }

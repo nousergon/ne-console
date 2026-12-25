@@ -62,9 +62,17 @@ export function page(found: Read, now: Date): string {
   });
   // The check's findings name what is past its cap; only a current check's words are shown.
   const minutesCheck = fresh(found.minutesCheck ?? {}, now, MINUTES_MAX_MS, 'CI minutes check', { findings: 'list' });
-  const capped = list(minutesCheck.value.findings).map(
-    (one) => `Actions minutes, ${text(one.key)}: ${text(one.detail)}.`,
-  );
+  // Each finding names the day or repository it is about, so it is never read as today's figure.
+  const capped = list(minutesCheck.value.findings).map((one) => {
+    const [kind, name] = text(one.key).split(':');
+    const about =
+      kind === 'day'
+        ? `Paid CI minutes on ${name}`
+        : kind === 'repo'
+          ? `Paid CI minutes of ${name}, last settled day`
+          : text(one.key);
+    return `${about}: ${text(one.detail).replace(/(\d+) jobs not finished after the settle time/, '$1 CI job(s) still unfinished, so the total may rise')}.`;
+  });
   const rows = list(ledger.value.rows);
   const total = rows.find((row) => row.line_id === 'total') ?? {};
   const spent = num(total.mtd_usd);
@@ -192,6 +200,7 @@ export function page(found: Read, now: Date): string {
     `<h2>Paid CI minutes today, by repository</h2>${table(
       ['Repository', 'Minutes', 'Runs', 'Jobs not finished'],
       list(minutes.repositories)
+        .filter((row) => (num(row.minutes) ?? 0) > 0 || (num(row.unfinished_jobs) ?? 0) > 0)
         .sort((a, b) => (num(b.minutes) ?? 0) - (num(a.minutes) ?? 0))
         .map((row) => ({
           cells: [

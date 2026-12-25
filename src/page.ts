@@ -21,7 +21,7 @@ td{white-space:nowrap}td:last-child{white-space:normal}
 .grid td.cell{width:14px;min-width:14px;padding:0;border:1px solid #fff;background:#eef0f3}.grid td.ran{background:#4b9b6a}.grid td.missed{background:#dc2626}.grid th{font-weight:normal;color:#666;padding:2px}.note{color:#666;font-size:.85em}
 .picks{padding-left:1.4em;max-width:60em}.picks li{margin:0 0 12px}.picks p{margin:4px 0 0;color:#333}.picks small{color:#666}
 @media (max-width:700px){table{display:block;overflow-x:auto}td{white-space:normal;min-width:4em}td:first-child{min-width:7em}body{flex-direction:column}nav{width:auto;border:0;border-bottom:1px solid #ddd;
-display:flex;overflow-x:auto;white-space:nowrap;padding:6px}nav h2{display:none}nav a{display:inline-block}}`;
+display:flex;flex-wrap:wrap;gap:2px;padding:6px}nav h2{display:none}nav a{display:inline-block}}`;
 
 /** Every link starts with `base`, the path the console is served under. `own` is the page's content; without it the page says it is not in the menu. */
 export function render(menu: Menu, current: Item | undefined, base = '', own?: string): string {

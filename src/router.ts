@@ -207,6 +207,6 @@ export function page(found: Read, components: string, now: Date): string {
     heading(`By model, ${day || 'no current day'}`),
     byModel,
     `<h2>Routes that cannot be used</h2>${routes}`,
-    `<h2>Components</h2>${components}`,
+    components ? `<h2>Components</h2>${components}` : '',
   ].join('');
 }

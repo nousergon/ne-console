@@ -99,6 +99,8 @@ export function components(found: Record_, names: string[], now: Date): string {
   const table = rows
     ? `<table><thead><tr><th>Component</th><th>State</th><th>Last result</th><th>What it said</th></tr></thead><tbody>${rows}</tbody></table>`
     : '';
-  const said = mine.length ? `${ok} of ${mine.length} components are ok.` : 'No component is mapped to this page yet.';
+  // A page with no component mapped shows no block at all, rather than an empty one.
+  if (mine.length === 0) return '';
+  const said = `${ok} of ${mine.length} components are ok.`;
   return `${head(found, now, WHAT)}<p>${html(said)}</p>${table}`;
 }

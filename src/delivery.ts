@@ -94,7 +94,7 @@ export function page(found: Read, now: Date): string {
             (firstTry !== undefined && firstTry < FIRST_TRY_TARGET_PCT)
           ? 'unknown'
           : 'good';
-  const said = `${open === undefined || net === undefined ? 'Open issues are not known' : `${open} issues open (${net > 0 ? 'up' : 'down'} ${Math.abs(net)} on the day: ${opened} opened, ${closed} closed, ${parked} parked)`}; ${days.length ? `${landedWeek} items landed in 7 days, ${firstTry ?? '–'}% of the last 20 passed review first time` : 'items landed not known'}; code ${code === undefined ? 'size unknown' : `${code.toLocaleString('en-US')} lines`}${codeChange === undefined ? '' : `, ${signed(codeChange)} since ${since}`}.`;
+  const said = `${open === undefined || net === undefined ? 'Open issues are not known' : `${open} issues open (${net > 0 ? 'up' : 'down'} ${Math.abs(net)} on the day: ${opened} opened, ${closed} closed and ${parked} parked)`}; ${days.length ? `${landedWeek} items landed in 7 days, ${firstTry ?? '–'}% of the last 20 passed review first time` : 'items landed not known'}; code ${code === undefined ? 'size unknown' : `${code.toLocaleString('en-US')} lines`}${codeChange === undefined ? '' : `, ${signed(codeChange)} since ${since}`}.`;
   const numbers: Tile[] = [
     {
       label: 'Issues open',
