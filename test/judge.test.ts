@@ -286,3 +286,7 @@ test('the Shipru and Praxis comparison never counts a withdrawn issue or an unfi
   assert.doesNotMatch(html, /writing 9/);
   assert.match(html, /Failures, and whose<\/td><td[^>]*>not recorded yet/);
 });
+
+test('a page that only shows figures is never green', () => {
+  assert.notEqual(tone(top('Two figures.', 'plain', [{ label: 'A', value: '3', tone: 'plain' }])), GOOD);
+});
