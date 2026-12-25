@@ -2,7 +2,7 @@
  * Media: the week's five readings and what came before them. The reading-list job writes one index a week; this
  * page only reads it. It is the one page about the reader's own learning, not a running system.
  */
-import { type Cell, cell, type Tile, type Tone, table, tiles, verdict } from './blocks.ts';
+import { type Cell, cell, type Tile, type Tone, table, top, verdict } from './blocks.ts';
 import { html } from './page.ts';
 import { type Json, list, missing, num, object, text } from './record.ts';
 import type { S3 } from './s3.ts';
@@ -11,6 +11,8 @@ import type { S3 } from './s3.ts';
 export const INDEX = 'ops/reading-list/index.json';
 /** The index is written each Sunday; past this many days it is a week late. */
 const LATE_DAYS = 8;
+/** The list picks this many readings a week. */
+const PICKS = 5;
 const PAST_WEEKS = 4;
 
 export type Read = { index?: Json; problem?: string };
@@ -44,10 +46,11 @@ export function page(found: Read, now: Date): string {
   const sources = list(index.sources);
   const failed = sources.filter((source) => source.ok !== true);
   const unread = num(summary.still_unread) ?? '–';
-  const tone: Tone = late ? 'bad' : failed.length || sources.length === 0 ? 'unknown' : 'good';
+  const picked = list(index.current).length;
+  const tone: Tone = late ? 'bad' : failed.length || sources.length === 0 || picked < PICKS ? 'unknown' : 'good';
   const said = late
     ? `The reading list is late: the newest week is ${week || 'unknown'}.`
-    : `Week of ${week}: five picks, ${unread} carried over unread; ${failed.length ? `${failed.length} of ${sources.length} sources failed` : sources.length ? 'every source was read' : 'which sources were read is not known'}.`;
+    : `Week of ${week}: ${picked === PICKS ? 'five' : `${picked} of ${PICKS}`} picks, ${unread} carried over unread; ${failed.length ? `${failed.length} of ${sources.length} sources failed` : sources.length ? 'every source was read' : 'which sources were read is not known'}.`;
   const numbers: Tile[] = [
     {
       label: 'New candidates this week',
@@ -93,8 +96,7 @@ export function page(found: Read, now: Date): string {
     ? `<p>Sources that failed this week: ${failed.map((source) => html(text(source.name) || text(source.source))).join(', ')}.</p>`
     : '';
   return [
-    verdict(said, tone),
-    tiles(numbers),
+    top(said, tone, numbers),
     `<h2>This week's five</h2>${current}`,
     `<h2>The ${past.length} weeks before</h2>${earlier}`,
     broken,

@@ -2,7 +2,7 @@
  * Data: did every feed run, and how far is the data-collection board from done. Reads the board, the run log's day
  * folders (one listing per feed, not per file) and the board's daily history rows.
  */
-import { problems, type Tile, type Tone, table, tiles, verdict } from './blocks.ts';
+import { type Tile, type Tone, table, top, verdict } from './blocks.ts';
 import { line } from './chart.ts';
 import { html } from './page.ts';
 import { fresh, list, num, object, text } from './record.ts';
@@ -153,9 +153,7 @@ export function page(found: Read, components: string, now: Date): string {
     known ? 'Every feed ran when due.' : 'Which feeds ran is not known.',
   );
   return [
-    verdict(said, tone),
-    problems([boardStale ?? (known ? undefined : 'The board lists no feeds.')]),
-    tiles(numbers),
+    top(said, tone, numbers, { problems: [boardStale ?? (known ? undefined : 'The board lists no feeds.')] }),
     `<div class="charts">${chart}</div>`,
     `<h2>Feeds that missed a run</h2>${missed}`,
     `<h2>The last ${GRID_DAYS} days, feed by feed</h2>${grid}`,

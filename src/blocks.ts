@@ -20,8 +20,48 @@ export const verdict = (text: string, tone: Tone): string =>
   `<p class="verdict" style="background:${TONE[tone]}">${html(text)}</p>`;
 
 export type Tile = { label: string; value: string; note?: string; tone?: Tone };
+/** A number that is not there, in whole or in part ("12 of –"), is never good, whatever its tile was told. */
+const judged = (tile: Tile): Tile =>
+  tile.tone !== 'bad' &&
+  (/(^|\s)[–-](\s|%|$)/.test(tile.value) || /^[–-]/.test(tile.value) || /not known/i.test(tile.value))
+    ? { ...tile, tone: 'unknown' }
+    : tile;
+/** A named signal the page judges but shows as no number, such as one of its checks. */
+export type Signal = [name: string, tone: Tone];
+/**
+ * The page's verdict, its problems and its numbers, judged together. The verdict's colour is the worst of the page's
+ * own, every number's, every named signal's, and unknown for any record problem; and the line names each number or
+ * signal at that worst level. So nothing wrong or not known on the page can sit
+ * under a green line, or under a red one that does not say why. This is the only way a page shows its numbers.
+ */
+export function top(
+  said: string,
+  tone: Tone,
+  numbers: Tile[],
+  more: { problems?: (string | undefined)[]; signals?: Signal[] } = {},
+): string {
+  const all = numbers.map(judged);
+  const found = (more.problems ?? []).filter((line): line is string => line !== undefined);
+  const items: Signal[] = [...all.map((tile): Signal => [tile.label, tile.tone ?? 'plain']), ...(more.signals ?? [])];
+  const final = worst(tone, ...items.map(([, one]) => one), found.length ? 'unknown' : 'good');
+  // Every item at the worst level is named, even if the words mention it: a mention need not say it is wrong.
+  const named = (want: Tone) => [
+    ...new Set(items.filter(([, one]) => one === want).map(([name]) => name.toLowerCase())),
+  ];
+  const bad = named('bad');
+  const unknown = named('unknown');
+  const extra =
+    final === 'bad' && bad.length
+      ? ` Not ok: ${bad.join(', ')}.`
+      : final === 'unknown' && unknown.length
+        ? ` Not known: ${unknown.join(', ')}.`
+        : final === 'unknown' && found.length && tone === 'good'
+          ? ' Some figures are not current; see below.'
+          : '';
+  return `${verdict(`${said}${extra}`, final)}${problems(found)}${tiles(all)}`;
+}
 /** Three to five numbers, each with what it is compared to in its note. */
-export const tiles = (found: Tile[]): string =>
+const tiles = (found: Tile[]): string =>
   `<div class="tiles">${found
     .map(
       (tile) =>

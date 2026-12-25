@@ -4,7 +4,7 @@
  * this one only puts them in order and sums them up.
  */
 import { asks } from './actions.ts';
-import { pct, type Tile, type Tone, tiles, usd, verdict } from './blocks.ts';
+import { pct, type Tile, type Tone, top, usd } from './blocks.ts';
 import { type Read as Costs, LEDGER_MAX_MS } from './costs.ts';
 import { lastDay, type Read as Trading } from './crucible.ts';
 import type { Line } from './now.ts';
@@ -45,7 +45,7 @@ export function page(parts: Parts, now: Date): string {
   const budget = num(total.budget_usd);
   const forecast = num(total.forecast_usd);
   const over = forecast !== undefined && budget !== undefined && forecast > budget;
-  const spendUnknown = forecast === undefined || budget === undefined;
+  const spendUnknown = spent === undefined || forecast === undefined || budget === undefined;
   const said = [
     asksUnknown
       ? 'the asks could not be read'
@@ -90,7 +90,12 @@ export function page(parts: Parts, now: Date): string {
       label: 'Spent this month, of the budget',
       value: spent !== undefined && budget ? pct((100 * spent) / budget) : '–',
       note: `${usd(spent)} of ${usd(budget)}; forecast ${usd(forecast)}`,
-      tone: spendUnknown || spent === undefined ? 'unknown' : over ? 'bad' : 'good',
+      tone:
+        spendUnknown || spent === undefined
+          ? 'unknown'
+          : over || (budget !== undefined && spent > budget)
+            ? 'bad'
+            : 'good',
     },
     {
       label: 'Building today',
@@ -107,8 +112,7 @@ export function page(parts: Parts, now: Date): string {
   ];
   const part = (title: string, body: string): string => `<h2>${html(title)}</h2>${body}`;
   return [
-    verdict(`${said.join('; ')}.`, tone),
-    tiles(numbers),
+    top(`${said.join('; ')}.`, tone, numbers),
     part('Waiting on you', asks(parts.waiting, now)),
     part('Working now', running(parts.lines, now)),
     part('Each page', products(parts.components, now)),

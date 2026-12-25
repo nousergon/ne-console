@@ -3,7 +3,7 @@
  * routes cannot be used. Reads the daily usage table (the router's own log and Praxis's traces), its daily verdict
  * and the funded-routes check.
  */
-import { heading, problems, type Tile, type Tone, table, tiles, verdict } from './blocks.ts';
+import { heading, type Tile, type Tone, table, top, verdict } from './blocks.ts';
 import { line } from './chart.ts';
 import { DAILY_MAX_MS, type Json, list, num, object, stale, text, verdictOf } from './record.ts';
 import type { S3 } from './s3.ts';
@@ -101,8 +101,10 @@ export function page(found: Read, components: string, now: Date): string {
   const coverage = routesKnown ? object(found.funded.coverage) : {};
   const unfunded = routesKnown ? list(found.funded.findings) : [];
   const dailyOk = verdictOf(found.daily, now) === 'ok';
+  // A routes check that says bad is bad, with or without the findings that name the routes.
+  const routesBad = verdictOf(found.funded, now) === 'bad';
   const tone: Tone =
-    over || verdictOf(found.daily, now) === 'bad'
+    over || routesBad || verdictOf(found.daily, now) === 'bad'
       ? 'bad'
       : unfunded.length || !dailyOk || calls === undefined || unattributedPct === undefined || !routesKnown
         ? 'unknown'
@@ -143,8 +145,16 @@ export function page(found: Read, components: string, now: Date): string {
           ? 'the routes check could not be read'
           : unfunded.length
             ? `${unfunded.length} unfunded or cooled down`
-            : 'all funded',
-      tone: unfunded.length || !routesKnown || num(coverage.owed) === undefined ? 'unknown' : 'good',
+            : routesBad
+              ? `not ok: ${text(found.funded.summary) || 'no reason given'}`
+              : 'all funded',
+      // Bad when the check says so or fewer routes work than are owed, findings or not.
+      tone:
+        routesBad || (num(coverage.ok) ?? 0) < (num(coverage.owed) ?? 0)
+          ? 'bad'
+          : unfunded.length || !routesKnown || num(coverage.owed) === undefined
+            ? 'unknown'
+            : 'good',
     },
   ];
   const chart = line('Model calls by day', [
@@ -176,14 +186,16 @@ export function page(found: Read, components: string, now: Date): string {
   const routes = table(
     ['Route', 'Why it cannot be used'],
     unfunded.map((row) => ({ cells: [text(row.key), text(row.detail)], tone: 'unknown' as const })),
-    routesKnown
-      ? 'Every route can be used.'
-      : 'The routes check is missing or out of date, so which routes work is not known.',
+    routesBad
+      ? `The routes check says not ok but names no route: ${text(found.funded.summary) || 'no reason given'}.`
+      : routesKnown
+        ? 'Every route can be used.'
+        : 'The routes check is missing or out of date, so which routes work is not known.',
   );
   return [
-    verdict(said, tone),
-    problems([usageStale, routesKnown ? undefined : 'The routes check is missing or out of date.']),
-    tiles(numbers),
+    top(said, tone, numbers, {
+      problems: [usageStale, routesKnown ? undefined : 'The routes check is missing or out of date.'],
+    }),
     `<div class="charts">${chart}${spend}</div>`,
     heading(`By program, ${day || 'no current day'}`),
     byProgram,

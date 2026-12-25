@@ -2,7 +2,7 @@
  * Costs: will the month end inside its budget, which lines are over, how much of each subscription's week is used,
  * and how many paid CI minutes today will take. Reads the cost ledger's table and the same-day Actions pace record.
  */
-import { problems, type Tile, type Tone, table, tiles, usd, verdict, worst } from './blocks.ts';
+import { type Signal, type Tile, type Tone, table, top, usd, verdict, worst } from './blocks.ts';
 import { line } from './chart.ts';
 import { html } from './page.ts';
 import { DAILY_MAX_MS, fresh, type Json, list, num, object, text } from './record.ts';
@@ -14,6 +14,8 @@ export const COSTS = 'ops/checks/cost_ledger/table.json';
 export const MINUTES = 'ops/checks/gha-billing-daily/pace.json';
 /** Verdicts that need someone, as the ledger words them. */
 const OVER = new Set(['Over budget now', 'Going over']);
+/** Every line verdict the ledger writes; any other is not read as fine. */
+const KNOWN_VERDICTS = new Set([...OVER, 'On track', 'No budget', 'Stale data']);
 /** The ledger is rebuilt through the day; past this it is out of date. */
 export const LEDGER_MAX_MS = 6 * 3_600_000;
 /** The minutes pace is rewritten only when the day's billed minutes change, so a quiet day is not an old record. */
@@ -46,7 +48,7 @@ export function page(found: Read, now: Date): string {
   if (found.problem) return verdict(found.problem, 'unknown');
   // An old ledger or minutes record is not used at all: its numbers read as not known, with the reason shown.
   const ledger = fresh(found.ledger, now, LEDGER_MAX_MS, 'cost ledger', { rows: 'list' });
-  const minutesRead = fresh(found.minutes, now, MINUTES_MAX_MS, 'CI minutes record');
+  const minutesRead = fresh(found.minutes, now, MINUTES_MAX_MS, 'CI minutes record', { so_far_minutes: 'number' });
   const rows = list(ledger.value.rows);
   const total = rows.find((row) => row.line_id === 'total') ?? {};
   const spent = num(total.mtd_usd);
@@ -55,6 +57,8 @@ export function page(found: Read, now: Date): string {
   const period = text(total.billing_period);
   const over = rows.filter((row) => row.line_id !== 'total' && OVER.has(text(row.verdict)));
   const staleLines = rows.filter((row) => text(row.verdict) === 'Stale data');
+  // A line verdict the page does not know is not read as fine.
+  const strange = rows.filter((row) => row.line_id !== 'total' && !KNOWN_VERDICTS.has(text(row.verdict)));
   // The pace is rewritten only when minutes change: yesterday's record can be young enough and still not be today's.
   const today = now.toISOString().slice(0, 10);
   const notToday = minutesRead.problem === undefined && text(minutesRead.value.day) !== today;
@@ -74,7 +78,7 @@ export function page(found: Read, now: Date): string {
   const overNow = rows.some((row) => row.line_id !== 'total' && text(row.verdict) === 'Over budget now');
   const tone: Tone = worst(
     heading || overNow ? 'bad' : !known ? 'unknown' : 'good',
-    over.length || staleLines.length ? 'unknown' : 'good',
+    over.length || staleLines.length || strange.length ? 'unknown' : 'good',
     projected === undefined || cap === undefined ? 'unknown' : minutesOver ? 'bad' : 'good',
   );
   const month = known
@@ -102,7 +106,7 @@ export function page(found: Read, now: Date): string {
       label: 'Lines over or going over',
       value: ledger.problem ? '–' : String(over.length),
       note: ledger.problem ? 'the ledger is not current' : `${staleLines.length} on stale data`,
-      tone: ledger.problem || over.length ? 'unknown' : 'good',
+      tone: ledger.problem ? 'unknown' : over.length ? 'bad' : 'good',
     },
     {
       label: 'Paid CI minutes today',
@@ -152,9 +156,15 @@ export function page(found: Read, now: Date): string {
     ledger.problem ? 'Not known: the cost ledger is not current.' : 'No line has spent a dollar this month.',
   );
   return [
-    verdict(said, tone),
-    problems([ledger.problem, minutesProblem]),
-    tiles(numbers),
+    top(said, tone, numbers, {
+      problems: [ledger.problem, minutesProblem],
+      signals: [
+        ...staleLines.map((row): Signal => [`${text(row.service) || text(row.line_id)} (stale data)`, 'unknown']),
+        ...strange.map(
+          (row): Signal => [`${text(row.service) || text(row.line_id)} (verdict "${text(row.verdict)}")`, 'unknown'],
+        ),
+      ],
+    }),
     `<div class="charts">${chart}</div>`,
     `<h2>Lines with a dollar or more this month</h2>${lines}`,
     text(total.note) ? `<p class="note">${html(text(total.note))}</p>` : '',

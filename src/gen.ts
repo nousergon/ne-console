@@ -3,9 +3,9 @@
  * is its memory backed up, and how much it costs to run. Reads Gen's own checks, its test record and the model
  * usage table.
  */
-import { ago, checks, type Tile, type Tone, table, tiles, verdict } from './blocks.ts';
+import { ago, checks, type Signal, type Tile, type Tone, table, top, worst } from './blocks.ts';
 import { line } from './chart.ts';
-import { fresh, type Json, list, num, object, text, verdictOf } from './record.ts';
+import { dayBehind, fresh, type Json, list, num, object, text, verdictOf } from './record.ts';
 import { USAGE } from './router.ts';
 import type { S3 } from './s3.ts';
 
@@ -58,14 +58,15 @@ export function page(found: Read, components: string, now: Date): string {
   const swapState = verdictOf(swap, now);
   const live = swapState === 'ok';
   const backedUp = verdictOf(check('gen_state_backup'), now) === 'ok';
-  const tone: Tone =
-    health === ''
-      ? 'unknown'
-      : !healthy
-        ? 'bad'
-        : failing.length || !cases.length || !live || !backedUp
-          ? 'unknown'
-          : 'good';
+  // Every check the page lists counts, each on its own; a failed swap or backup is bad, not merely unknown.
+  const tone: Tone = worst(
+    !cases.length ? 'unknown' : failing.length ? 'bad' : 'good',
+    ...found.checks.map(({ found: one }): Tone => {
+      const said = verdictOf(one, now);
+      return said === 'ok' ? 'good' : said;
+    }),
+    found.checks.length === CHECKS.length ? 'good' : 'unknown',
+  );
   const said = [
     health === ''
       ? 'whether Gen is answering is not known'
@@ -117,6 +118,8 @@ export function page(found: Read, components: string, now: Date): string {
       label: 'Calls a day',
       value: last ? String(last.calls) : '–',
       note: last ? `$${last.spend.toFixed(2)} on ${last.day}` : 'no usage recorded',
+      // An old newest day is not a figure for now.
+      tone: last === undefined || dayBehind(last.day, now) ? 'unknown' : 'plain',
     },
   ];
   const chart = line('Gen’s model calls by day', [
@@ -137,8 +140,12 @@ export function page(found: Read, components: string, now: Date): string {
     testRecord.problem ?? 'No conversation tests on the newest build.',
   );
   return [
-    verdict(`${said}.`, tone),
-    tiles(numbers),
+    top(`${said}.`, tone, numbers, {
+      signals: found.checks.map(({ id, found: one }): Signal => {
+        const state = verdictOf(one, now);
+        return [text(one.label) || id, state === 'ok' ? 'good' : state];
+      }),
+    }),
     `<div class="charts">${chart}</div>`,
     `<h2>Conversation tests on the newest build</h2>${tests}`,
     `<h2>Gen's checks</h2>${checks(found.checks, now)}`,

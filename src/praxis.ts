@@ -2,7 +2,7 @@
  * Praxis, with Shipru beside it: how much work landed, at what cost, and what stops more landing. Reads Praxis's
  * day record (its rows: one per day, model family, meter, recent run and open alert) and Shipru's.
  */
-import { problems, type Tile, type Tone, table, tiles, usd, verdict } from './blocks.ts';
+import { type Tile, type Tone, table, top, usd, verdict } from './blocks.ts';
 import { line } from './chart.ts';
 import { html } from './page.ts';
 import { fresh, type Json, list, num, object, text } from './record.ts';
@@ -54,10 +54,12 @@ export function page(found: Read, components: string, now: Date): string {
   const landed = num(today.landed);
   const week = finished.slice(-7).reduce((sum, row) => sum + (num(row.landed) ?? 0), 0);
   const alerts = rows(builder, 'alert');
+  // The newest finished day must be yesterday: an older one says nothing about how Praxis is doing now.
+  const behind = text(today.day) !== '' && now.getTime() - Date.parse(`${text(today.day)}T00:00:00Z`) > 2 * 86_400_000;
   const tone: Tone =
-    landed === undefined ? 'unknown' : landed < LANDED_FLOOR ? 'bad' : alerts.length ? 'unknown' : 'good';
+    landed === undefined || behind ? 'unknown' : landed < LANDED_FLOOR ? 'bad' : alerts.length ? 'unknown' : 'good';
   const spent = num(today.cost_usd);
-  const said = `${text(today.day) || 'Today'}: ${landed ?? 'an unknown number of'} items landed (floor ${LANDED_FLOOR}), ${num(today.last20_final_pct) ?? '–'}% of the last 20 finished items landed; ${praxisRead.problem ? 'open alerts not known' : alerts.length ? `${alerts.length} alert${alerts.length === 1 ? '' : 's'} open` : 'no alert open'}.`;
+  const said = `${behind ? 'The newest finished day is old. ' : ''}${text(today.day) || 'Today'}: ${landed ?? 'an unknown number of'} items landed (floor ${LANDED_FLOOR}), ${num(today.last20_final_pct) ?? '–'}% of the last 20 finished items landed; ${praxisRead.problem ? 'open alerts not known' : alerts.length ? `${alerts.length} alert${alerts.length === 1 ? '' : 's'} open` : 'no alert open'}.`;
   const before = num(weekAgo?.landed);
   const change = landed !== undefined && before !== undefined ? landed - before : undefined;
   const numbers: Tile[] = [
@@ -167,9 +169,7 @@ export function page(found: Read, components: string, now: Date): string {
     shipruRead.problem ? 'Not known: the Shipru record is not current.' : 'No Shipru model ran today.',
   )}<p class="note">Landed in the last day: ${num(feed.landed_last_day) ?? '–'}; worker ${html(text(feed.worker) || 'unknown')}.</p>`;
   return [
-    verdict(said, tone),
-    problems([praxisRead.problem, shipruRead.problem]),
-    tiles(numbers),
+    top(said, tone, numbers, { problems: [praxisRead.problem, shipruRead.problem] }),
     `<div class="charts">${chart}</div>`,
     `<h2>Open alerts</h2>${open}`,
     `<h2>By model family</h2>${families}${meterLine}`,

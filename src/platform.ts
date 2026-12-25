@@ -2,7 +2,7 @@
  * Platform: is the box healthy and does an alert reach someone. Reads the host-units table, the disk record and the
  * box's own checks; never the host itself.
  */
-import { ago, checks as checkTable, type Tile, type Tone, table, tiles, verdict, worst } from './blocks.ts';
+import { ago, checks as checkTable, type Tile, type Tone, table, top, worst } from './blocks.ts';
 import { DAILY_MAX_MS, fresh, type Json, num, object, sameRun, stale, text, verdictOf } from './record.ts';
 import type { S3 } from './s3.ts';
 
@@ -179,8 +179,7 @@ export function page(found: Read, components: string, now: Date): string {
   );
   const checks = checkTable(found.checks, now);
   return [
-    verdict(`${said}.`, tone),
-    tiles(numbers),
+    top(`${said}.`, tone, numbers),
     `<h2>Failed units</h2>${broken}`,
     `<h2>Box checks (${found.checks.length - badChecks.length} of ${found.checks.length} ok)</h2>${checks}`,
     `<h2>Busiest services</h2>${busiest}`,

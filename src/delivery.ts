@@ -2,10 +2,10 @@
  * Delivery: is the backlog shrinking, how much work lands, and is the code growing or shrinking. Reads the daily
  * issue scan, Praxis's day rows and the per-repository line counts.
  */
-import { type Cell, problems, type Tile, type Tone, table, tiles, verdict } from './blocks.ts';
+import { type Cell, type Tile, type Tone, table, top } from './blocks.ts';
 import { line } from './chart.ts';
 import { PRAXIS } from './praxis.ts';
-import { DAILY_MAX_MS, fresh, type Json, list, num, object, text } from './record.ts';
+import { DAILY_MAX_MS, dayBehind, fresh, type Json, list, num, object, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 export const ISSUES = 'ops/checks/issue_life/latest.json';
@@ -114,7 +114,10 @@ export function page(found: Read, now: Date): string {
       label: 'Lines of code',
       value: code === undefined ? '–' : code.toLocaleString('en-US'),
       note: codeChange === undefined ? 'one day so far' : `${signed(codeChange)} since ${since}; fewer is better`,
-      tone: codeChange !== undefined && codeChange > 0 ? 'unknown' : 'plain',
+      tone:
+        code === undefined || dayBehind(lastDay, now) || (codeChange !== undefined && codeChange > 0)
+          ? 'unknown'
+          : 'plain',
     },
   ];
   const landed = line('Items landed by day', [
@@ -143,12 +146,17 @@ export function page(found: Read, now: Date): string {
     list(metrics.oldest_ten).map((row) => ({
       cells: [issueLink(row), String(Math.round(num(row.age_days) ?? 0)), text(row.title)],
     })),
-    issues.problem ? 'The issue scan is not current.' : 'No open issue.',
+    issues.problem
+      ? 'The issue scan is not current.'
+      : !Array.isArray(metrics.oldest_ten)
+        ? 'The issue scan does not list its oldest issues.'
+        : 'No open issue.',
   );
   return [
-    verdict(said, tone),
-    problems([issues.problem, praxis.problem]),
-    tiles(numbers),
+    top(said, tone, numbers, {
+      problems: [issues.problem, praxis.problem],
+      signals: issues.problem || Array.isArray(metrics.oldest_ten) ? [] : [['the oldest open issues', 'unknown']],
+    }),
     `<div class="charts">${landed}${lines}</div>`,
     `<h2>Largest repositories</h2>${repos}`,
     `<h2>Oldest open issues</h2>${oldest}`,

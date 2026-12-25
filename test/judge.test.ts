@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { top } from '../src/blocks.ts';
 import { page as crucible } from '../src/crucible.ts';
 import { page as platform } from '../src/platform.ts';
 import { page as praxis } from '../src/praxis.ts';
@@ -97,4 +98,36 @@ test("a table is never judged by another run's verdict", async () => {
   const s3 = { list: async () => [], get: async (key: string) => JSON.stringify(files[key]) };
   const found = await record(s3, 'c/', 'list of asks');
   assert.ok(problem(found, now, 'list of asks'));
+});
+
+test('a number that is wrong or missing always reaches the verdict, by name', () => {
+  const bad = top('All fine.', 'good', [
+    { label: 'Largest holding', value: '30%', tone: 'bad' },
+    { label: 'Picks', value: '5', tone: 'good' },
+  ]);
+  assert.equal(tone(bad), BAD);
+  assert.match(bad, /Not ok: largest holding/);
+  // A tile told it is good but holding no number is not known, and so is the page.
+  const empty = top('All fine.', 'good', [{ label: 'Spent', value: '–', tone: 'good' }]);
+  assert.notEqual(tone(empty), GOOD);
+  assert.match(empty, /Not known: spent/);
+});
+
+test('a check that is not ok turns the verdict red and is named, even when every number is fine', () => {
+  const html = top('Gen is answering.', 'good', [{ label: 'Answering', value: 'yes', tone: 'good' }], {
+    signals: [['Gen deploy', 'bad']],
+  });
+  assert.equal(tone(html), BAD);
+  assert.match(html, /Not ok: gen deploy/);
+  // A record that is not current is never green, and says so.
+  const stale = top('All fine.', 'good', [], { problems: ['The Shipru record is out of date.'] });
+  assert.notEqual(tone(stale), GOOD);
+  assert.match(stale, /out of date/);
+});
+
+test('a figure with half its number missing is not known', () => {
+  assert.notEqual(
+    tone(top('Feeds fine.', 'good', [{ label: 'Feeds connected', value: '12 of –', tone: 'good' }])),
+    GOOD,
+  );
 });

@@ -90,6 +90,11 @@ export function missing(found: Json, needs: Shape, what: string): string | undef
 
 /** A daily writer's record, with six hours' slack: the age past which a record that names no cadence of its own is out of date. */
 export const DAILY_MAX_MS = 30 * 3_600_000;
+/** Whether a daily table's newest day (YYYY-MM-DD) is older than the day before yesterday, or not a day at all. */
+export const dayBehind = (day: string, now: Date): boolean => {
+  const at = Date.parse(`${day}T00:00:00Z`);
+  return Number.isNaN(at) || now.getTime() - at > 2 * 86_400_000;
+};
 /** A check verdict as a page reads it: ok, not ok, or unknown when it is missing or out of date. */
 export function verdictOf(check: Json, now: Date): 'ok' | 'bad' | 'unknown' {
   if (stale(check, now, DAILY_MAX_MS, 'check') !== undefined) return 'unknown';

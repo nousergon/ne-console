@@ -3,7 +3,7 @@
  * doing against the market. Read from the records the trader and the performance tracker write to S3; nothing here
  * touches the database. Every block names its day, and a record that can't be read says so in place of its block.
  */
-import { heading, pct, type Tile, type Tone, table, tiles, usd, verdict, worst } from './blocks.ts';
+import { heading, pct, type Tile, type Tone, table, top, usd, worst } from './blocks.ts';
 import { line } from './chart.ts';
 import { html } from './page.ts';
 import { type Json, num, object, stale, text } from './record.ts';
@@ -381,8 +381,7 @@ export function page(found: Read, components: string, now: Date, nameLimitPct?: 
   const problems = trouble.map((problem) => `<p class="problem">${html(problem)}</p>`).join('');
   return [
     problems,
-    verdict(`${said.join('; ')}.`, tone),
-    tiles(numbers),
+    top(`${said.join('; ')}.`, tone, numbers),
     `<div class="charts">${charts}</div>`,
     heading('Models in use, one per slot'),
     models,
