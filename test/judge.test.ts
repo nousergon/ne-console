@@ -272,13 +272,17 @@ test('the Shipru and Praxis comparison never counts a withdrawn issue or an unfi
         rows: [
           { table: 'issue', item: 'nousergon/agens#1', stage: 'landed', unaided: true, ended: recent, taken: recent },
           { table: 'issue', item: 'nousergon/agens#2', stage: 'withdrawn', ended: recent, taken: recent },
+          { table: 'issue', item: 'nousergon/agens#3', stage: 'reviewing', taken: recent, writing_minutes: 9 },
         ],
       },
     } as never,
-    'https://example.com/signoff',
+    { signoff: 'https://example.com/signoff' },
     now,
   );
   assert.match(html, /Shipru: 1 issues ended, 100% without help \(1 of 1\)/);
   assert.match(html, /Praxis: 1 runs ended, 100% landed \(1 of 1\)/);
   assert.match(html, /href="https:\/\/github.com\/nousergon\/krepis\/issues\/1"/);
+  // Minutes or failures that only some ended issues record are not summed into a smaller number.
+  assert.doesNotMatch(html, /writing 9/);
+  assert.match(html, /Failures, and whose<\/td><td[^>]*>not recorded yet/);
 });

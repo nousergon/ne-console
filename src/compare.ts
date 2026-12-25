@@ -27,19 +27,43 @@ type Side = {
   ended: number;
   alone: number;
   strange: number;
-  rows: { tool: string; item: string; how: string; at: string }[];
+  rows: { tool: string; item: string; how: string; at: string; pull?: string }[];
 };
+/** Shipru's steps, each recorded as `<step>_minutes` on an issue row. */
+const STEPS = ['waiting', 'writing', 'checking', 'reviewing', 'merging'];
+/** Who a failure's cause names, in Shipru's `failures` text: our code or a service, the model's draft, the issue. */
+const CAUSES: [string, string][] = [
+  ['ours', 'ours'],
+  ['draft', 'the model'],
+  ['issue', 'the issue'],
+];
 
-function shipru(
-  found: Json,
-): Side & { drafts: number | undefined; tries: number | undefined; faults: number | undefined } {
+function shipru(found: Json): Side & {
+  drafts: number | undefined;
+  tries: number | undefined;
+  faults: number | undefined;
+  steps: string | undefined;
+  failures: string | undefined;
+} {
   const all = list(found.rows).filter((row) => row.table === 'issue');
   // Withdrawn issues were taken back by a person, so they are neither a success nor a failure.
   const ended = all.filter((row) => text(row.ended) && text(row.stage) !== 'withdrawn');
-  const sum = (key: string): number | undefined =>
-    all.every((row) => num(row[key]) !== undefined)
-      ? all.reduce((total, row) => total + (num(row[key]) ?? 0), 0)
+  const sum = (key: string, rows = all): number | undefined =>
+    rows.length && rows.every((row) => num(row[key]) !== undefined)
+      ? rows.reduce((total, row) => total + (num(row[key]) ?? 0), 0)
       : undefined;
+  // Minutes only where every ended issue records the step: a partial sum would read as a smaller one.
+  const minutes = STEPS.map((step) => [step, sum(`${step}_minutes`, ended)] as const);
+  const model = sum('model_minutes', ended);
+  const steps = minutes.every(([, value]) => value !== undefined)
+    ? `${minutes.map(([step, value]) => `${step} ${value}`).join(', ')} min; the models ${model ?? '–'} of them`
+    : undefined;
+  // `failures` is text on every row once recorded; absent on any ended row, the count is not known.
+  const told = ended.length > 0 && ended.every((row) => typeof row.failures === 'string');
+  const failed = ended.filter((row) => text(row.failures));
+  const failures = told
+    ? `${failed.length} of ${ended.length} issues had one${failed.length ? `; naming ${CAUSES.map(([word, name]) => `${name} ${failed.filter((row) => new RegExp(`\\b${word}\\b`).test(text(row.failures))).length}`).join(', ')}` : ''}`
+    : undefined;
   return {
     ended: ended.length,
     alone: ended.filter((row) => row.unaided === true || text(row.stage) === 'already_done').length,
@@ -47,13 +71,17 @@ function shipru(
     drafts: sum('drafts'),
     tries: sum('tries'),
     faults: sum('our_faults'),
+    steps,
+    failures,
     rows: all.map((row) => ({
       tool: 'Shipru',
       item: text(row.item),
       how: text(row.ended)
         ? `${text(row.stage) || 'ended'}${row.unaided === true ? ', without help' : ''}`
         : `${text(row.stage) || 'open'} (not ended)`,
+      ...(text(row.failures) ? { how: `${text(row.stage) || 'ended'}: ${text(row.failures)}` } : {}),
       at: text(row.taken),
+      pull: text(row.pull),
     })),
   };
 }
@@ -74,8 +102,15 @@ function praxis(found: Json): Side {
   };
 }
 
-/** `signoff` is where the test's owner records his agreement and verdict (operator setting); the page links to it. */
-export function page(found: Read, signoff: string | undefined, now: Date): string {
+/**
+ * `links` are operator settings, since both live in a private tracker: where the test's owner records his agreement and
+ * verdict, and the checklist of what Praxis does and whether Shipru has it. The page links to them and copies nothing.
+ */
+export function page(
+  found: Read,
+  links: { signoff?: string | undefined; checklist?: string | undefined },
+  now: Date,
+): string {
   const p = fresh(found.praxis, now, PRAXIS_MAX_MS, 'Praxis record', { rows: 'list' });
   const s = fresh(found.shipru, now, PRAXIS_MAX_MS, 'Shipru record', { rows: 'list' });
   const a = s.problem ? undefined : shipru(s.value);
@@ -98,9 +133,8 @@ export function page(found: Read, signoff: string | undefined, now: Date): strin
     ['Measure', 'Shipru', 'Praxis'],
     [
       { cells: ['Ended, and the share finished without help', ofTool(a, 'without help'), ofTool(b, 'landed')] },
-      { cells: ['Minutes in each step', missingNote, missingNote] },
-      { cells: ['Of those, minutes of the models', missingNote, 'not recorded by Praxis'] },
-      { cells: ['Failures by step and cause', missingNote, missingNote] },
+      { cells: ["Minutes in each step, and the models' part", a?.steps ?? missingNote, missingNote] },
+      { cells: ['Failures, and whose', a?.failures ?? missingNote, missingNote] },
       {
         cells: [
           'Drafts, tries and our own faults',
@@ -117,22 +151,30 @@ export function page(found: Read, signoff: string | undefined, now: Date): strin
           missingNote,
         ],
       },
-      { cells: ['Lines of the checklist built, a setting, missing, left out', missingNote, '–'] },
       ...(b?.strange ? [{ cells: ['Praxis outcomes this page does not know', '–', String(b.strange)] as Cell[] }] : []),
     ],
     'No measure.',
   );
   const issues = table(
-    ['Tool', 'Issue', 'How it ended', 'Started'],
+    ['Tool', 'Issue', 'How it ended', 'Pull request', 'Started'],
     [...(a?.rows ?? []), ...(b?.rows ?? [])]
       .sort((x, y) => y.at.localeCompare(x.at))
-      .map((row) => ({ cells: [row.tool, issue(row.item), row.how, row.at ? clock(new Date(row.at)) : '–'] })),
+      .map((row) => ({
+        cells: [
+          row.tool,
+          issue(row.item),
+          row.how,
+          row.pull ? { text: 'pull request', href: row.pull } : '–',
+          row.at ? clock(new Date(row.at)) : '–',
+        ],
+      })),
     'Neither record lists an issue.',
   );
-  const sign =
-    signoff && /^https:\/\//.test(signoff)
-      ? `<p>The test owner's agreement and verdict: <a href="${html(signoff)}">recorded here</a>.</p>`
-      : '<p>Where the sign-off is recorded is not set.</p>';
+  const link = (url: string | undefined, words: string): string =>
+    url && /^https:\/\//.test(url)
+      ? `<p>${html(words)}: <a href="${html(url)}">open it</a>.</p>`
+      : `<p>${html(words)}: where it is kept is not set.</p>`;
+  const sign = `${link(links.signoff, "The test owner's agreement and verdict")}${link(links.checklist, 'What Praxis does and whether Shipru has it, line by line')}`;
   return [
     top(said, 'plain', numbers, { problems: [found.problem, p.problem, s.problem] }),
     sign,
