@@ -223,24 +223,33 @@ test('an open-faults table the alert load did not vouch for is never read as no 
   assert.doesNotMatch(marked.html, /<b>/);
 });
 
-test("Delivery never shows a current Praxis record's old days as this week's", async () => {
+test("no page gets a current Praxis record's old days, with or without an open stall", async () => {
   const { page: delivery } = await import('../src/delivery.ts');
-  const html = delivery(
-    {
-      issues: {
-        generated_utc: recent,
-        cadence_minutes: 60,
-        metrics: { open_count: 5, opened_last_24h: 0, closed_last_24h: 1, parked_last_24h: 0 },
+  const { builderState } = await import('../src/praxis.ts');
+  const stall = { table: 'alert', alert: 'praxis-stalled', message: 'Praxis: praxis-stalled: stall_minutes is 240' };
+  for (const extra of [[], [stall]]) {
+    const praxis = {
+      generated_utc: recent,
+      cadence_minutes: 30,
+      rows: [{ table: 'day', day: '2026-12-10', landed: 40, last20_first_attempt_pct: 90 }, ...extra],
+    };
+    const state = builderState({ praxis, shipru: {} }, now);
+    assert.deepEqual(state.days, []);
+    assert.equal(state.landed, undefined);
+    assert.match(state.why ?? '', /figures are old/);
+    const html = delivery(
+      {
+        issues: {
+          generated_utc: recent,
+          cadence_minutes: 60,
+          metrics: { open_count: 5, opened_last_24h: 0, closed_last_24h: 1, parked_last_24h: 0 },
+        },
+        praxis,
+        lines: [],
       },
-      praxis: {
-        generated_utc: recent,
-        cadence_minutes: 30,
-        rows: [{ table: 'day', day: '2026-12-10', landed: 40, last20_first_attempt_pct: 90 }],
-      },
-      lines: [],
-    },
-    now,
-  );
-  assert.notEqual(tone(html), GOOD);
-  assert.doesNotMatch(html, /40 items landed in 7 days/);
+      now,
+    );
+    assert.notEqual(tone(html), GOOD);
+    assert.doesNotMatch(html, /40 items landed in 7 days/);
+  }
 });

@@ -41,9 +41,9 @@ const issueLink = (row: Json): Cell => {
 export function page(found: Read, now: Date): string {
   // An old scan or Praxis record is shown as not known, never as the last good numbers.
   const issues = fresh(found.issues, now, DAILY_MAX_MS, 'issue scan', { metrics: 'object' });
-  // Praxis's days as Praxis judges them (one home): finished days only, and none at all when the newest is old.
+  // Praxis's days as Praxis judges them (one home): finished, current days only, none when they are old or unknown.
   const state = builderState({ praxis: found.praxis, shipru: {} }, now);
-  const praxisProblem = state.tone === 'unknown' ? state.why : undefined;
+  const praxisProblem = state.days.length ? undefined : (state.why ?? 'Praxis has no finished day');
   const metrics = object(issues.value.metrics);
   const open = num(metrics.open_count);
   const opened = num(metrics.opened_last_24h);
@@ -52,7 +52,7 @@ export function page(found: Read, now: Date): string {
   const net =
     opened !== undefined && closed !== undefined && parked !== undefined ? opened - closed - parked : undefined;
   const median = num(metrics.median_age_days);
-  const days = praxisProblem ? [] : state.days;
+  const days = state.days;
   const landedWeek = days.slice(-7).reduce((sum, row) => sum + (num(row.landed) ?? 0), 0);
   const landedBefore = days.slice(-14, -7).reduce((sum, row) => sum + (num(row.landed) ?? 0), 0);
   const firstTry = num(days.at(-1)?.last20_first_attempt_pct);

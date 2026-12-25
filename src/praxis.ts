@@ -67,53 +67,53 @@ export function builderState(found: Read, now: Date) {
   const undated = all.length - dated.length;
   const days = dated.filter((row) => closes(text(row.day)) <= now.getTime());
   const running = dated.find((row) => closes(text(row.day)) > now.getTime());
-  const today = days.at(-1) ?? {};
-  // The newest finished day is old when the day after it has closed too, or it is not a date.
-  const next = text(today.day)
-    ? new Date(Date.parse(`${text(today.day)}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10)
+  const newest = days.at(-1) ?? {};
+  // The newest finished day is old when the day after it has closed too.
+  const next = text(newest.day)
+    ? new Date(Date.parse(`${text(newest.day)}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10)
     : '';
   const behind = days.length > 0 && closes(next) <= now.getTime();
   const alerts = rows(read.value, 'alert');
   const stall = alerts.find((row) => text(row.alert).endsWith('praxis-stalled'));
   const hours = Math.round((num(Number(text(stall?.message).match(/stall_minutes is (\d+)/)?.[1])) ?? 0) / 60);
   const problem = found.problem ?? read.problem;
-  const landed = num(today.landed);
   const stalled = stall
     ? `Praxis is stalled: work is ready and nothing has landed for ${hours ? `${hours} h` : 'over 3 h'}`
     : undefined;
-  // Not known outranks the floor: an old or unreadable day says nothing about now, low or not.
-  const why =
-    stalled ??
+  // Why the days can't be used as now's, if they can't: the record is unreadable or old, a day row is not a date, or
+  // the newest finished day is past. This is judged apart from a stall, so a stall never lets old days through.
+  const old =
     problem ??
     (undated
       ? `${undated} of Praxis's day rows ${undated === 1 ? 'is' : 'are'} not a date, so its days are not known`
-      : landed === undefined
-        ? 'Praxis has no finished day with a landed count'
-        : behind
-          ? `Praxis's figures are old: its last finished day is ${text(today.day)}`
-          : landed < LANDED_FLOOR
-            ? `Praxis landed ${landed} items on ${text(today.day)}, below its floor of ${LANDED_FLOOR}`
-            : undefined);
-  const tone: Tone = stalled
-    ? 'bad'
-    : problem || undated || landed === undefined || behind
-      ? 'unknown'
-      : landed < LANDED_FLOOR
-        ? 'bad'
-        : 'good';
+      : behind
+        ? `Praxis's figures are old: its last finished day is ${text(newest.day)}`
+        : undefined);
+  // Old days are never handed out: every page that shows Praxis's days, counts or sums gets none.
+  const current = old ? [] : days;
+  const today = current.at(-1) ?? {};
+  const landed = num(today.landed);
+  const floor =
+    old === undefined && landed === undefined
+      ? 'Praxis has no finished day with a landed count'
+      : landed !== undefined && landed < LANDED_FLOOR
+        ? `Praxis landed ${landed} items on ${text(today.day)}, below its floor of ${LANDED_FLOOR}`
+        : undefined;
+  // An open stall is the first thing a reader must see; not known still outranks the floor.
+  const why = [stalled, old].filter(Boolean).join('; ') || floor || undefined;
+  const tone: Tone = stalled ? 'bad' : old || landed === undefined ? 'unknown' : landed < LANDED_FLOOR ? 'bad' : 'good';
   return {
     problem,
     tone,
     why,
     record: read.value,
-    days,
+    days: current,
     today,
     day: text(today.day),
     landed,
     behind,
     running: running === undefined ? undefined : { day: text(running.day), landed: num(running.landed) },
     alerts,
-    // An open stall alert is the first thing a reader must see.
     stalled,
   };
 }
