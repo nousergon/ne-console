@@ -6,13 +6,14 @@
 import { asks } from './actions.ts';
 import { pct, type Tile, type Tone, top, usd } from './blocks.ts';
 import { type Read as Costs, LEDGER_MAX_MS } from './costs.ts';
-import { lastDay, type Read as Trading } from './crucible.ts';
+import { lastDay, type Read as Trading, todayBook } from './crucible.ts';
 import type { Line } from './now.ts';
 import { table as running } from './now.ts';
 import { html } from './page.ts';
-import { builderState, type Read as Praxis } from './praxis.ts';
+import { builderState, PRAXIS_MAX_MS, type Read as Praxis } from './praxis.ts';
 import { count, products } from './products.ts';
 import { fresh, list, num, problem, type Record_, text } from './record.ts';
+import { type Meters, tile as usageTile } from './usage.ts';
 
 /** Until the asks in the old tracker move (by 12-30, before its archive), they are not listed here. */
 const OLD_ASKS_MOVE = new Date('2027-01-01T00:00:00Z');
@@ -26,6 +27,7 @@ export type Parts = {
   trading: Trading;
   costs: Costs;
   praxis: Praxis;
+  usage: Meters;
 };
 
 /** The page as HTML. */
@@ -87,6 +89,17 @@ export function page(parts: Parts, now: Date): string {
       : unmet || asksUnknown || partsUnknown || unknown || spendUnknown || tradingUnknown || builder.tone === 'unknown'
         ? 'unknown'
         : 'good';
+  // Shipru's issues that landed in the last day, from its own record while it is current.
+  const shipru = fresh(parts.praxis.shipru, now, PRAXIS_MAX_MS, 'Shipru record', { rows: 'list' });
+  const shipruLanded = shipru.problem
+    ? undefined
+    : list(shipru.value.rows).filter(
+        (row) =>
+          row.table === 'issue' &&
+          text(row.stage) === 'landed' &&
+          now.getTime() - Date.parse(text(row.ended)) <= 86_400_000,
+      ).length;
+  const usage = usageTile(parts.usage, now);
   const numbers: Tile[] = [
     {
       label: 'Last trading day',
@@ -112,7 +125,7 @@ export function page(parts: Parts, now: Date): string {
       value: builder.landed === undefined ? '–' : String(builder.landed),
       note:
         builder.why ??
-        `on ${builder.day || 'the last finished day'}${builder.running?.landed !== undefined ? `; ${builder.running.landed} so far today, closes 7 PM PT` : ''}`,
+        `on ${builder.day || 'the last finished day'}${builder.running?.landed !== undefined ? `; ${builder.running.landed} so far today, closes 7 PM PT` : ''}; Shipru ${shipruLanded === undefined ? 'not known' : `${shipruLanded} in the last 24 h`}`,
       tone: builder.tone === 'good' ? 'plain' : builder.tone,
     },
     {
@@ -121,10 +134,12 @@ export function page(parts: Parts, now: Date): string {
       note: partsUnknown ? 'the components could not be read' : `${unknown} more can't be told yet`,
       tone: partsUnknown || (!broken && unknown) ? 'unknown' : broken ? 'bad' : 'good',
     },
+    todayBook(parts.trading, now),
+    usage,
   ];
   const part = (title: string, body: string): string => `<h2>${html(title)}</h2>${body}`;
   return [
-    top(`${said.join('; ')}.`, tone, numbers),
+    top(`${said.join('; ')}.`, tone, numbers, { problems: usage.problems }),
     part('Waiting on you', asks(parts.waiting, now) + (now < OLD_ASKS_MOVE ? OLD_ASKS_NOTE : '')),
     part('Working now', running(parts.lines, now)),
     part('Each page', products(parts.components, now)),

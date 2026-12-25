@@ -14,6 +14,7 @@ test('home never says nothing waits or nothing is broken when its records could 
       trading: { reconciliations: [], champions: [], problems: [] } as never,
       costs: { ledger: {}, minutes: {}, problem: 'unread' },
       praxis: { praxis: {}, shipru: {}, problem: 'unread' },
+      usage: [],
     },
     now,
   );
@@ -38,6 +39,7 @@ test('home does not say no component needs someone while one cannot be told', ()
       trading: { reconciliations: [], champions: [], problems: [] } as never,
       costs: { ledger: {}, minutes: {}, problem: 'unread' },
       praxis: { praxis: {}, shipru: {}, problem: 'unread' },
+      usage: [],
     },
     now,
   );
@@ -72,10 +74,38 @@ test('a stalled Praxis leads the first line of Home and of the Praxis page', asy
       trading: { reconciliations: [], champions: [], problems: [] } as never,
       costs: { ledger: {}, minutes: {}, problem: 'unread' },
       praxis: builder,
+      usage: [],
     },
     now,
   );
   const first = (body: string) => /<p class="verdict"[^>]*>([^<]*)/.exec(body)?.[1] ?? '';
   assert.match(first(html), /^Praxis is stalled/);
   assert.match(first(praxisPage(builder, '', now)), /^Praxis is stalled/);
+});
+
+test('a model limit is never shown from an old or stale meter, and never reads green', async () => {
+  const { tile } = await import('../src/usage.ts');
+  const meter = (observed: Date, stale: boolean) => ({
+    meter: { observed_at: observed.toISOString(), stale },
+    weekly: { used_percent: 65, resets_at: '2026-12-28T04:00:00Z' },
+  });
+  const good = tile([{ name: 'Claude', found: meter(now, false) }], now);
+  assert.equal(good.value, 'Claude 65%');
+  assert.equal(good.tone, 'plain');
+  for (const found of [meter(new Date(now.getTime() - 3 * 3_600_000), false), meter(now, true), {}]) {
+    const one = tile([{ name: 'Claude', found }], now);
+    assert.equal(one.value, 'Claude –');
+    assert.equal(one.tone, 'unknown');
+  }
+});
+
+test('a weekday with no order book for today is never shown as in', async () => {
+  const { todayBook } = await import('../src/crucible.ts');
+  const found = (session: string) =>
+    ({ book: { session_date: session }, reconciliations: [], champions: [], problems: [] }) as never;
+  const wednesday = new Date('2026-12-23T16:00:00Z');
+  assert.equal(todayBook(found('2026-12-23'), wednesday).tone, 'good');
+  assert.equal(todayBook(found('2026-12-22'), wednesday).tone, 'unknown');
+  assert.equal(todayBook(found('2026-12-22'), new Date('2026-12-23T13:00:00Z')).value, 'not yet');
+  assert.equal(todayBook(found('2026-12-24'), new Date('2026-12-26T16:00:00Z')).tone, 'plain');
 });

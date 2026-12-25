@@ -21,6 +21,7 @@ import { record } from './record.ts';
 import { page as router, read as routes } from './router.ts';
 import { bucket, type S3 } from './s3.ts';
 import { text } from './text.ts';
+import { meters } from './usage.ts';
 
 export type Log = (event: string, fields?: Record<string, unknown>) => void;
 /** The path the console is served under on its host, such as `/next`; empty at the root. */
@@ -52,13 +53,14 @@ function recent<T>(records: Records, name: string, at: Date, read: () => Promise
 /** The pages: each reads its records in S3, never the database. */
 const OWN: Record<string, (records: Records, at: Date, log: Log) => Promise<string>> = {
   home: async (records, at, log) => {
-    const [running, waiting, parts, trades, spend, built] = await Promise.all([
+    const [running, waiting, parts, trades, spend, built, usage] = await Promise.all([
       recent(records, 'now', at, () => read(records.s3, records.sources, at)),
       recent(records, 'asks', at, () => record(records.s3, records.asks, 'list of asks')),
       recent(records, 'components', at, () => record(records.s3, records.components, 'table of components')),
       recent(records, 'crucible', at, () => trading(records.s3, records.trading)),
       recent(records, 'costs', at, () => ledger(records.s3)),
       recent(records, 'praxis', at, () => builder(records.s3, records.sources.shipru)),
+      recent(records, 'usage', at, () => meters(records.s3)),
     ]);
     const lines = judge(running, at);
     log('home', {
@@ -67,7 +69,7 @@ const OWN: Record<string, (records: Records, at: Date, log: Log) => Promise<stri
       lines: lines.length,
       unknown: lines.filter((line) => line.state === 'Unknown').length,
     });
-    return home({ waiting, lines, components: parts, trading: trades, costs: spend, praxis: built }, at);
+    return home({ waiting, lines, components: parts, trading: trades, costs: spend, praxis: built, usage }, at);
   },
   data: async (records, at, log) => {
     const [found, parts] = await Promise.all([

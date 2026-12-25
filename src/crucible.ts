@@ -197,6 +197,58 @@ export function lastDay(found: Read, now: Date) {
   };
 }
 
+/** New York's date and weekday at a moment, the market's own calendar day. */
+const NEW_YORK = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/New_York',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  weekday: 'short',
+  hour: '2-digit',
+  hourCycle: 'h23',
+});
+const newYork = (at: Date) => {
+  const part = (type: string) => NEW_YORK.formatToParts(at).find((one) => one.type === type)?.value ?? '';
+  return {
+    day: `${part('year')}-${part('month')}-${part('day')}`,
+    weekday: part('weekday'),
+    hour: Number(part('hour')),
+  };
+};
+/** Books have been written about 9:33 AM ET; from this New York hour on a weekday, a missing book for today is shown. */
+const BOOK_DUE_HOUR = 10;
+
+/**
+ * Whether today's order book is in: the newest book's own session day against New York's date. On a weekend there is
+ * no session. A weekday with no book is not known rather than failed: a market holiday reads the same, and this page
+ * keeps no holiday calendar.
+ */
+export function todayBook(found: Read, now: Date): Tile {
+  const ny = newYork(now);
+  const session = text(found.book?.session_date);
+  const label = "Today's order book";
+  if (session === ny.day)
+    return {
+      label,
+      value: 'in',
+      note: `for ${session}, built ${text(found.book?.built_at_et) || 'at an unknown time'}`,
+      tone: 'good',
+    };
+  if (ny.weekday === 'Sat' || ny.weekday === 'Sun')
+    return {
+      label,
+      value: 'no session',
+      note: `weekend; the newest book is for ${session || 'an unknown day'}`,
+      tone: 'plain',
+    };
+  return {
+    label,
+    value: ny.hour < BOOK_DUE_HOUR ? 'not yet' : 'not in',
+    note: `the newest book is for ${session || 'an unknown day'}${ny.hour < BOOK_DUE_HOUR ? '; books have come about 9:35 AM ET' : '; a market holiday also reads this way'}`,
+    tone: ny.hour < BOOK_DUE_HOUR ? 'plain' : 'unknown',
+  };
+}
+
 /** The page as HTML. `nameLimitPct` is the deployment's single-name limit, from its config; unset shows no limit. */
 export function page(found: Read, components: string, now: Date, nameLimitPct?: number): string {
   // An old performance record is not used: its returns read as not known.
