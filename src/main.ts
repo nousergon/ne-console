@@ -116,7 +116,11 @@ const OWN: Record<string, (records: Records, at: Date, log: Log) => Promise<stri
   compare: async (records, at, log) => {
     const found = await recent(records, 'praxis', at, () => builder(records.s3, records.sources.shipru));
     log('compare', { read: found.problem === undefined });
-    return compare(found, process.env.CONSOLE_COMPARE_SIGNOFF_URL, at);
+    return compare(
+      found,
+      { signoff: process.env.CONSOLE_COMPARE_SIGNOFF_URL, checklist: process.env.CONSOLE_COMPARE_CHECKLIST_URL },
+      at,
+    );
   },
   platform: async (records, at, log) => {
     const [found, parts] = await Promise.all([
