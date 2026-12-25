@@ -25,12 +25,12 @@ test('a track with no item in progress, or past its due date, is named and never
       plan: {
         generated_utc: at,
         rows: [
-          track('strategy#1', '2027-01-03'),
-          item('praxis#5', 'strategy#1', 'in progress', 1),
-          track('strategy#2', '2027-01-03'),
-          item('gen#7', 'strategy#2', 'not started', 1),
-          track('strategy#3', '2026-12-27'),
-          item('lib#9', 'strategy#3', 'in progress', 1),
+          track('plans#1', '2027-01-03'),
+          item('praxis#5', 'plans#1', 'in progress', 1),
+          track('plans#2', '2027-01-03'),
+          item('gen#7', 'plans#2', 'not started', 1),
+          track('plans#3', '2026-12-27'),
+          item('lib#9', 'plans#3', 'in progress', 1),
         ],
       },
     },
@@ -50,7 +50,7 @@ test('an empty plan, or a ledger that does not balance, never reads as every tra
   const unbalanced = page(
     {
       ledger: { ...ledger, status: 'attention', summary: 'does not balance: praxis#5' },
-      plan: { generated_utc: at, rows: [track('strategy#1', ''), item('praxis#5', 'strategy#1', 'in progress', 1)] },
+      plan: { generated_utc: at, rows: [track('plans#1', ''), item('praxis#5', 'plans#1', 'in progress', 1)] },
     },
     now,
   );
@@ -65,10 +65,10 @@ test('a dropped item neither counts as planned nor as done', () => {
       plan: {
         generated_utc: at,
         rows: [
-          track('strategy#1', ''),
-          item('a#1', 'strategy#1', 'done', 1),
-          item('a#2', 'strategy#1', 'dropped', 2),
-          item('a#3', 'strategy#1', 'in progress', 3),
+          track('plans#1', ''),
+          item('a#1', 'plans#1', 'done', 1),
+          item('a#2', 'plans#1', 'dropped', 2),
+          item('a#3', 'plans#1', 'in progress', 3),
         ],
       },
     },
