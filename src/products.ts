@@ -42,8 +42,10 @@ export function products(found: Record_, now: Date): string {
   const counted = count(found);
   const pages = MENU.items.filter((item) => item.slug !== 'home');
   const stray = counted.filter((line) => !pages.some((item) => item.title === line.product));
+  // Until the product map names pages, no page has a row of its own: then only the gathered row is shown.
+  const anyMapped = pages.some((item) => counted.some((line) => line.product === item.title));
   const lines: { name: string; line: Count | undefined }[] = [
-    ...pages.map((item) => ({
+    ...(anyMapped ? pages : []).map((item) => ({
       name: `<a href="${html(item.slug)}">${html(item.title)}</a>`,
       line: counted.find((line) => line.product === item.title),
     })),
@@ -65,10 +67,13 @@ export function products(found: Record_, now: Date): string {
     .map(({ name, line }) => {
       if (line === undefined)
         return `<tr><td style="background:#f3f4f6">${name}</td><td colspan="4">No component is mapped to this page yet.</td></tr>`;
-      const named = [...line.bad, ...line.unknown];
-      const rest = named.length > NAMED ? ` and ${named.length - NAMED} more` : '';
+      // Every component that needs someone is named; only those that can't be told are cut short.
+      const shown = line.unknown.slice(0, NAMED);
+      const named = [...line.bad, ...shown];
+      const rest =
+        line.unknown.length > shown.length ? ` and ${line.unknown.length - shown.length} more not known` : '';
       const colour = line.bad.length ? '#fdd8d8' : line.unknown.length ? '#fde9c8' : '#d7f5dd';
-      return `<tr><td style="background:${colour}">${name}</td><td>${line.ok}</td><td>${line.bad.length}</td><td>${line.unknown.length}</td><td>${html(named.slice(0, NAMED).join(', ') + rest)}</td></tr>`;
+      return `<tr><td style="background:${colour}">${name}</td><td>${line.ok}</td><td>${line.bad.length}</td><td>${line.unknown.length}</td><td>${html(named.join(', ') + rest)}</td></tr>`;
     })
     .join('');
   return `${head(found, now, WHAT)}<table><thead><tr><th>Page</th><th>OK</th><th>Needs someone</th><th>Not known</th><th>Which</th></tr></thead><tbody>${rows}</tbody></table>`;

@@ -231,14 +231,24 @@ const COLOR: Record<State, string> = {
 };
 
 /** The table the page shows and replaces once a minute. Every value is escaped: records come from other programs. */
+/** A run silent this long is not working now. */
+const SILENT_MS = 24 * 3_600_000;
+
 export function table(found: Line[], now: Date): string {
   const minutes = (since?: Date): string =>
     since ? `${Math.max(0, Math.round((now.getTime() - since.getTime()) / 60_000))} min` : '';
+  // A run with no word for over a day is not working now: it has no ending record (a Praxis fix), so it gets one line.
+  const silent = found.filter((line) => line.since && now.getTime() - line.since.getTime() > SILENT_MS);
   const rows = found
+    .filter((line) => !silent.includes(line))
     .map(
       (line) =>
         `<tr><td>${html(line.runner)}</td><td style="background:${COLOR[line.state]}">${html(line.state)}</td><td>${html(line.item ?? '')}</td><td>${html(line.model ?? '')}</td><td>${html(line.step ?? '')}</td><td>${html(line.since ? clock(line.since) : '')}</td><td>${minutes(line.since)}</td><td>${html(line.note ?? '')}</td></tr>`,
     )
     .join('');
-  return `<p class="as-of">Read ${html(clock(now))}</p><table><thead><tr><th>Runner</th><th>State</th><th>Item</th><th>Model</th><th>Step</th><th>Since</th><th>For</th><th>Note</th></tr></thead><tbody>${rows}</tbody></table>`;
+  return `<p class="as-of">Read ${html(clock(now))}</p><table><thead><tr><th>Runner</th><th>State</th><th>Item</th><th>Model</th><th>Step</th><th>Since</th><th>For</th><th>Note</th></tr></thead><tbody>${rows}</tbody></table>${
+    silent.length
+      ? `<p class="note">${silent.length} old run${silent.length === 1 ? ' has' : 's have'} had no word for over a day and no ending record, so ${silent.length === 1 ? 'it is' : 'they are'} not shown as working: ${html(silent.map((line) => line.item ?? line.runner).join(', '))}.</p>`
+      : ''
+  }`;
 }

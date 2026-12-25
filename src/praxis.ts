@@ -2,10 +2,10 @@
  * Praxis, with Shipru beside it: how much work landed, at what cost, and what stops more landing. Reads Praxis's
  * day record (its rows: one per day, model family, meter, recent run and open alert) and Shipru's.
  */
-import { type Cell, dayAge, type Tile, type Tone, table, top, usd, verdict } from './blocks.ts';
+import { type Cell, type Tile, type Tone, table, top, usd, verdict } from './blocks.ts';
 import { line } from './chart.ts';
 import { html } from './page.ts';
-import { dayBehind, fresh, type Json, list, num, object, text } from './record.ts';
+import { fresh, type Json, list, num, object, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 /** Praxis's day record. */
@@ -40,6 +40,19 @@ const share = (part: number | undefined, whole: number | undefined): string =>
   part !== undefined && whole ? `${Math.round((100 * part) / whole)}%` : '–';
 
 /**
+ * When Praxis's day `day` (YYYY-MM-DD) closes: its sweep day runs from 7 PM Pacific on that date to 7 PM Pacific the
+ * next, so a day is labelled by the evening it starts. NaN for a value that is not a date.
+ */
+export function closes(day: string): number {
+  const start = Date.parse(`${day}T00:00:00Z`);
+  if (Number.isNaN(start)) return Number.NaN;
+  // 7 PM Pacific the next day is 02:00 or 03:00 UTC the day after, by daylight time; take the one Pacific calls 19:00.
+  const hour = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', hourCycle: 'h23' });
+  const at = [2, 3].map((h) => start + (2 * 24 + h) * 3_600_000).find((t) => hour.format(new Date(t)) === '19');
+  return at ?? start + (2 * 24 + 3) * 3_600_000;
+}
+
+/**
  * Praxis as Praxis and Home both read it: its newest day, what landed on it, and whether it is stalled. One home, so
  * the two pages give the same day and the same number.
  */
@@ -47,9 +60,15 @@ export function builderState(found: Read, now: Date) {
   // An old record is not used: its numbers read as not known, with the reason shown.
   const read = fresh(found.praxis, now, PRAXIS_MAX_MS, 'Praxis record', { rows: 'list' });
   const all = rows(read.value, 'day').sort((a, b) => text(a.day).localeCompare(text(b.day)));
-  // Today's row is a day still running: the floor is a whole day's, so the newest finished day is judged.
-  const days = all.filter((row) => text(row.day) < now.toISOString().slice(0, 10));
+  // The day still running is not judged against a whole day's floor: the newest finished day is.
+  const days = all.filter((row) => closes(text(row.day)) <= now.getTime());
+  const running = all.find((row) => !(closes(text(row.day)) <= now.getTime()));
   const today = days.at(-1) ?? {};
+  // The newest finished day is old when the day after it has closed too, or it is not a date.
+  const next = text(today.day)
+    ? new Date(Date.parse(`${text(today.day)}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10)
+    : '';
+  const behind = days.length > 0 && (Number.isNaN(closes(text(today.day))) || closes(next) <= now.getTime());
   const alerts = rows(read.value, 'alert');
   const stall = alerts.find((row) => text(row.alert).endsWith('praxis-stalled'));
   const hours = Math.round((num(Number(text(stall?.message).match(/stall_minutes is (\d+)/)?.[1])) ?? 0) / 60);
@@ -60,6 +79,8 @@ export function builderState(found: Read, now: Date) {
     today,
     day: text(today.day),
     landed: num(today.landed),
+    behind,
+    running: running === undefined ? undefined : { day: text(running.day), landed: num(running.landed) },
     alerts,
     // An open stall alert is the first thing a reader must see.
     stalled: stall
@@ -89,11 +110,9 @@ export function page(found: Read, components: string, now: Date): string {
   const shipruRead = fresh(found.shipru, now, PRAXIS_MAX_MS, 'Shipru record', { rows: 'list' });
   const builder = state.record;
   const other = shipruRead.value;
-  const { days, today, landed, alerts, stalled } = state;
+  const { days, today, landed, alerts, stalled, behind, running } = state;
   const weekAgo = days.at(-8);
   const week = days.slice(-7).reduce((sum, row) => sum + (num(row.landed) ?? 0), 0);
-  // A newest day that is missing, not a date or old says nothing about now (record.ts dayBehind).
-  const behind = landed !== undefined && dayBehind(text(today.day), now);
   const tone: Tone =
     stalled || (landed !== undefined && landed < LANDED_FLOOR)
       ? 'bad'
@@ -101,7 +120,7 @@ export function page(found: Read, components: string, now: Date): string {
         ? 'unknown'
         : 'good';
   const spent = num(today.cost_usd);
-  const said = `${stalled ? `${stalled}. ` : ''}${text(today.day) ? `Figures for ${dayAge(text(today.day), now)}` : 'Today'}: ${landed ?? 'an unknown number of'} items landed (floor ${LANDED_FLOOR}), ${num(today.last20_final_pct) ?? '–'}% of the last 20 finished items landed; ${praxisRead.problem ? 'open alerts not known' : alerts.length ? `${alerts.length} alert${alerts.length === 1 ? '' : 's'} open` : 'no alert open'}.`;
+  const said = `${stalled ? `${stalled}. ` : ''}${text(today.day) ? `Last finished day (${text(today.day)})` : 'Last finished day'}: ${landed ?? 'an unknown number of'} items landed (floor ${LANDED_FLOOR})${running?.landed !== undefined ? `, ${running.landed} so far today (closes 7 PM PT)` : ''}; ${num(today.last20_final_pct) ?? '–'}% of the last 20 finished items landed; ${praxisRead.problem ? 'open alerts not known' : alerts.length ? `${alerts.length} alert${alerts.length === 1 ? '' : 's'} open` : 'no alert open'}.`;
   const before = num(weekAgo?.landed);
   const change = landed !== undefined && before !== undefined ? landed - before : undefined;
   const numbers: Tile[] = [
@@ -112,9 +131,9 @@ export function page(found: Read, components: string, now: Date): string {
       tone: landed === undefined ? 'unknown' : landed < LANDED_FLOOR ? 'bad' : 'good',
     },
     {
-      label: 'Last 20 finished that landed',
+      label: 'Of the last 20 finished items, landed',
       value: `${num(today.last20_final_pct) ?? '–'}%`,
-      note: `${num(today.last20_first_attempt_pct) ?? '–'}% on the first try`,
+      note: `of those 20, ${num(today.last20_first_attempt_pct) ?? '–'}% passed review the first time`,
     },
     {
       label: 'Cost per landed item',
@@ -127,7 +146,7 @@ export function page(found: Read, components: string, now: Date): string {
         num(today.claim_to_landing_p50_s) === undefined
           ? '–'
           : `${Math.round((num(today.claim_to_landing_p50_s) ?? 0) / 60)} min`,
-      note: `${num(today.claims) ?? '–'} claims, ${num(today.needs_fix) ?? '–'} sent back`,
+      note: `that day: ${num(today.claims) ?? '–'} items started, ${num(today.needs_fix) ?? '–'} sent back for a fix`,
     },
     {
       label: 'Waiting on a person',

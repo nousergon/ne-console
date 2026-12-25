@@ -4,7 +4,7 @@
  * this one only puts them in order and sums them up.
  */
 import { asks } from './actions.ts';
-import { dayAge, pct, type Tile, type Tone, top, usd } from './blocks.ts';
+import { pct, type Tile, type Tone, top, usd } from './blocks.ts';
 import { type Read as Costs, LEDGER_MAX_MS } from './costs.ts';
 import { lastDay, type Read as Trading } from './crucible.ts';
 import type { Line } from './now.ts';
@@ -111,7 +111,10 @@ export function page(parts: Parts, now: Date): string {
     {
       label: 'Landed by Praxis',
       value: builder.landed === undefined ? '–' : String(builder.landed),
-      note: praxisStale ?? builder.stalled ?? `items Praxis landed: figures for ${dayAge(builder.day, now)}`,
+      note:
+        praxisStale ??
+        builder.stalled ??
+        `on ${builder.day || 'the last finished day'}${builder.running?.landed !== undefined ? `; ${builder.running.landed} so far today, closes 7 PM PT` : ''}`,
       tone: builder.stalled ? 'bad' : builder.landed === undefined ? 'unknown' : 'plain',
     },
     {
