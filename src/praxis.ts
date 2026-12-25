@@ -47,10 +47,12 @@ export function page(found: Read, components: string, now: Date): string {
   const builder = praxisRead.value;
   const other = shipruRead.value;
   const days = rows(builder, 'day').sort((a, b) => text(a.day).localeCompare(text(b.day)));
-  const today = days.at(-1) ?? {};
-  const weekAgo = days.at(-8);
+  // Today's row is a day still running: the floor is a whole day's, so it judges the newest finished day.
+  const finished = days.filter((row) => text(row.day) < now.toISOString().slice(0, 10));
+  const today = finished.at(-1) ?? {};
+  const weekAgo = finished.at(-8);
   const landed = num(today.landed);
-  const week = days.slice(-7).reduce((sum, row) => sum + (num(row.landed) ?? 0), 0);
+  const week = finished.slice(-7).reduce((sum, row) => sum + (num(row.landed) ?? 0), 0);
   const alerts = rows(builder, 'alert');
   const tone: Tone =
     landed === undefined ? 'unknown' : landed < LANDED_FLOOR ? 'bad' : alerts.length ? 'unknown' : 'good';

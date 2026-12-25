@@ -3,7 +3,7 @@
  * doing against the market. Read from the records the trader and the performance tracker write to S3; nothing here
  * touches the database. Every block names its day, and a record that can't be read says so in place of its block.
  */
-import { heading, pct, type Tile, type Tone, table, tiles, usd, verdict } from './blocks.ts';
+import { heading, pct, type Tile, type Tone, table, tiles, usd, verdict, worst } from './blocks.ts';
 import { line } from './chart.ts';
 import { html } from './page.ts';
 import { type Json, num, object, stale, text } from './record.ts';
@@ -171,17 +171,29 @@ export function lastDay(found: Read, now: Date) {
     !oldDay(latest.trading_day, now) &&
     // Only a check of this very session counts: a later day's clean check says nothing about this one.
     text(latest.trading_day) === day;
+  const sent = num(session.n_orders);
+  const filled = num(session.n_filled);
+  const clean = checked && latest?.clean === true;
+  const trouble = problemsAt(found, now);
+  // Judged signal by signal (blocks.ts worst): a current check of this session that disagrees is bad whatever else
+  // is stale; a day with no orders and a clean check traded as planned.
+  const tone: Tone = worst(
+    sent === undefined || filled === undefined ? 'unknown' : filled === sent ? 'good' : 'bad',
+    !checked ? 'unknown' : clean ? 'good' : 'bad',
+    trouble.length ? 'unknown' : 'good',
+  );
   return {
     sessionRecord,
     bookRecord: current(found.book),
     session,
     day,
-    sent: num(session.n_orders),
-    filled: num(session.n_filled),
+    sent,
+    filled,
     latest,
     checked,
-    clean: checked && latest?.clean === true,
-    trouble: problemsAt(found, now),
+    clean,
+    trouble,
+    tone,
   };
 }
 
@@ -189,15 +201,13 @@ export function lastDay(found: Read, now: Date) {
 export function page(found: Read, components: string, now: Date, nameLimitPct?: number): string {
   // An old performance record is not used: its returns read as not known.
   const perf = found.perf && !stale(found.perf, now, TRADING_MAX_MS, 'performance record') ? found.perf : undefined;
-  const { sessionRecord, bookRecord, session, day, sent, filled, latest, checked, clean, trouble } = lastDay(
+  const { sessionRecord, bookRecord, session, day, sent, filled, latest, checked, clean, trouble, tone } = lastDay(
     found,
     now,
   );
   const inception = object(window(perf, 'inception').cells);
   const mine = num(object(inception.absolute).return_pct);
   const spy = num(object(inception.vs_spy).benchmark_pct);
-  const traded = sent !== undefined && filled !== undefined && sent > 0 && filled === sent;
-  const tone: Tone = trouble.length ? 'unknown' : traded && clean ? 'good' : 'bad';
   const said = [
     day ? `Trading day ${day}: ${filled ?? '?'} of ${sent ?? '?'} orders filled` : 'No trading session record',
     latest

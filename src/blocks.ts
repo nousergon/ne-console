@@ -6,6 +6,13 @@ import { html } from './page.ts';
 import { verdictOf } from './record.ts';
 
 export type Tone = 'good' | 'bad' | 'unknown' | 'plain';
+/**
+ * The page's tone from its signals: one bad signal makes it bad, whatever else is unknown; otherwise one unknown
+ * makes it unknown; only all good is good. Every page judges this way, so not knowing one thing never hides another
+ * that is known to be wrong.
+ */
+export const worst = (...tones: Tone[]): Tone =>
+  tones.includes('bad') ? 'bad' : tones.some((one) => one !== 'good' && one !== 'plain') ? 'unknown' : 'good';
 const TONE: Record<Tone, string> = { good: '#d7f5dd', bad: '#fdd8d8', unknown: '#fde9c8', plain: '#f3f4f6' };
 
 /** The page's first line: what a reader who stops here must know. */

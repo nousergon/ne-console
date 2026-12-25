@@ -12,7 +12,7 @@ import { table as running } from './now.ts';
 import { html } from './page.ts';
 import { PRAXIS_MAX_MS, type Read as Praxis } from './praxis.ts';
 import { count, products } from './products.ts';
-import { fresh, list, num, object, problem, type Record_, text } from './record.ts';
+import { fresh, list, num, problem, type Record_, text } from './record.ts';
 
 export type Parts = {
   waiting: Record_;
@@ -34,8 +34,8 @@ export function page(parts: Parts, now: Date): string {
   const broken = counted.reduce((sum, line) => sum + line.bad.length, 0);
   const unknown = counted.reduce((sum, line) => sum + line.unknown.length, 0);
   // The same records and the same rules as the Crucible, Costs and Praxis pages.
-  const { day, sent, filled, clean, trouble: tradingTrouble } = lastDay(parts.trading, now);
-  const tradedWell = tradingTrouble.length === 0 && sent !== undefined && sent > 0 && filled === sent && clean;
+  const { day, sent, filled, checked, clean, trouble: tradingTrouble, tone: tradingTone } = lastDay(parts.trading, now);
+  const tradedWell = tradingTone === 'good';
   const ledger = fresh(parts.costs.ledger, now, LEDGER_MAX_MS, 'cost ledger', { rows: 'list' });
   const praxis = fresh(parts.praxis.praxis, now, PRAXIS_MAX_MS, 'Praxis record', { summary: 'string' });
   const praxisStale = parts.praxis.problem ?? praxis.problem;
@@ -63,14 +63,16 @@ export function page(parts: Parts, now: Date): string {
           : 'no component needs someone',
     tradedWell
       ? 'trading ran and the books agree'
-      : tradingTrouble.length
-        ? 'the trading records are missing or old'
-        : 'trading needs a look',
+      : checked && !clean
+        ? `the books differ from the broker on ${day}`
+        : tradingTone === 'bad'
+          ? 'trading needs a look'
+          : 'the trading records are missing or old',
     spendUnknown ? 'spend is not known' : over ? 'spend is heading over budget' : 'spend is inside budget',
   ];
-  const tradingUnknown = tradingTrouble.length > 0;
+  const tradingUnknown = tradingTone === 'unknown';
   const tone: Tone =
-    broken || (!tradedWell && !tradingUnknown) || over
+    broken || tradingTone === 'bad' || over
       ? 'bad'
       : unmet || asksUnknown || partsUnknown || unknown || spendUnknown || tradingUnknown
         ? 'unknown'
@@ -82,7 +84,7 @@ export function page(parts: Parts, now: Date): string {
       note: tradingTrouble.length
         ? tradingTrouble.join(' ')
         : `${day}; books ${clean ? 'agree with' : 'differ from'} the broker`,
-      tone: tradingUnknown ? 'unknown' : tradedWell ? 'good' : 'bad',
+      tone: tradingTone,
     },
     {
       label: 'Spent this month, of the budget',

@@ -96,18 +96,31 @@ export function verdictOf(check: Json, now: Date): 'ok' | 'bad' | 'unknown' {
   return text(check.status) === 'ok' ? 'ok' : 'bad';
 }
 
+/**
+ * Whether a table and a verdict come from one run: the writer stores the rows, then that run's verdict, a moment
+ * later. Rows newer than the verdict (beyond clock rounding) belong to a run that has not judged itself yet; a verdict
+ * long after the rows judged other rows. Either way the verdict says nothing about these rows.
+ */
+export const SAME_RUN_MS = 5_000;
+export const sameRun = (rowsAt: unknown, ranAt: unknown): boolean => {
+  const after = Date.parse(text(ranAt)) - Date.parse(text(rowsAt));
+  return after >= -1_000 && after <= SAME_RUN_MS;
+};
+
 /** Read the check's verdict and rows under `prefix`, such as `ops/checks/open-asks/`. `what` names the table. */
 export async function record(s3: S3 | undefined, prefix: string | undefined, what: string): Promise<Record_> {
   if (s3 === undefined || !prefix) return { rows: [], unread: 'The page has no record store configured.' };
   const [verdict, listed] = await Promise.allSettled([s3.get(`${prefix}latest.json`), s3.get(`${prefix}rows.json`)]);
-  const rows = (json(listed) as { rows?: unknown } | undefined)?.rows;
+  const table = json(listed) as { rows?: unknown; generated_utc?: unknown } | undefined;
+  const rows = table?.rows;
   if (!Array.isArray(rows)) return { rows: [], unread: `The ${what} could not be read.` };
   const found: Record_ = {
     rows: rows.filter((row): row is Record<string, unknown> => typeof row === 'object' && row !== null),
   };
   const head = json(verdict);
   const fields = typeof head === 'object' && head !== null ? (head as Record<string, unknown>) : {};
-  found.status = text(fields.status);
+  // A verdict from another run says nothing about these rows: they are treated as not judged.
+  found.status = sameRun(table?.generated_utc, fields.ran_at) ? text(fields.status) : 'from another run';
   found.summary = text(fields.summary);
   const ranAt = time(fields.ran_at);
   const validUntil = time(fields.valid_until);

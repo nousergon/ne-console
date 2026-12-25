@@ -87,7 +87,10 @@ export function page(found: Read, components: string, now: Date): string {
   const day = text(latest.day);
   const weekBefore = day ? new Date(Date.parse(`${day}T00:00:00Z`) - 7 * 86_400_000).toISOString().slice(0, 10) : '';
   const weekAgo = day ? totals.find((row) => row.day === weekBefore) : undefined;
-  const detail = rows.filter((row) => day && row.day === day && row.model !== 'ALL' && row.category !== 'ALL');
+  // Only the per-source rows: a total across sources would count every call twice.
+  const detail = rows.filter(
+    (row) => day && row.day === day && row.model !== 'ALL' && row.category !== 'ALL' && row.source !== 'ALL',
+  );
   const programs = sum(detail, 'category');
   const models = sum(detail, 'model');
   const calls = num(latest.calls);

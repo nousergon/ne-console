@@ -2,8 +2,8 @@
  * Platform: is the box healthy and does an alert reach someone. Reads the host-units table, the disk record and the
  * box's own checks; never the host itself.
  */
-import { ago, checks as checkTable, type Tile, type Tone, table, tiles, verdict } from './blocks.ts';
-import { DAILY_MAX_MS, fresh, type Json, num, object, stale, text, verdictOf } from './record.ts';
+import { ago, checks as checkTable, type Tile, type Tone, table, tiles, verdict, worst } from './blocks.ts';
+import { DAILY_MAX_MS, fresh, type Json, num, object, sameRun, stale, text, verdictOf } from './record.ts';
 import type { S3 } from './s3.ts';
 
 export const UNITS = 'ops/checks/box-units/units.json';
@@ -14,8 +14,6 @@ export const CHECKS = ['box-units', 'box_disk', 'box_memory_headroom', 'box-size
 export const DISK_LIMIT_PCT = 85;
 const TOP = 8;
 const UNITS_MAX_MS = 45 * 60_000;
-/** The units table and its check's verdict are written by one run within this of each other. */
-const SAME_RUN_MS = 5_000;
 
 export type Read = {
   units: Json[];
@@ -58,10 +56,9 @@ export function page(found: Read, components: string, now: Date): string {
   // newer than the verdict are a later run that has not judged itself yet, and the verdict must have counted exactly
   // the rows on hand ("N units read"); otherwise the rows are not used.
   const scanCheck = found.checks.find((check) => check.id === 'box-units')?.found ?? {};
-  const after = Date.parse(text(scanCheck.ran_at)) - Date.parse(found.unitsAt ?? '');
   const counted = Number(/(\d+) units read/.exec(text(scanCheck.summary))?.[1]);
-  const sameRun = after >= 0 && after <= SAME_RUN_MS && counted === found.units.length;
-  const scan = sameRun ? verdictOf(scanCheck, now) : 'unknown';
+  const paired = sameRun(found.unitsAt, scanCheck.ran_at) && counted === found.units.length;
+  const scan = paired ? verdictOf(scanCheck, now) : 'unknown';
   const known = found.units.length > 0 && unitsStale === undefined && scan === 'ok';
   const units = known ? found.units : [];
   const failed = units.filter((row) => row.active_state === 'failed');
@@ -81,28 +78,40 @@ export function page(found: Read, components: string, now: Date): string {
   const badChecks = found.checks.filter((check) => verdictOf(check.found, now) !== 'ok');
   const delivery = verdictOf(found.checks.find((check) => check.id === 'alert-delivery')?.found ?? {}, now);
   const delivered = delivery === 'ok';
-  const tone: Tone =
-    known && (failed.length || delivery === 'bad' || (diskPct !== undefined && diskPct > DISK_LIMIT_PCT))
-      ? 'bad'
-      : !known || diskPct === undefined || delivery === 'unknown'
-        ? 'unknown'
-        : 'good';
-  const said = !known
-    ? (
-        unitsStale ??
-        (found.units.length === 0
-          ? 'The box cannot be seen: its units table could not be read.'
-          : 'The box cannot be fully seen: its units scan did not read every unit, so which units failed is not known.')
-      ).replace(/\.$/, '')
-    : [
-        failed.length ? `${failed.length} of ${found.units.length} units are in a failed state` : 'no unit failed',
-        diskPct === undefined ? 'disk use is not known' : `disk ${diskPct.toFixed(0)}% full`,
-        delivered
-          ? 'a test alert reached the log'
-          : delivery === 'unknown'
-            ? 'whether alerts reach anyone is not known'
-            : 'alerts may not reach anyone',
-      ].join('; ');
+  // Every signal is judged on its own, and every box check counts: one that is not ok is never hidden by another
+  // that can't be told.
+  const tone: Tone = worst(
+    !known ? 'unknown' : failed.length ? 'bad' : 'good',
+    diskPct === undefined ? 'unknown' : diskPct > DISK_LIMIT_PCT ? 'bad' : 'good',
+    ...found.checks.map((check): Tone => {
+      const said = verdictOf(check.found, now);
+      return said === 'ok' ? 'good' : said;
+    }),
+  );
+  const badNames = found.checks
+    .filter(
+      (check) => check.id !== 'alert-delivery' && check.id !== 'box-units' && verdictOf(check.found, now) === 'bad',
+    )
+    .map((check) => text(check.found.label) || check.id);
+  const said = [
+    !known
+      ? (
+          unitsStale ??
+          (found.units.length === 0
+            ? 'The box cannot be seen: its units table could not be read.'
+            : 'The box cannot be fully seen: its units scan did not read every unit, so which units failed is not known.')
+        ).replace(/\.$/, '')
+      : failed.length
+        ? `${failed.length} of ${found.units.length} units are in a failed state`
+        : 'no unit failed',
+    diskPct === undefined ? 'disk use is not known' : `disk ${diskPct.toFixed(0)}% full`,
+    delivered
+      ? 'a test alert reached the log'
+      : delivery === 'unknown'
+        ? 'whether alerts reach anyone is not known'
+        : 'alerts may not reach anyone',
+    ...(badNames.length ? [`not ok: ${badNames.join(', ')}`] : []),
+  ].join('; ');
   const numbers: Tile[] = [
     {
       label: 'Units failed',
