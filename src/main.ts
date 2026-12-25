@@ -127,6 +127,7 @@ const OWN: Record<string, (records: Records, at: Date, log: Log) => Promise<stri
     ]);
     log('compare', {
       read: found.problem === undefined,
+      shipru: Object.keys(found.shipru).length > 0,
       history: past.problem === undefined,
       issues: past.rows.length,
     });

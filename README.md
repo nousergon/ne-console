@@ -1,6 +1,6 @@
 # ne-console
 
-The operations console: one menu over eleven pages. Each page opens with a verdict in words, then a few numbers with their target and their change, charts, and what is wrong by name; the parts that are fine are counted. A small TypeScript shell builds every page from records in S3 that the checks and jobs publish. It reads nothing else and writes nothing.
+The operations console: one menu over twelve pages. Each page opens with a verdict in words, then a few numbers with their target and their change, charts, and what is wrong by name; the parts that are fine are counted. A small TypeScript shell builds every page from records in S3 that the checks and jobs publish. It reads nothing else and writes nothing.
 
 ## How a page gets its data
 

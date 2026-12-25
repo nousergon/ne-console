@@ -10,7 +10,18 @@ import { clock, fresh, type Json, list, num, object, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 /** Praxis outcomes that end a run, and those that do not yet; any other is counted as not known. */
-const PRAXIS_ENDS = new Set(['landed', 'needs_fix', 'failed', 'refused', 'abandoned']);
+const PRAXIS_ENDS = new Set([
+  'landed',
+  'needs_fix',
+  'failed',
+  'refused',
+  'abandoned',
+  'found_done',
+  'refiled',
+  'setup_hold',
+  'lease_lost',
+  'released',
+]);
 const PRAXIS_OPEN = new Set(['pending_merge', 'running', 'claimed', '']);
 /** Praxis's record holds only its newest runs. */
 const PRAXIS_KEPT = 60;
@@ -19,6 +30,8 @@ const PRAXIS_KEPT = 60;
 export const HISTORY = 'ops/checks/praxis-metrics/history.jsonl';
 /** Praxis's steps and failures are counted over the issues it moved in this window. */
 const WINDOW_MS = 7 * 86_400_000;
+/** Praxis rewrites its issue history once a sweep day (and after a restart), so a day and a margin is current. */
+export const HISTORY_MAX_MS = 26 * 3_600_000;
 /** Praxis's stages, by the Shipru step they match; time in a stage runs until the issue's next stage change. */
 const PRAXIS_STEPS: [string, string[]][] = [
   ['waiting', ['ready']],
@@ -75,7 +88,10 @@ export async function history(s3: S3 | undefined): Promise<History> {
     for (const line of body.split('\n')) {
       if (!line.trim()) continue;
       try {
-        rows.push(object(JSON.parse(line)));
+        const row = object(JSON.parse(line));
+        // A line without a history list says nothing this page can count, so it is counted as bad, not skipped.
+        if (Array.isArray(row.history)) rows.push(row);
+        else bad += 1;
       } catch {
         bad += 1;
       }
@@ -90,12 +106,14 @@ export async function history(s3: S3 | undefined): Promise<History> {
 }
 
 /**
- * Praxis's minutes in each step and its failures by whose, over the issues it moved in the last week. Not known when
- * the history is missing, old, or holds a line that is not JSON or a reason code this page does not sort.
+ * Praxis's minutes in each step and its failures by whose, over the last week. Minutes are summed only over issues
+ * whose whole history lies in the week and that are in no step now, so every step they entered has its end: an issue
+ * still in a step, or begun before the week, would add only part of its time and read as a smaller total. Not known
+ * when the history is missing, old, or holds a line this page cannot read.
  */
 export function praxisSteps(found: History, now: Date): { steps?: string; failures?: string; problem?: string } {
   if (found.problem) return { problem: found.problem };
-  if (!found.written || now.getTime() - found.written.getTime() > PRAXIS_MAX_MS)
+  if (!found.written || now.getTime() - found.written.getTime() > HISTORY_MAX_MS)
     return {
       problem: `Praxis's issue history is out of date: it was written ${found.written ? clock(found.written) : 'at an unknown time'}.`,
     };
@@ -103,7 +121,8 @@ export function praxisSteps(found: History, now: Date): { steps?: string; failur
   const since = now.getTime() - WINDOW_MS;
   const minutes = new Map<string, number>();
   const failed = new Map<string, number>();
-  const issues = new Set<string>();
+  let whole = 0;
+  let partial = 0;
   let unsorted = 0;
   let failures = 0;
   for (const row of found.rows) {
@@ -112,20 +131,31 @@ export function praxisSteps(found: History, now: Date): { steps?: string; failur
       .map((move) => ({ stage: text(move.stage), at: Date.parse(text(move.at)), reason: text(move.reason_code) }))
       .filter((move) => !Number.isNaN(move.at))
       .sort((x, y) => x.at - y.at);
-    moves.forEach((move, index) => {
-      if (move.at < since) return;
-      issues.add(`${text(row.repo)}#${String(row.issue)}`);
-      const next = moves[index + 1];
-      const step = PRAXIS_STEPS.find(([, stages]) => stages.includes(move.stage))?.[0];
-      if (step && next) minutes.set(step, (minutes.get(step) ?? 0) + (next.at - move.at) / 60_000);
-      if (move.stage !== 'needs_fix') return;
+    const timed = (stage: string): string | undefined => PRAXIS_STEPS.find(([, stages]) => stages.includes(stage))?.[0];
+    const first = moves[0];
+    const last = moves.at(-1);
+    if (first && last && last.at >= since) {
+      if (first.at >= since && timed(last.stage) === undefined) {
+        whole += 1;
+        moves.forEach((move, index) => {
+          const step = timed(move.stage);
+          const next = moves[index + 1];
+          if (step && next) minutes.set(step, (minutes.get(step) ?? 0) + (next.at - move.at) / 60_000);
+        });
+      } else partial += 1;
+    }
+    for (const move of moves) {
+      if (move.at < since || move.stage !== 'needs_fix') continue;
       failures += 1;
       const whose = WHOSE.find(([, codes]) => codes.has(move.reason))?.[0];
       if (whose) failed.set(whose, (failed.get(whose) ?? 0) + 1);
       else unsorted += 1;
-    });
+    }
   }
-  const steps = `${PRAXIS_STEPS.map(([step]) => `${step} ${Math.round(minutes.get(step) ?? 0)}`).join(', ')} min over ${issues.size} issues moved in 7 days`;
+  const left = partial ? `; ${partial} still in a step or begun earlier are left out` : '';
+  const steps = whole
+    ? `${PRAXIS_STEPS.map(([step]) => `${step} ${Math.round(minutes.get(step) ?? 0)}`).join(', ')} min over ${whole} issues begun and out of every step within 7 days${left}`
+    : `no issue began and left every step within 7 days${left}`;
   const named = WHOSE.map(([whose]) => `${whose} ${failed.get(whose) ?? 0}`).join(', ');
   return {
     steps,
