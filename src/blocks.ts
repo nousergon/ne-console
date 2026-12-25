@@ -12,7 +12,14 @@ export type Tone = 'good' | 'bad' | 'unknown' | 'plain';
  * that is known to be wrong.
  */
 export const worst = (...tones: Tone[]): Tone =>
-  tones.includes('bad') ? 'bad' : tones.some((one) => one !== 'good' && one !== 'plain') ? 'unknown' : 'good';
+  tones.includes('bad')
+    ? 'bad'
+    : tones.some((one) => one !== 'good' && one !== 'plain')
+      ? 'unknown'
+      : tones.includes('good')
+        ? 'good'
+        : // A page that judges nothing, only shows figures, is neither good nor wrong.
+          'plain';
 const TONE: Record<Tone, string> = { good: '#d7f5dd', bad: '#fdd8d8', unknown: '#fde9c8', plain: '#f3f4f6' };
 
 /** The page's first line: what a reader who stops here must know. */
@@ -42,7 +49,7 @@ export function top(
   const all = numbers.map(judged);
   const found = (more.problems ?? []).filter((line): line is string => line !== undefined);
   const items: Signal[] = [...all.map((tile): Signal => [tile.label, tile.tone ?? 'plain']), ...(more.signals ?? [])];
-  const final = worst(tone, ...items.map(([, one]) => one), found.length ? 'unknown' : 'good');
+  const final = worst(tone, ...items.map(([, one]) => one), found.length ? 'unknown' : 'plain');
   // Every item at the worst level is named, even if the words mention it: a mention need not say it is wrong.
   const named = (want: Tone) => [
     ...new Set(items.filter(([, one]) => one === want).map(([name]) => name.toLowerCase())),
