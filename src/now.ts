@@ -7,7 +7,7 @@ import { html } from './page.ts';
 import { clock } from './record.ts';
 import type { S3 } from './s3.ts';
 
-export type State = 'Working' | 'Idle' | 'Not responding' | 'Unknown';
+export type State = 'Working' | 'Stuck' | 'Idle' | 'Not responding' | 'Unknown';
 export type Line = {
   runner: string;
   state: State;
@@ -23,6 +23,13 @@ export type Sources = { praxisRuns?: string; shipru?: string };
 
 /** Praxis's lease: a run still working this long after its last record is stuck. */
 export const PRAXIS_LEASE_MS = 8_460_000;
+/**
+ * A Shipru issue that has not left its step for this long is stuck, not working: the same lease Praxis gives a run,
+ * since no Shipru step has a measured limit of its own yet.
+ */
+export const SHIPRU_STEP_MS = PRAXIS_LEASE_MS;
+/** A Shipru issue whose last tries all ended on the same trouble this many times is stuck, however recent. */
+export const SHIPRU_FAILED_TRIES = 3;
 /** Shipru writes every 5 minutes; three missed reports is not responding. */
 export const SHIPRU_LATE_MS = 15 * 60_000;
 const READS_AT_ONCE = 16;
@@ -169,6 +176,9 @@ type Row = {
   taken?: unknown;
   ended?: unknown;
   worker?: unknown;
+  trouble?: unknown;
+  tries?: unknown;
+  stage_minutes?: unknown;
 };
 
 /** Shipru: its 5-minute report. Late, or a worker sentence other than "ok", reads Not responding. */
@@ -190,17 +200,28 @@ export function shipru(found: NonNullable<Read['shipru']>, now: Date): Line[] {
   const issues = rows.filter((row) => row.table === 'issue');
   const working = issues
     .filter((row) => row.ended === null)
-    .map(
-      (row) =>
-        ({
-          runner: 'Shipru',
-          state: 'Working',
-          item: text(row.item),
-          model: text(row.writer),
-          step: text(row.stage),
-          since: time(row.taken),
-        }) satisfies Line,
-    );
+    .map((row) => {
+      // Stuck, not working: its tries keep ending on the same trouble, or it has not left its step within the lease.
+      const tries = typeof row.tries === 'number' ? row.tries : 0;
+      const stepMinutes = typeof row.stage_minutes === 'number' ? row.stage_minutes : undefined;
+      const failing = text(row.trouble) !== undefined && tries >= SHIPRU_FAILED_TRIES;
+      const still = stepMinutes !== undefined && stepMinutes * 60_000 > SHIPRU_STEP_MS;
+      const note = [
+        failing ? `${tries} tries in a row ended by ${text(row.trouble)}` : '',
+        still ? `in ${text(row.stage) ?? 'its step'} for ${stepMinutes} min` : '',
+      ]
+        .filter(Boolean)
+        .join('; ');
+      return {
+        runner: 'Shipru',
+        state: failing || still ? 'Stuck' : 'Working',
+        item: text(row.item),
+        model: text(row.writer),
+        step: text(row.stage),
+        since: time(row.taken),
+        ...(note ? { note } : {}),
+      } satisfies Line;
+    });
   if (working.length) return working;
   const last = issues
     .filter((row) => time(row.ended))
@@ -228,6 +249,7 @@ export async function lines(s3: S3 | undefined, sources: Sources, now: Date): Pr
 }
 const COLOR: Record<State, string> = {
   Working: '#d7f5dd',
+  Stuck: '#fdd8d8',
   Idle: '#e3ebff',
   'Not responding': '#fdd8d8',
   Unknown: '#fde9c8',

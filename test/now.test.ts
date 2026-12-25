@@ -120,3 +120,21 @@ test('a run record that could not be read makes Praxis Unknown, never Idle', asy
     ['Unknown'],
   );
 });
+
+test('a Shipru issue whose tries keep failing, or that has not left its step within the lease, is stuck, not working', async () => {
+  const { shipru } = await import('../src/now.ts');
+  const report = (row: Record<string, unknown>) => ({
+    report: {
+      ran_at: ago(60_000),
+      rows: [
+        { table: 'feed', worker: 'ok' },
+        { table: 'issue', item: 'o/r#1', stage: 'reviewing', taken: ago(3_600_000), ended: null, ...row },
+      ],
+    },
+  });
+  assert.equal(shipru(report({ trouble: null, tries: 0, stage_minutes: 10 }), now)[0]?.state, 'Working');
+  const failing = shipru(report({ trouble: 'credential', tries: 16, stage_minutes: 10 }), now)[0];
+  assert.equal(failing?.state, 'Stuck');
+  assert.match(failing?.note ?? '', /16 tries in a row ended by credential/);
+  assert.equal(shipru(report({ trouble: null, tries: 0, stage_minutes: 267 }), now)[0]?.state, 'Stuck');
+});
