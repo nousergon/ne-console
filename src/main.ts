@@ -18,6 +18,7 @@ import { components } from './products.ts';
 import { record } from './record.ts';
 import { page as router, read as routes } from './router.ts';
 import { bucket, type S3 } from './s3.ts';
+import { text } from './text.ts';
 
 export type Log = (event: string, fields?: Record<string, unknown>) => void;
 /** The path the console is served under on its host, such as `/next`; empty at the root. */
@@ -162,6 +163,21 @@ async function answer(
     return void response
       .writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
       .end(await build(records, new Date(), log));
+  }
+  // Each page as plain text, for a reader who cannot open the console; /text lists the pages, one slug a line.
+  if (url === '/text')
+    return void response
+      .writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
+      .end(`${MENU.items.map((item) => item.slug).join('\n')}\n`);
+  const plain = /^\/text\/([a-z0-9-]+)$/.exec(url)?.[1];
+  if (plain !== undefined) {
+    const build = Object.hasOwn(OWN, plain) ? OWN[plain] : undefined;
+    if (build === undefined) return void response.writeHead(404).end('No such page');
+    const title = MENU.items.find((item) => item.slug === plain)?.title ?? plain;
+    const at = new Date();
+    return void response
+      .writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
+      .end(`# ${title}\nRead ${at.toISOString()}\n\n${text(await build(records, at, log))}`);
   }
   const slug = /^\/p\/([a-z0-9-]+)$/.exec(url)?.[1];
   if (slug === undefined) return void response.writeHead(404).end('No such page');
