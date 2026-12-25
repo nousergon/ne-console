@@ -5,7 +5,7 @@
 import { type Tile, type Tone, table, top, usd, verdict } from './blocks.ts';
 import { line } from './chart.ts';
 import { html } from './page.ts';
-import { fresh, type Json, list, num, object, text } from './record.ts';
+import { dayBehind, fresh, type Json, list, num, object, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 /** Praxis's day record. */
@@ -55,7 +55,8 @@ export function page(found: Read, components: string, now: Date): string {
   const week = finished.slice(-7).reduce((sum, row) => sum + (num(row.landed) ?? 0), 0);
   const alerts = rows(builder, 'alert');
   // The newest finished day must be yesterday: an older one says nothing about how Praxis is doing now.
-  const behind = text(today.day) !== '' && now.getTime() - Date.parse(`${text(today.day)}T00:00:00Z`) > 2 * 86_400_000;
+  // A newest day that is missing, not a date or old says nothing about now (record.ts dayBehind).
+  const behind = landed !== undefined && dayBehind(text(today.day), now);
   const tone: Tone =
     landed === undefined || behind ? 'unknown' : landed < LANDED_FLOOR ? 'bad' : alerts.length ? 'unknown' : 'good';
   const spent = num(today.cost_usd);

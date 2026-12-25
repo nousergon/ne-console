@@ -148,14 +148,16 @@ export function page(found: Read, now: Date): string {
     })),
     issues.problem
       ? 'The issue scan is not current.'
-      : !Array.isArray(metrics.oldest_ten)
+      : !Array.isArray(metrics.oldest_ten) || open !== 0
         ? 'The issue scan does not list its oldest issues.'
         : 'No open issue.',
   );
   return [
     top(said, tone, numbers, {
       problems: [issues.problem, praxis.problem],
-      signals: issues.problem || Array.isArray(metrics.oldest_ten) ? [] : [['the oldest open issues', 'unknown']],
+      // The oldest issues must be listed whenever any is open: an empty list beside open issues is not known.
+      signals:
+        issues.problem || list(metrics.oldest_ten).length || open === 0 ? [] : [['the oldest open issues', 'unknown']],
     }),
     `<div class="charts">${landed}${lines}</div>`,
     `<h2>Largest repositories</h2>${repos}`,

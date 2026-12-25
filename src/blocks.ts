@@ -22,8 +22,7 @@ export const verdict = (text: string, tone: Tone): string =>
 export type Tile = { label: string; value: string; note?: string; tone?: Tone };
 /** A number that is not there, in whole or in part ("12 of –"), is never good, whatever its tile was told. */
 const judged = (tile: Tile): Tile =>
-  tile.tone !== 'bad' &&
-  (/(^|\s)[–-](\s|%|$)/.test(tile.value) || /^[–-]/.test(tile.value) || /not known/i.test(tile.value))
+  tile.tone !== 'bad' && (/(^|\s)[–-](?![\d.])/.test(tile.value) || /not known/i.test(tile.value))
     ? { ...tile, tone: 'unknown' }
     : tile;
 /** A named signal the page judges but shows as no number, such as one of its checks. */

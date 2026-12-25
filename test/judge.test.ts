@@ -131,3 +131,10 @@ test('a figure with half its number missing is not known', () => {
     GOOD,
   );
 });
+
+test('a known negative number is a number, not a missing one', () => {
+  assert.equal(
+    tone(top('Behind this month.', 'good', [{ label: 'This month', value: '-1.2 pts', tone: 'plain' }])),
+    GOOD,
+  );
+});

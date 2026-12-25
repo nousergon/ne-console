@@ -100,11 +100,16 @@ export function page(found: Read, components: string, now: Date): string {
   const over = unattributedPct !== undefined && unattributedPct > UNATTRIBUTED_LIMIT_PCT;
   const coverage = routesKnown ? object(found.funded.coverage) : {};
   const unfunded = routesKnown ? list(found.funded.findings) : [];
+  // Fewer routes work than are owed: known only when both counts are there, never by reading a missing one as zero.
+  const short =
+    num(coverage.ok) !== undefined &&
+    num(coverage.owed) !== undefined &&
+    (num(coverage.ok) ?? 0) < (num(coverage.owed) ?? 0);
   const dailyOk = verdictOf(found.daily, now) === 'ok';
   // A routes check that says bad is bad, with or without the findings that name the routes.
   const routesBad = verdictOf(found.funded, now) === 'bad';
   const tone: Tone =
-    over || routesBad || verdictOf(found.daily, now) === 'bad'
+    over || routesBad || short || verdictOf(found.daily, now) === 'bad'
       ? 'bad'
       : unfunded.length || !dailyOk || calls === undefined || unattributedPct === undefined || !routesKnown
         ? 'unknown'
@@ -150,9 +155,9 @@ export function page(found: Read, components: string, now: Date): string {
               : 'all funded',
       // Bad when the check says so or fewer routes work than are owed, findings or not.
       tone:
-        routesBad || (num(coverage.ok) ?? 0) < (num(coverage.owed) ?? 0)
+        routesBad || short
           ? 'bad'
-          : unfunded.length || !routesKnown || num(coverage.owed) === undefined
+          : unfunded.length || !routesKnown || num(coverage.ok) === undefined || num(coverage.owed) === undefined
             ? 'unknown'
             : 'good',
     },
@@ -186,8 +191,8 @@ export function page(found: Read, components: string, now: Date): string {
   const routes = table(
     ['Route', 'Why it cannot be used'],
     unfunded.map((row) => ({ cells: [text(row.key), text(row.detail)], tone: 'unknown' as const })),
-    routesBad
-      ? `The routes check says not ok but names no route: ${text(found.funded.summary) || 'no reason given'}.`
+    routesBad || short
+      ? `Fewer routes work than are owed, and the check names none of them: ${text(found.funded.summary) || 'no reason given'}.`
       : routesKnown
         ? 'Every route can be used.'
         : 'The routes check is missing or out of date, so which routes work is not known.',
