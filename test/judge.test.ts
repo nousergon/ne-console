@@ -4,7 +4,7 @@ import { top } from '../src/blocks.ts';
 import { page as crucible } from '../src/crucible.ts';
 import { block } from '../src/faults.ts';
 import { page as platform } from '../src/platform.ts';
-import { page as praxis } from '../src/praxis.ts';
+import { closes, page as praxis } from '../src/praxis.ts';
 
 const now = new Date('2026-12-24T18:00:00Z');
 const recent = new Date(now.getTime() - 600_000).toISOString();
@@ -91,6 +91,9 @@ test("Praxis judges the floor on the last finished day, not on today's first hou
   ];
   const html = praxis({ praxis: { generated_utc: recent, cadence_minutes: 30, rows }, shipru: {} } as never, '', now);
   assert.notEqual(tone(html), BAD);
+  // A Praxis day runs 7 PM to 7 PM Pacific and is named by its start, in winter and in summer time.
+  assert.equal(new Date(closes('2026-12-24')).toISOString(), '2026-12-26T03:00:00.000Z');
+  assert.equal(new Date(closes('2026-07-01')).toISOString(), '2026-07-03T02:00:00.000Z');
 });
 
 test("a table is never judged by another run's verdict", async () => {
