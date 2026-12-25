@@ -149,3 +149,11 @@ export const usd = (value: number | null | undefined): string => {
 };
 export const day = (at: Date): string => at.toISOString().slice(0, 10);
 export const minute = (at: Date): string => at.toISOString().replace('T', ' ').slice(0, 16);
+
+/** How old a day's figures are, said first so a reader never takes them for today's: "2026-12-22, 2 days ago". */
+export const dayAge = (value: string, now: Date): string => {
+  const days = Math.floor((now.getTime() - Date.parse(`${value}T00:00:00Z`)) / 86_400_000);
+  return Number.isNaN(days)
+    ? value
+    : `${value}, ${days <= 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`}`;
+};

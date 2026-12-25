@@ -4,15 +4,20 @@
  * this one only puts them in order and sums them up.
  */
 import { asks } from './actions.ts';
-import { pct, type Tile, type Tone, top, usd } from './blocks.ts';
+import { dayAge, pct, type Tile, type Tone, top, usd } from './blocks.ts';
 import { type Read as Costs, LEDGER_MAX_MS } from './costs.ts';
 import { lastDay, type Read as Trading } from './crucible.ts';
 import type { Line } from './now.ts';
 import { table as running } from './now.ts';
 import { html } from './page.ts';
-import { PRAXIS_MAX_MS, type Read as Praxis } from './praxis.ts';
+import { builderState, type Read as Praxis } from './praxis.ts';
 import { count, products } from './products.ts';
 import { fresh, list, num, problem, type Record_, text } from './record.ts';
+
+/** Until the old configuration repository's asks move to system-ops (by 12-30, before its archive), they are not listed here. */
+const OLD_ASKS_MOVE = new Date('2027-01-01T00:00:00Z');
+const OLD_ASKS_NOTE =
+  '<p class="note">Asks still filed in the old configuration repository are not counted here until they move to system-ops, planned by 30 December.</p>';
 
 export type Parts = {
   waiting: Record_;
@@ -37,16 +42,17 @@ export function page(parts: Parts, now: Date): string {
   const { day, sent, filled, checked, clean, trouble: tradingTrouble, tone: tradingTone } = lastDay(parts.trading, now);
   const tradedWell = tradingTone === 'good';
   const ledger = fresh(parts.costs.ledger, now, LEDGER_MAX_MS, 'cost ledger', { rows: 'list' });
-  const praxis = fresh(parts.praxis.praxis, now, PRAXIS_MAX_MS, 'Praxis record', { summary: 'string' });
-  const praxisStale = parts.praxis.problem ?? praxis.problem;
+  // The same day, count and stall rule as the Praxis page.
+  const builder = builderState(parts.praxis, now);
+  const praxisStale = builder.problem;
   const total = list(ledger.value.rows).find((row) => row.line_id === 'total') ?? {};
-  const building = praxisStale ? '' : text(praxis.value.summary);
   const spent = num(total.mtd_usd);
   const budget = num(total.budget_usd);
   const forecast = num(total.forecast_usd);
   const over = forecast !== undefined && budget !== undefined && forecast > budget;
   const spendUnknown = spent === undefined || forecast === undefined || budget === undefined;
   const said = [
+    ...(builder.stalled ? [builder.stalled] : []),
     asksUnknown
       ? 'the asks could not be read'
       : unmet === 1
@@ -72,9 +78,9 @@ export function page(parts: Parts, now: Date): string {
   ];
   const tradingUnknown = tradingTone === 'unknown';
   const tone: Tone =
-    broken || tradingTone === 'bad' || over
+    broken || tradingTone === 'bad' || over || builder.stalled
       ? 'bad'
-      : unmet || asksUnknown || partsUnknown || unknown || spendUnknown || tradingUnknown
+      : unmet || asksUnknown || partsUnknown || unknown || spendUnknown || tradingUnknown || praxisStale
         ? 'unknown'
         : 'good';
   const numbers: Tile[] = [
@@ -98,10 +104,10 @@ export function page(parts: Parts, now: Date): string {
             : 'good',
     },
     {
-      label: 'Building today',
-      value: building.match(/^(\d+) items? landed/)?.[1] ?? '–',
-      note: praxisStale ?? 'items landed by Praxis today',
-      tone: building ? 'plain' : 'unknown',
+      label: 'Landed by Praxis',
+      value: builder.landed === undefined ? '–' : String(builder.landed),
+      note: praxisStale ?? builder.stalled ?? `items Praxis landed: figures for ${dayAge(builder.day, now)}`,
+      tone: builder.stalled ? 'bad' : builder.landed === undefined ? 'unknown' : 'plain',
     },
     {
       label: 'Components needing someone',
@@ -113,7 +119,7 @@ export function page(parts: Parts, now: Date): string {
   const part = (title: string, body: string): string => `<h2>${html(title)}</h2>${body}`;
   return [
     top(`${said.join('; ')}.`, tone, numbers),
-    part('Waiting on you', asks(parts.waiting, now)),
+    part('Waiting on you', asks(parts.waiting, now) + (now < OLD_ASKS_MOVE ? OLD_ASKS_NOTE : '')),
     part('Working now', running(parts.lines, now)),
     part('Each page', products(parts.components, now)),
   ].join('');
