@@ -10,6 +10,8 @@ export type Series = { name: string; points: [string, number][]; colour?: string
 export type Mark = { day: string; label: string };
 /** Distinct for colour-blind readers and on white; the first series is the subject, the rest compare. */
 const COLOURS = ['#1f5fbf', '#d9822b', '#7a7a7a', '#2a9d5c', '#b03a8c'];
+/** Fewer days than this are listed, not drawn. */
+const MIN_DAYS = 7;
 const WIDTH = 640;
 const HEIGHT = 180;
 const PAD = { left: 44, right: 8, top: 8, bottom: 20 };
@@ -22,10 +24,14 @@ export function line(title: string, series: Series[], unit = '', marks: Mark[] =
   const drawn = series.filter((one) => one.points.length > 0);
   if (drawn.length === 0) return `<figure><figcaption>${html(title)}</figcaption><p>No points yet.</p></figure>`;
   const days = [...new Set(drawn.flatMap((one) => one.points.map(([day]) => day)))].sort();
-  if (days.length < 2)
-    return `<figure><figcaption>${html(title)}</figcaption><p>One day so far (${html(days[0] ?? '')}): ${drawn
-      .map((one) => `${html(one.name)} ${html(number(one.points[0]?.[1] ?? 0, unit))}`)
-      .join(', ')}. The line starts with the second day.</p></figure>`;
+  // A line through fewer than a week of days says less than the numbers do: list them until there are enough.
+  if (days.length < MIN_DAYS)
+    return `<figure><figcaption>${html(title)}</figcaption><p>${days.length} day${days.length === 1 ? '' : 's'} so far; the line starts at ${MIN_DAYS}.</p><ul>${drawn
+      .map(
+        (one) =>
+          `<li>${html(one.name)}: ${one.points.map(([day, value]) => `${html(day)} ${html(number(value, unit))}`).join(', ')}</li>`,
+      )
+      .join('')}</ul></figure>`;
   const values = drawn.flatMap((one) => one.points.map(([, value]) => value));
   const low = Math.min(...(fromZero ? [0] : []), ...values);
   const high = Math.max(...(fromZero ? [0] : []), ...values);
@@ -45,14 +51,19 @@ export function line(title: string, series: Series[], unit = '', marks: Mark[] =
       ? `<line x1="${PAD.left}" x2="${WIDTH - PAD.right}" y1="${y(0)}" y2="${y(0)}" stroke="#bbb" stroke-dasharray="3 3"/>`
       : '';
   const axis = `<text x="${PAD.left - 4}" y="${PAD.top + 8}" text-anchor="end">${html(number(high, unit))}</text><text x="${PAD.left - 4}" y="${HEIGHT - PAD.bottom}" text-anchor="end">${html(number(low, unit))}</text><text x="${PAD.left}" y="${HEIGHT - 4}">${html(days[0] ?? '')}</text><text x="${WIDTH - PAD.right}" y="${HEIGHT - 4}" text-anchor="end">${html(days.at(-1) ?? '')}</text>`;
-  const drawnMarks = marks
+  // Marks carry only a number on the chart, so labels never overlap or run off the edge; the key below names them.
+  const placed = marks
     .map((mark) => ({ mark, at: days.find((one) => one >= mark.day) }))
-    .filter((found): found is { mark: Mark; at: string } => found.at !== undefined)
+    .filter((found): found is { mark: Mark; at: string } => found.at !== undefined);
+  const drawnMarks = placed
     .map(
-      ({ mark, at }, index) =>
-        `<line x1="${x(at)}" x2="${x(at)}" y1="${PAD.top}" y2="${HEIGHT - PAD.bottom}" stroke="#9a6" stroke-dasharray="2 3"/><text x="${x(at) + 2}" y="${PAD.top + 10 + 11 * (index % 4)}" fill="#5a7a40">${html(mark.label)}</text>`,
+      ({ at }, index) =>
+        `<line x1="${x(at)}" x2="${x(at)}" y1="${PAD.top}" y2="${HEIGHT - PAD.bottom}" stroke="#9a6" stroke-dasharray="2 3"/><text x="${x(at) + 2}" y="${PAD.top + 10 + 11 * (index % 2)}" fill="#5a7a40">${index + 1}</text>`,
     )
     .join('');
+  const key = placed.length
+    ? `<p class="marks">${placed.map(({ mark }, index) => `${index + 1}: ${html(mark.label)}, ${html(mark.day)}`).join('; ')}</p>`
+    : '';
   const legend = drawn
     .map((one, index) => {
       const colour = one.colour ?? COLOURS[index % COLOURS.length];
@@ -60,5 +71,5 @@ export function line(title: string, series: Series[], unit = '', marks: Mark[] =
       return `<span><i style="background:${colour}"></i>${html(one.name)}${last === undefined ? '' : ` ${html(number(last, unit))}`}</span>`;
     })
     .join('');
-  return `<figure><figcaption>${html(title)}</figcaption><svg viewBox="0 0 ${WIDTH} ${HEIGHT}" role="img" aria-label="${html(title)}">${zero}${drawnMarks}${paths}${axis}</svg><div class="legend">${legend}</div></figure>`;
+  return `<figure><figcaption>${html(title)}</figcaption><svg viewBox="0 0 ${WIDTH} ${HEIGHT}" role="img" aria-label="${html(title)}">${zero}${drawnMarks}${paths}${axis}</svg><div class="legend">${legend}</div>${key}</figure>`;
 }

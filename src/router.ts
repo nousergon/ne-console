@@ -3,7 +3,7 @@
  * routes cannot be used. Reads the daily usage table (the router's own log and Praxis's traces), its daily verdict
  * and the funded-routes check.
  */
-import { heading, type Tile, type Tone, table, top, verdict } from './blocks.ts';
+import { dayAge, heading, type Tile, type Tone, table, top, verdict } from './blocks.ts';
 import { line } from './chart.ts';
 import { DAILY_MAX_MS, type Json, list, num, object, stale, text, verdictOf } from './record.ts';
 import type { S3 } from './s3.ts';
@@ -118,7 +118,7 @@ export function page(found: Read, components: string, now: Date): string {
     now === undefined || then === undefined || then === 0
       ? 'no week-ago day'
       : `${now >= then ? '+' : ''}${Math.round((100 * (now - then)) / then)}% on a week ago`;
-  const said = `${day ? `${day}: ${calls ?? '–'} model calls cost ${dollars(num(latest.spend_usd))}; ${unattributedPct === undefined ? '–' : Math.round(unattributedPct)}% belong to no program` : 'No current complete day of model calls'}; ${num(coverage.ok) ?? '–'} of ${num(coverage.owed) ?? '–'} routes can be used${dailyOk ? '' : `; the daily count is behind: ${text(found.daily.summary)}`}.`;
+  const said = `${day ? `Figures for ${dayAge(day, now)}: ${calls ?? '–'} model calls cost ${dollars(num(latest.spend_usd))}; ${unattributedPct === undefined ? '–' : Math.round(unattributedPct)}% belong to no program` : 'No current complete day of model calls'}; ${num(coverage.ok) ?? '–'} of ${num(coverage.owed) ?? '–'} routes can be used${dailyOk ? '' : `; the daily count is behind: ${text(found.daily.summary)}`}.`;
   const numbers: Tile[] = [
     {
       label: 'Model calls',
@@ -207,6 +207,6 @@ export function page(found: Read, components: string, now: Date): string {
     heading(`By model, ${day || 'no current day'}`),
     byModel,
     `<h2>Routes that cannot be used</h2>${routes}`,
-    `<h2>Components</h2>${components}`,
+    components ? `<h2>Components</h2>${components}` : '',
   ].join('');
 }

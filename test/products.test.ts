@@ -17,7 +17,7 @@ test('a product whose components have no result reads as not known, never as fin
   assert.match(shown, /gen-a \(unknown\), gen-b \(stale\)/);
 });
 
-test('a product with a failing component is listed first and names it', () => {
+test('a failing component is named, even when its product is on no page', () => {
   const shown = products(
     {
       ...fresh,
@@ -30,7 +30,7 @@ test('a product with a failing component is listed first and names it', () => {
     },
     now,
   );
-  assert.ok(shown.indexOf('Zeta') < shown.indexOf('Alpha'));
+  assert.match(shown, /Not on a page yet/);
   assert.match(shown, /z1 \(attention\)/);
   assert.doesNotMatch(shown, /z3/);
 });

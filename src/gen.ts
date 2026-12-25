@@ -3,7 +3,7 @@
  * is its memory backed up, and how much it costs to run. Reads Gen's own checks, its test record and the model
  * usage table.
  */
-import { ago, checks, type Signal, type Tile, type Tone, table, top, worst } from './blocks.ts';
+import { ago, checks, dayAge, type Signal, type Tile, type Tone, table, top, worst } from './blocks.ts';
 import { line } from './chart.ts';
 import { dayBehind, fresh, type Json, list, num, object, text, verdictOf } from './record.ts';
 import { USAGE } from './router.ts';
@@ -72,7 +72,10 @@ export function page(found: Read, components: string, now: Date): string {
       ? 'whether Gen is answering is not known'
       : healthy
         ? 'Gen is answering'
-        : `Gen's health check failed: ${text(check('gen_health').summary) || 'no reason given'}`,
+        : // A check killed before it judged anything says nothing about Gen itself: said so, not quoted raw.
+          /killed before publishing|exit_status=/.test(text(check('gen_health').summary))
+          ? "Gen's health check itself crashed before it could answer, so whether Gen is answering is not known"
+          : `Gen's health check failed: ${text(check('gen_health').summary) || 'no reason given'}`,
     cases.length
       ? `its newest build passed ${passed} of ${cases.length} conversation tests`
       : testRecord.problem
@@ -117,7 +120,7 @@ export function page(found: Read, components: string, now: Date): string {
     {
       label: 'Calls a day',
       value: last ? String(last.calls) : '–',
-      note: last ? `$${last.spend.toFixed(2)} on ${last.day}` : 'no usage recorded',
+      note: last ? `$${last.spend.toFixed(2)}; figures for ${dayAge(last.day, now)}` : 'no usage recorded',
       // An old newest day is not a figure for now.
       tone: last === undefined || dayBehind(last.day, now) ? 'unknown' : 'plain',
     },
@@ -149,6 +152,6 @@ export function page(found: Read, components: string, now: Date): string {
     `<div class="charts">${chart}</div>`,
     `<h2>Conversation tests on the newest build</h2>${tests}`,
     `<h2>Gen's checks</h2>${checks(found.checks, now)}`,
-    `<h2>Components</h2>${components}`,
+    components ? `<h2>Components</h2>${components}` : '',
   ].join('');
 }

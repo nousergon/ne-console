@@ -5,7 +5,7 @@
  */
 import { MENU } from './menu.ts';
 import { html } from './page.ts';
-import { head, problem, type Record_, text } from './record.ts';
+import { clock, head, problem, type Record_, text } from './record.ts';
 
 const WHAT = 'table of components';
 /** Shown by name beside the counts: what needs someone, then what can't be told. */
@@ -38,14 +38,42 @@ export function count(found: Record_): Count[] {
  */
 export function products(found: Record_, now: Date): string {
   if (problem(found, now, WHAT)) return head(found, now, WHAT);
-  const rows = count(found)
-    .map((line) => {
-      const named = [...line.bad, ...line.unknown];
-      const rest = named.length > NAMED ? ` and ${named.length - NAMED} more` : '';
+  // One row per page, in menu order; components whose product is no page's are gathered in one last row by product.
+  const counted = count(found);
+  const pages = MENU.items.filter((item) => item.slug !== 'home');
+  const stray = counted.filter((line) => !pages.some((item) => item.title === line.product));
+  // Until the product map names pages, no page has a row of its own: then only the gathered row is shown.
+  const anyMapped = pages.some((item) => counted.some((line) => line.product === item.title));
+  const lines: { name: string; line: Count | undefined }[] = [
+    ...(anyMapped ? pages : []).map((item) => ({
+      name: `<a href="${html(item.slug)}">${html(item.title)}</a>`,
+      line: counted.find((line) => line.product === item.title),
+    })),
+    ...(stray.length
+      ? [
+          {
+            name: 'Not on a page yet',
+            line: {
+              product: '',
+              ok: stray.reduce((sum, line) => sum + line.ok, 0),
+              bad: stray.flatMap((line) => line.bad.map((one) => `${line.product}: ${one}`)),
+              unknown: stray.flatMap((line) => line.unknown.map((one) => `${line.product}: ${one}`)),
+            },
+          },
+        ]
+      : []),
+  ];
+  const rows = lines
+    .map(({ name, line }) => {
+      if (line === undefined)
+        return `<tr><td style="background:#f3f4f6">${name}</td><td colspan="4">No component is mapped to this page yet.</td></tr>`;
+      // Every component that needs someone is named; only those that can't be told are cut short.
+      const shown = line.unknown.slice(0, NAMED);
+      const named = [...line.bad, ...shown];
+      const rest =
+        line.unknown.length > shown.length ? ` and ${line.unknown.length - shown.length} more not known` : '';
       const colour = line.bad.length ? '#fdd8d8' : line.unknown.length ? '#fde9c8' : '#d7f5dd';
-      const page = MENU.items.find((item) => item.title === line.product);
-      const name = page ? `<a href="${html(page.slug)}">${html(line.product)}</a>` : html(line.product);
-      return `<tr><td style="background:${colour}">${name}</td><td>${line.ok}</td><td>${line.bad.length}</td><td>${line.unknown.length}</td><td>${html(named.slice(0, NAMED).join(', ') + rest)}</td></tr>`;
+      return `<tr><td style="background:${colour}">${name}</td><td>${line.ok}</td><td>${line.bad.length}</td><td>${line.unknown.length}</td><td>${html(named.join(', ') + rest)}</td></tr>`;
     })
     .join('');
   return `${head(found, now, WHAT)}<table><thead><tr><th>Page</th><th>OK</th><th>Needs someone</th><th>Not known</th><th>Which</th></tr></thead><tbody>${rows}</tbody></table>`;
@@ -69,13 +97,15 @@ export function components(found: Record_, names: string[], now: Date): string {
     .map((row) => {
       const state = text(row.state) || 'unknown';
       const colour = state === 'error' || state === 'attention' ? '#fdd8d8' : '#fde9c8';
-      const ran = text(row.ran_at).replace('T', ' ').slice(0, 16);
+      const ran = text(row.ran_at) ? clock(new Date(text(row.ran_at))) : '';
       return `<tr><td style="background:${colour}">${html(text(row.component_id))}</td><td>${html(state)}</td><td>${html(ran || 'never')}</td><td>${html(text(row.summary))}</td></tr>`;
     })
     .join('');
   const table = rows
-    ? `<table><thead><tr><th>Component</th><th>State</th><th>Last result (UTC)</th><th>What it said</th></tr></thead><tbody>${rows}</tbody></table>`
+    ? `<table><thead><tr><th>Component</th><th>State</th><th>Last result</th><th>What it said</th></tr></thead><tbody>${rows}</tbody></table>`
     : '';
-  const said = mine.length ? `${ok} of ${mine.length} components are ok.` : 'No component is mapped to this page yet.';
+  // A page with no component mapped shows no block at all, rather than an empty one.
+  if (mine.length === 0) return '';
+  const said = `${ok} of ${mine.length} components are ok.`;
   return `${head(found, now, WHAT)}<p>${html(said)}</p>${table}`;
 }

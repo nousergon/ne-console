@@ -4,7 +4,7 @@
  */
 import { type Cell, type Tile, type Tone, table, top } from './blocks.ts';
 import { line } from './chart.ts';
-import { PRAXIS } from './praxis.ts';
+import { builderState, PRAXIS } from './praxis.ts';
 import { DAILY_MAX_MS, dayBehind, fresh, type Json, list, num, object, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
@@ -28,6 +28,8 @@ export async function read(s3: S3 | undefined): Promise<Read> {
   return { issues, praxis, lines: list(lines.rows) };
 }
 
+/** Half of finished items should pass review on the first try; below that, review is doing the building. */
+const FIRST_TRY_TARGET_PCT = 50;
 const signed = (value: number): string => `${value > 0 ? '+' : ''}${value.toLocaleString('en-US')}`;
 const issueLink = (row: Json): Cell => {
   const repo = text(row.repo);
@@ -39,7 +41,9 @@ const issueLink = (row: Json): Cell => {
 export function page(found: Read, now: Date): string {
   // An old scan or Praxis record is shown as not known, never as the last good numbers.
   const issues = fresh(found.issues, now, DAILY_MAX_MS, 'issue scan', { metrics: 'object' });
-  const praxis = fresh(found.praxis, now, DAILY_MAX_MS, 'Praxis record', { rows: 'list' });
+  // Praxis's days as Praxis judges them (one home): finished, current days only, none when they are old or unknown.
+  const state = builderState({ praxis: found.praxis, shipru: {} }, now);
+  const praxisProblem = state.days.length ? undefined : (state.why ?? 'Praxis has no finished day');
   const metrics = object(issues.value.metrics);
   const open = num(metrics.open_count);
   const opened = num(metrics.opened_last_24h);
@@ -48,9 +52,7 @@ export function page(found: Read, now: Date): string {
   const net =
     opened !== undefined && closed !== undefined && parked !== undefined ? opened - closed - parked : undefined;
   const median = num(metrics.median_age_days);
-  const days = list(praxis.value.rows)
-    .filter((row) => row.table === 'day')
-    .sort((a, b) => text(a.day).localeCompare(text(b.day)));
+  const days = state.days;
   const landedWeek = days.slice(-7).reduce((sum, row) => sum + (num(row.landed) ?? 0), 0);
   const landedBefore = days.slice(-14, -7).reduce((sum, row) => sum + (num(row.landed) ?? 0), 0);
   const firstTry = num(days.at(-1)?.last20_first_attempt_pct);
@@ -82,8 +84,17 @@ export function page(found: Read, now: Date): string {
       : undefined;
   const since = scanDays[0] ?? '';
   const tone: Tone =
-    open === undefined || net === undefined ? 'unknown' : net > 0 ? 'bad' : days.length ? 'good' : 'unknown';
-  const said = `${open === undefined || net === undefined ? 'Open issues are not known' : `${open} issues open (${net > 0 ? 'up' : 'down'} ${Math.abs(net)} on the day: ${opened} opened, ${closed} closed, ${parked} parked)`}; ${days.length ? `${landedWeek} items landed in 7 days` : 'items landed not known'}; code ${code === undefined ? 'size unknown' : `${code.toLocaleString('en-US')} lines`}${codeChange === undefined ? '' : `, ${signed(codeChange)} since ${since}`}.`;
+    open === undefined || net === undefined
+      ? 'unknown'
+      : net > 0
+        ? 'bad'
+        : // Fewer lines and first-try passes are the targets: growth or a low pass rate is not green.
+          !days.length ||
+            (codeChange !== undefined && codeChange > 0) ||
+            (firstTry !== undefined && firstTry < FIRST_TRY_TARGET_PCT)
+          ? 'unknown'
+          : 'good';
+  const said = `${open === undefined || net === undefined ? 'Open issues are not known' : `${open} issues open (${net > 0 ? 'up' : 'down'} ${Math.abs(net)} on the day: ${opened} opened, ${closed} closed and ${parked} parked)`}; ${days.length ? `${landedWeek} items landed in 7 days, ${firstTry ?? '–'}% of the last 20 passed review first time` : 'items landed not known'}; code ${code === undefined ? 'size unknown' : `${code.toLocaleString('en-US')} lines`}${codeChange === undefined ? '' : `, ${signed(codeChange)} since ${since}`}.`;
   const numbers: Tile[] = [
     {
       label: 'Issues open',
@@ -102,13 +113,14 @@ export function page(found: Read, now: Date): string {
       value: days.length ? String(landedWeek) : '–',
       note: days.length
         ? `${signed(landedWeek - landedBefore)} on the 7 days before`
-        : 'the Praxis record is not current',
+        : (praxisProblem ?? 'the Praxis record is not current'),
       ...(days.length ? {} : { tone: 'unknown' as const }),
     },
     {
       label: 'Passed review on the first try',
       value: firstTry === undefined ? '–' : `${firstTry}%`,
-      note: 'of the last 20 finished items',
+      note: `of the last 20 finished items; target ${FIRST_TRY_TARGET_PCT}%`,
+      tone: firstTry === undefined ? 'unknown' : firstTry < FIRST_TRY_TARGET_PCT ? 'bad' : 'good',
     },
     {
       label: 'Lines of code',
@@ -154,7 +166,7 @@ export function page(found: Read, now: Date): string {
   );
   return [
     top(said, tone, numbers, {
-      problems: [issues.problem, praxis.problem],
+      problems: [issues.problem, praxisProblem],
       // The oldest issues must be listed whenever any is open: an empty list beside open issues is not known.
       signals:
         issues.problem || list(metrics.oldest_ten).length || open === 0 ? [] : [['the oldest open issues', 'unknown']],

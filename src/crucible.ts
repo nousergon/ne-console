@@ -3,7 +3,7 @@
  * doing against the market. Read from the records the trader and the performance tracker write to S3; nothing here
  * touches the database. Every block names its day, and a record that can't be read says so in place of its block.
  */
-import { heading, pct, type Tile, type Tone, table, top, usd, worst } from './blocks.ts';
+import { heading, pct, plain, type Tile, type Tone, table, top, usd, worst } from './blocks.ts';
 import { line } from './chart.ts';
 import { html } from './page.ts';
 import { type Json, num, object, stale, text } from './record.ts';
@@ -219,7 +219,9 @@ export function page(found: Read, components: string, now: Date, nameLimitPct?: 
             ? 'books agree with the broker'
             : `books differ from the broker on ${text(latest.trading_day)}`
       : 'no check against the broker',
-    mine !== undefined ? `since inception ${pct(mine, true)} against the S&P 500's ${pct(spy, true)}` : '',
+    mine !== undefined
+      ? `since inception ${pct(mine, true)}, ${spy === undefined ? 'with the S&P 500 not known' : `${mine < spy ? 'behind' : 'ahead of'} the S&P 500's ${pct(spy, true)}`}`
+      : '',
   ].filter(Boolean);
   const risk = object(window(perf, 'inception').risk);
   const mtd = object(window(perf, 'mtd').cells);
@@ -366,9 +368,9 @@ export function page(found: Read, components: string, now: Date, nameLimitPct?: 
       return {
         cells: [
           SLOTS[text(one.slot)] ?? text(one.slot),
-          short(one.arm_id) || 'no record',
+          plain(short(one.arm_id)) || 'no record',
           text(one.decided_at).slice(0, 10),
-          short(evidence.incumbent),
+          plain(short(evidence.incumbent)),
           num(evidence.mean_diff)?.toFixed(4) ?? '–',
           String(num(evidence.paired_dates) ?? '–'),
           sequence.supported === true ? 'yes' : sequence.supported === false ? 'not yet' : '–',
@@ -393,7 +395,6 @@ export function page(found: Read, components: string, now: Date, nameLimitPct?: 
     holdings,
     heading('Checks against the broker, newest first'),
     checks,
-    heading('Components'),
-    components,
+    components ? `${heading('Components')}${components}` : '',
   ].join('');
 }

@@ -69,13 +69,16 @@ const tiles = (found: Tile[]): string =>
     .join('')}</div>`;
 
 /** A cell: text, or text that links to an outside page. Only https links are kept, so a record can't plant a script. */
-export type Cell = string | { text: string; href: string };
+/** A cell is text, a link, or a short line whose long text opens on a click. */
+export type Cell = string | { text: string; href: string } | { text: string; more: string };
 export const cell = (value: Cell): string =>
   typeof value === 'string'
     ? html(value)
-    : /^https:\/\//.test(value.href)
-      ? `<a href="${html(value.href)}" rel="noreferrer">${html(value.text)}</a>`
-      : html(value.text);
+    : 'more' in value
+      ? `<details><summary>${html(value.text)}</summary>${html(value.more)}</details>`
+      : /^https:\/\//.test(value.href)
+        ? `<a href="${html(value.href)}" rel="noreferrer">${html(value.text)}</a>`
+        : html(value.text);
 
 /** A table; a row's tone colours its first cell. */
 export function table(heads: string[], rows: { cells: Cell[]; tone?: Tone }[], empty: string): string {
@@ -148,4 +151,21 @@ export const usd = (value: number | null | undefined): string => {
   return `${whole < 0 ? '-' : ''}$${Math.abs(whole).toLocaleString('en-US')}`;
 };
 export const day = (at: Date): string => at.toISOString().slice(0, 10);
-export const minute = (at: Date): string => at.toISOString().replace('T', ' ').slice(0, 16);
+/** A code name read aloud, with the code kept after it for search: "Sleeve top10 (r:sleeve_top10)". */
+export const plain = (code: string): string => {
+  const words = code
+    .replace(/^[a-z]:/, '')
+    .replace(/[_:-]+/g, ' ')
+    .trim();
+  return words && words !== code ? `${words[0]?.toUpperCase()}${words.slice(1)} (${code})` : code;
+};
+
+/** How old a day's figures are, said first so a reader never takes them for today's: "2026-12-22, 2 days ago". */
+export const dayAge = (value: string, now: Date): string => {
+  // "Today" is the reader's day, in Pacific time; both dates are counted as calendar days.
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' }).format(now);
+  const days = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${value}T00:00:00Z`)) / 86_400_000);
+  return Number.isNaN(days)
+    ? value
+    : `${value}, ${days <= 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`}`;
+};
