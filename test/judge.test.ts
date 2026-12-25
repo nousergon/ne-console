@@ -290,3 +290,31 @@ test('the Shipru and Praxis comparison never counts a withdrawn issue or an unfi
 test('a page that only shows figures is never green', () => {
   assert.notEqual(tone(top('Two figures.', 'plain', [{ label: 'A', value: '3', tone: 'plain' }])), GOOD);
 });
+
+test("the comparison never shows Praxis's steps from an old or unreadable issue history", async () => {
+  const { praxisSteps } = await import('../src/compare.ts');
+  const at = (minutes: number) => new Date(now.getTime() - minutes * 60_000).toISOString();
+  const rows = [
+    {
+      repo: 'krepis',
+      issue: 1,
+      history: [
+        { stage: 'ready', at: at(100) },
+        { stage: 'claimed', at: at(90) },
+        { stage: 'needs_fix', at: at(80), reason_code: 'setup_failed' },
+        { stage: 'claimed', at: at(70) },
+        { stage: 'needs_fix', at: at(60), reason_code: 'something_new' },
+      ],
+    },
+  ];
+  const good = praxisSteps({ rows, bad: 0, written: now }, now);
+  assert.match(good.failures ?? '', /2 failures; naming ours 1, the model 0, the issue 0, not sorted 1/);
+  assert.match(good.steps ?? '', /waiting 10, writing 20/);
+  const old = new Date(now.getTime() - 2 * 3_600_000);
+  for (const found of [
+    { rows, bad: 0, written: old },
+    { rows, bad: 1, written: now },
+    { rows: [], bad: 0, problem: 'x' },
+  ])
+    assert.equal(praxisSteps(found, now).steps, undefined);
+});
