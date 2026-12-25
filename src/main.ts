@@ -12,6 +12,7 @@ import { page as home } from './home.ts';
 import { page as media, read as readings } from './media.ts';
 import { MENU } from './menu.ts';
 import { judge, read, type Sources } from './now.ts';
+import { read as nightly } from './overnight.ts';
 import { render } from './page.ts';
 import { page as plan, read as tracks } from './plan.ts';
 import { read as box, page as platform } from './platform.ts';
@@ -53,7 +54,7 @@ function recent<T>(records: Records, name: string, at: Date, read: () => Promise
 /** The pages: each reads its records in S3, never the database. */
 const OWN: Record<string, (records: Records, at: Date, log: Log) => Promise<string>> = {
   home: async (records, at, log) => {
-    const [running, waiting, parts, trades, spend, built, usage] = await Promise.all([
+    const [running, waiting, parts, trades, spend, built, usage, overnight] = await Promise.all([
       recent(records, 'now', at, () => read(records.s3, records.sources, at)),
       recent(records, 'asks', at, () => record(records.s3, records.asks, 'list of asks')),
       recent(records, 'components', at, () => record(records.s3, records.components, 'table of components')),
@@ -61,6 +62,7 @@ const OWN: Record<string, (records: Records, at: Date, log: Log) => Promise<stri
       recent(records, 'costs', at, () => ledger(records.s3)),
       recent(records, 'praxis', at, () => builder(records.s3, records.sources.shipru)),
       recent(records, 'usage', at, () => meters(records.s3)),
+      recent(records, 'overnight', at, () => nightly(records.s3)),
     ]);
     const lines = judge(running, at);
     log('home', {
@@ -69,7 +71,10 @@ const OWN: Record<string, (records: Records, at: Date, log: Log) => Promise<stri
       lines: lines.length,
       unknown: lines.filter((line) => line.state === 'Unknown').length,
     });
-    return home({ waiting, lines, components: parts, trading: trades, costs: spend, praxis: built, usage }, at);
+    return home(
+      { waiting, lines, components: parts, trading: trades, costs: spend, praxis: built, usage, overnight },
+      at,
+    );
   },
   data: async (records, at, log) => {
     const [found, parts] = await Promise.all([

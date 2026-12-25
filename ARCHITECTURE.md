@@ -10,9 +10,11 @@ One row per module. A new module adds its row.
 | `src/text.ts`     | A page as plain text (verdict and tile colours in words, tables as rows) for readers who cannot open the console                   |
 | `src/blocks.ts`   | The parts every page is built from: verdict line, number tiles, tables, check table, number formats                                |
 | `src/chart.ts`    | An inline SVG line chart with dated marks                                                                                          |
-| `src/home.ts`     | Home: the verdict, four numbers, asks, runners and one row per page                                                                |
+| `src/home.ts`     | Home: the verdict, six numbers, asks, overnight, runners and one row per page                                                      |
 | `src/actions.ts`  | Home's asks waiting on the operator, from the open-asks check's record                                                             |
 | `src/now.ts`      | Home's working-now table: each runner's Working, Idle, Not responding or Unknown line                                              |
+| `src/overnight.ts`| Home's overnight block: faults opened since 7 PM PT and merges by repository                                                       |
+| `src/usage.ts`    | Home's weekly model limits used, from each subscription meter's record                                                             |
 | `src/products.ts` | Component rows by page: Home's one row per page, and each page's own components                                                    |
 | `src/crucible.ts` | Crucible: trading day, returns against benchmarks, models in use, holdings, orders, broker checks                                  |
 | `src/data.ts`     | Data: feeds that ran when due, a 14-day feed grid and board progress                                                               |
