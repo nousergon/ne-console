@@ -138,7 +138,9 @@ export function problemsAt(found: Read, now: Date): string[] {
     // The books of the latest session are known to agree only once that session has been checked.
     found.orders && text(found.reconciliations.at(-1)?.trading_day) < text(found.orders.trading_day)
       ? `The session of ${text(found.orders.trading_day)} has not been checked against the broker yet.`
-      : undefined,
+      : found.orders && text(found.reconciliations.at(-1)?.trading_day) > text(found.orders.trading_day)
+        ? `The broker was checked for ${text(found.reconciliations.at(-1)?.trading_day)}, but no session record for that day can be read.`
+        : undefined,
   ].filter((line): line is string => line !== undefined);
 }
 
@@ -158,7 +160,8 @@ export function lastDay(found: Read, now: Date) {
     latest !== undefined &&
     !latest.unread &&
     !oldDay(latest.trading_day, now) &&
-    text(latest.trading_day) >= day;
+    // Only a check of this very session counts: a later day's clean check says nothing about this one.
+    text(latest.trading_day) === day;
   return {
     sessionRecord,
     bookRecord: current(found.book),

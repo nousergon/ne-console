@@ -15,7 +15,7 @@ export const DISK_LIMIT_PCT = 85;
 const TOP = 8;
 const UNITS_MAX_MS = 45 * 60_000;
 /** The units table and its check's verdict are written by one run within this of each other. */
-const SAME_RUN_MS = 60_000;
+const SAME_RUN_MS = 5_000;
 
 export type Read = {
   units: Json[];
@@ -54,9 +54,13 @@ export function page(found: Read, components: string, now: Date): string {
   const unitsStale = stale({ generated_utc: found.unitsAt }, now, UNITS_MAX_MS, 'units table');
   // The units check says whether the scan read every unit; a partial scan is not a complete one, so its rows are not
   // used either.
-  // The verdict must be the same run's: the collector writes the rows, then that run's verdict, a moment apart.
+  // The verdict must be the same run's: the collector writes the rows, then that run's verdict, a moment apart. Rows
+  // newer than the verdict are a later run that has not judged itself yet, and the verdict must have counted exactly
+  // the rows on hand ("N units read"); otherwise the rows are not used.
   const scanCheck = found.checks.find((check) => check.id === 'box-units')?.found ?? {};
-  const sameRun = Math.abs(Date.parse(text(scanCheck.ran_at)) - Date.parse(found.unitsAt ?? '')) <= SAME_RUN_MS;
+  const after = Date.parse(text(scanCheck.ran_at)) - Date.parse(found.unitsAt ?? '');
+  const counted = Number(/(\d+) units read/.exec(text(scanCheck.summary))?.[1]);
+  const sameRun = after >= 0 && after <= SAME_RUN_MS && counted === found.units.length;
   const scan = sameRun ? verdictOf(scanCheck, now) : 'unknown';
   const known = found.units.length > 0 && unitsStale === undefined && scan === 'ok';
   const units = known ? found.units : [];

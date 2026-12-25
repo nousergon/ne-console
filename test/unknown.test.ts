@@ -130,6 +130,14 @@ test('an unreadable or not-yet-written broker check is not covered by the clean 
     now,
   );
   assert.doesNotMatch(unread, /books agree/);
+  // Today's session record is not out yet, so the newest readable one is yesterday's: today's clean check is not
+  // yesterday's.
+  const mismatched = crucible(
+    { ...found, reconciliations: [{ trading_day: '2026-12-25', clean: true }] } as never,
+    '',
+    new Date('2026-12-25T18:00:00Z'),
+  );
+  assert.doesNotMatch(mismatched, /books agree/);
 });
 
 test('a missing disk record or routes check is unknown, not healthy', () => {
@@ -162,14 +170,23 @@ test('a missing disk record or routes check is unknown, not healthy', () => {
 });
 
 test("a units scan that missed a unit never says no unit failed, even beside the last full scan's ok", () => {
-  const earlier = new Date(now.getTime() - 900_000).toISOString();
+  // The collector restarted 30 seconds after a full scan and published partial rows before its own verdict.
+  const earlier = new Date(Date.parse(recent) - 30_000).toISOString();
   const mismatched = platform(
     {
       units: [{ unit: 'a.service', kind: 'service', active_state: 'active', avg_cpu_share_pct: null }],
       unitsAt: recent,
       diskRecord: { generated_utc: recent, disk: { total_used_bytes: 1, capacity_bytes: 10 } },
       checks: [
-        { id: 'box-units', found: { status: 'ok', ran_at: earlier, cadence_minutes: 15 } },
+        {
+          id: 'box-units',
+          found: {
+            status: 'ok',
+            ran_at: earlier,
+            summary: '1 of 1 ok. systemd-read: 1 units read',
+            cadence_minutes: 15,
+          },
+        },
         { id: 'alert-delivery', found: { status: 'ok', ran_at: recent, cadence_minutes: 180 } },
       ],
     },
