@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { fileURLToPath } from 'node:url';
+import { page as compare } from './compare.ts';
 import { page as costs, read as ledger } from './costs.ts';
 import { page as crucible, read as trading } from './crucible.ts';
 import { page as data, read as feeds } from './data.ts';
@@ -117,6 +118,11 @@ const OWN: Record<string, (records: Records, at: Date, log: Log) => Promise<stri
     ]);
     log('praxis', { read: found.problem === undefined });
     return praxis(found, components(parts, ['Praxis'], at), at);
+  },
+  compare: async (records, at, log) => {
+    const found = await recent(records, 'praxis', at, () => builder(records.s3, records.sources.shipru));
+    log('compare', { read: found.problem === undefined });
+    return compare(found, process.env.CONSOLE_COMPARE_SIGNOFF_URL, at);
   },
   platform: async (records, at, log) => {
     const [found, parts] = await Promise.all([
