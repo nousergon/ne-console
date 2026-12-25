@@ -76,5 +76,6 @@ export function components(found: Record_, names: string[], now: Date): string {
   const table = rows
     ? `<table><thead><tr><th>Component</th><th>State</th><th>Last result (UTC)</th><th>What it said</th></tr></thead><tbody>${rows}</tbody></table>`
     : '';
-  return `${head(found, now, WHAT)}<p>${ok} of ${mine.length} components are ok.</p>${table}`;
+  const said = mine.length ? `${ok} of ${mine.length} components are ok.` : 'No component is mapped to this page yet.';
+  return `${head(found, now, WHAT)}<p>${html(said)}</p>${table}`;
 }
