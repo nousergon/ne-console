@@ -196,7 +196,7 @@ test('a missing disk record or routes check is unknown, not healthy', () => {
     {
       rows: [{ model: 'ALL', source: 'ALL', category: 'ALL', state: 'complete', day: '2026-12-23', calls: 4 }],
       written: recent,
-      daily: { status: 'ok', ran_at: recent, cadence_minutes: 60 },
+      daily: { status: 'ok', ran_at: recent, cadence_minutes: 60, findings: [] },
       funded: {},
     },
     '',

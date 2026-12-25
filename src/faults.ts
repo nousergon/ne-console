@@ -4,14 +4,12 @@
  */
 import { type Tone, table } from './blocks.ts';
 import { html } from './page.ts';
-import { type Json, list, num, stale, text } from './record.ts';
+import { type Json, list, num, sameRun, stale, text } from './record.ts';
 
 export const ROWS = 'ops/checks/alerts-catalog-load/rows.json';
 export const CHECK = 'ops/checks/alerts-catalog-load/latest.json';
 /** The load runs hourly; a table older than this has missed more than two runs. */
 const MAX_MS = 3 * 3_600_000;
-/** The load writes its table and its verdict together; further apart than this, they are not one run. */
-const SAME_RUN_MS = 5 * 60_000;
 const OLDEST = 5;
 /** Each treatment in plain words, in the order the table lists them. */
 const TREATMENTS: [string, string][] = [
@@ -39,11 +37,11 @@ function problem(found: Faults, now: Date): string | undefined {
     return 'The alert catalog load has not reported recently.';
   if (!['ok', 'attention'].includes(text(found.check.status)))
     return `The alert catalog load says ${text(found.check.status) || 'nothing'}.`;
+  if (!Array.isArray(found.check.findings))
+    return 'The alert catalog load lists no findings, so its freshness is not known.';
   if (list(found.check.findings).some((one) => /freshness/.test(text(one.key)) && text(one.status) !== 'ok'))
     return 'The alert catalog load is behind, so open faults may be missing.';
-  const made = Date.parse(text(found.rows.generated_utc));
-  const ran = Date.parse(text(found.check.ran_at));
-  if (!(Math.abs(made - ran) <= SAME_RUN_MS))
+  if (!sameRun(found.rows.generated_utc, found.check.ran_at))
     return 'The open-faults table is not from the run the alert catalog load vouched for.';
   const broken = (found.rows.rows as unknown[]).filter(
     (row) =>

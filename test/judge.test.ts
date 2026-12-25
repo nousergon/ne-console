@@ -25,7 +25,7 @@ const box = (units: unknown[], checks: { id: string; found: Record<string, unkno
       checks,
       faults: {
         rows: { generated_utc: recent, rows: [] },
-        check: { status: 'ok', ran_at: recent, cadence_minutes: 60 },
+        check: { status: 'ok', ran_at: recent, cadence_minutes: 60, findings: [] },
       },
     },
     '',
@@ -176,14 +176,22 @@ test('a known negative number is a number, not a missing one', () => {
 test('an open-faults table the alert load did not vouch for is never read as no faults', () => {
   const at = { generated_utc: recent, rows: [] };
   // The load says it failed: the empty table says nothing about faults.
-  const failed = block({ rows: at, check: { status: 'error', ran_at: recent, cadence_minutes: 60 } }, now);
+  const failed = block(
+    { rows: at, check: { status: 'error', ran_at: recent, cadence_minutes: 60, findings: [] } },
+    now,
+  );
   assert.equal(failed.tone, 'unknown');
   assert.doesNotMatch(failed.html, /No fault is open/);
   // The table is old: a run that could not read faults wrote nothing, so the file only aged.
   const old = new Date(now.getTime() - 4 * 3_600_000).toISOString();
   assert.equal(
-    block({ rows: { generated_utc: old, rows: [] }, check: { status: 'ok', ran_at: recent, cadence_minutes: 60 } }, now)
-      .tone,
+    block(
+      {
+        rows: { generated_utc: old, rows: [] },
+        check: { status: 'ok', ran_at: recent, cadence_minutes: 60, findings: [] },
+      },
+      now,
+    ).tone,
     'unknown',
   );
   // A fault with no treatment is bad, and named.
@@ -193,14 +201,14 @@ test('an open-faults table the alert load did not vouch for is never read as no 
         generated_utc: recent,
         rows: [{ component: 'x', condition: 'y failed', treatment: 'unrouted', age_hours: 200 }],
       },
-      check: { status: 'ok', ran_at: recent, cadence_minutes: 60 },
+      check: { status: 'ok', ran_at: recent, cadence_minutes: 60, findings: [] },
     },
     now,
   );
   assert.equal(loose.tone, 'bad');
   assert.match(loose.html, /No treatment yet/);
   assert.match(loose.html, /8 days/);
-  const check = { status: 'ok', ran_at: recent, cadence_minutes: 60 };
+  const check = { status: 'ok', ran_at: recent, cadence_minutes: 60, findings: [] };
   // A treatment that is missing or unknown is no treatment, so it needs someone too.
   const untold = block({ rows: { generated_utc: recent, rows: [{ component: 'x', age_hours: 2 }] }, check }, now);
   assert.equal(untold.tone, 'bad');
@@ -213,4 +221,26 @@ test('an open-faults table the alert load did not vouch for is never read as no 
   // The load's own status words are shown as text, never as markup.
   const marked = block({ rows: at, check: { ...check, status: '<b>x</b>' } }, now);
   assert.doesNotMatch(marked.html, /<b>/);
+});
+
+test("Delivery never shows a current Praxis record's old days as this week's", async () => {
+  const { page: delivery } = await import('../src/delivery.ts');
+  const html = delivery(
+    {
+      issues: {
+        generated_utc: recent,
+        cadence_minutes: 60,
+        metrics: { open_count: 5, opened_last_24h: 0, closed_last_24h: 1, parked_last_24h: 0 },
+      },
+      praxis: {
+        generated_utc: recent,
+        cadence_minutes: 30,
+        rows: [{ table: 'day', day: '2026-12-10', landed: 40, last20_first_attempt_pct: 90 }],
+      },
+      lines: [],
+    },
+    now,
+  );
+  assert.notEqual(tone(html), GOOD);
+  assert.doesNotMatch(html, /40 items landed in 7 days/);
 });
