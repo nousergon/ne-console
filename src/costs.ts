@@ -73,6 +73,12 @@ export function page(found: Read, now: Date): string {
           : text(one.key);
     return `${about}: ${text(one.detail).replace(/(\d+) jobs not finished after the settle time/, '$1 CI job(s) still unfinished, so the total may rise')}.`;
   });
+  // A check that is not ok and names no finding still says something is wrong.
+  const checkStatus = text(minutesCheck.value.status);
+  const checkSilent =
+    minutesCheck.problem === undefined && checkStatus !== 'ok' && capped.length === 0
+      ? `The CI minutes check says ${checkStatus || 'nothing'} and names no finding.`
+      : undefined;
   const rows = list(ledger.value.rows);
   const total = rows.find((row) => row.line_id === 'total') ?? {};
   const spent = num(total.mtd_usd);
@@ -187,7 +193,7 @@ export function page(found: Read, now: Date): string {
   );
   return [
     top(said, tone, numbers, {
-      problems: [ledger.problem, minutesProblem, minutesCheck.problem, ...capped],
+      problems: [ledger.problem, minutesProblem, minutesCheck.problem ?? checkSilent, ...capped],
       signals: [
         ...staleLines.map((row): Signal => [`${text(row.service) || text(row.line_id)} (stale data)`, 'unknown']),
         ...strange.map(
@@ -210,7 +216,7 @@ export function page(found: Read, now: Date): string {
             String(num(row.unfinished_jobs) ?? '–'),
           ],
         })),
-      minutesRead.problem ? 'Not known: the minutes record is not current.' : 'No paid minutes today.',
+      minutesProblem ? `Not known: ${minutesProblem}` : 'No paid minutes today.',
     )}`,
     text(total.note) ? `<p class="note">${html(text(total.note))}</p>` : '',
   ].join('');

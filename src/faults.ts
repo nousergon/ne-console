@@ -3,12 +3,15 @@
  * verdict beside it. A table the load did not vouch for is not known, never "no faults".
  */
 import { type Tone, table } from './blocks.ts';
+import { html } from './page.ts';
 import { type Json, list, num, stale, text } from './record.ts';
 
 export const ROWS = 'ops/checks/alerts-catalog-load/rows.json';
 export const CHECK = 'ops/checks/alerts-catalog-load/latest.json';
 /** The load runs hourly; a table older than this has missed more than two runs. */
 const MAX_MS = 3 * 3_600_000;
+/** The load writes its table and its verdict together; further apart than this, they are not one run. */
+const SAME_RUN_MS = 5 * 60_000;
 const OLDEST = 5;
 /** Each treatment in plain words, in the order the table lists them. */
 const TREATMENTS: [string, string][] = [
@@ -38,6 +41,15 @@ function problem(found: Faults, now: Date): string | undefined {
     return `The alert catalog load says ${text(found.check.status) || 'nothing'}.`;
   if (list(found.check.findings).some((one) => /freshness/.test(text(one.key)) && text(one.status) !== 'ok'))
     return 'The alert catalog load is behind, so open faults may be missing.';
+  const made = Date.parse(text(found.rows.generated_utc));
+  const ran = Date.parse(text(found.check.ran_at));
+  if (!(Math.abs(made - ran) <= SAME_RUN_MS))
+    return 'The open-faults table is not from the run the alert catalog load vouched for.';
+  const broken = (found.rows.rows as unknown[]).filter(
+    (row) =>
+      typeof row !== 'object' || row === null || Array.isArray(row) || typeof (row as Json).age_hours !== 'number',
+  ).length;
+  if (broken) return `${broken} open-fault row${broken === 1 ? ' is' : 's are'} not whole (no age in hours).`;
   return undefined;
 }
 
@@ -47,7 +59,7 @@ export function block(found: Faults, now: Date): { html: string; tone: Tone; sai
   const wrong = problem(found, now);
   if (wrong)
     return {
-      html: `<p>${wrong} Open faults are not known.</p>`,
+      html: `<p>${html(wrong)} Open faults are not known.</p>`,
       tone: 'unknown',
       said: 'open faults are not known',
     };
@@ -60,7 +72,9 @@ export function block(found: Faults, now: Date): { html: string; tone: Tone; sai
       (key): [string, string] => [key, key || 'not given'],
     ),
   ];
-  const urgent = rows.filter((row) => ['unrouted', 'incident'].includes(text(row.treatment)));
+  // A treatment that is missing or not one the table knows is no treatment: it needs someone like one never routed.
+  const routed = (key: string): boolean => known.has(key) && !['unrouted', 'incident'].includes(key);
+  const urgent = rows.filter((row) => !routed(text(row.treatment)));
   const tone: Tone = urgent.length ? 'bad' : 'good';
   const grid = table(
     ['Treatment', ...BANDS.map(([name]) => name), 'All'],
@@ -76,7 +90,7 @@ export function block(found: Faults, now: Date): { html: string; tone: Tone; sai
           ...BANDS.map(([, inBand]) => String(mine.filter((row) => inBand(hours(row))).length)),
           String(mine.length),
         ],
-        ...(['unrouted', 'incident'].includes(key) ? { tone: 'bad' as Tone } : {}),
+        ...(routed(key) ? {} : { tone: 'bad' as Tone }),
       })),
     'No fault is open.',
   );
@@ -101,7 +115,7 @@ export function block(found: Faults, now: Date): { html: string; tone: Tone; sai
     html: `${grid}${rows.length ? `<h3>Oldest ${Math.min(OLDEST, rows.length)}</h3>${oldest}` : ''}`,
     tone,
     said: urgent.length
-      ? `${urgent.length} open fault${urgent.length === 1 ? '' : 's'} with no treatment or an open incident`
+      ? `${urgent.length} open fault${urgent.length === 1 ? '' : 's'} with no known treatment or an open incident`
       : `${rows.length} open fault${rows.length === 1 ? '' : 's'}, each with a treatment`,
   };
 }

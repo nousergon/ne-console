@@ -15,6 +15,8 @@ export type Line = {
   model?: string | undefined;
   step?: string | undefined;
   since?: Date | undefined;
+  /** When the run last reported, where its record says. */
+  heard?: Date | undefined;
   note?: string | undefined;
 };
 export type Sources = { praxisRuns?: string; shipru?: string };
@@ -135,6 +137,7 @@ export function praxis(found: NonNullable<Read['praxis']>, now: Date): Line[] {
         model: text(run.model),
         step: text(run.step),
         since: time(run.started_at),
+        heard: last,
         note: late ? `No word since ${last ? clock(last) : 'its start'}; its lease has run out.` : note,
       } satisfies Line;
     })
@@ -238,7 +241,7 @@ export function table(found: Line[], now: Date): string {
   const minutes = (since?: Date): string =>
     since ? `${Math.max(0, Math.round((now.getTime() - since.getTime()) / 60_000))} min` : '';
   // A run with no word for over a day is not working now: it has no ending record (a Praxis fix), so it gets one line.
-  const silent = found.filter((line) => line.since && now.getTime() - line.since.getTime() > SILENT_MS);
+  const silent = found.filter((line) => line.heard && now.getTime() - line.heard.getTime() > SILENT_MS);
   const rows = found
     .filter((line) => !silent.includes(line))
     .map(
@@ -248,7 +251,7 @@ export function table(found: Line[], now: Date): string {
     .join('');
   return `<p class="as-of">Read ${html(clock(now))}</p><table><thead><tr><th>Runner</th><th>State</th><th>Item</th><th>Model</th><th>Step</th><th>Since</th><th>For</th><th>Note</th></tr></thead><tbody>${rows}</tbody></table>${
     silent.length
-      ? `<p class="note">${silent.length} old run${silent.length === 1 ? ' has' : 's have'} had no word for over a day and no ending record, so ${silent.length === 1 ? 'it is' : 'they are'} not shown as working: ${html(silent.map((line) => line.item ?? line.runner).join(', '))}.</p>`
+      ? `<p class="note">${silent.length} old run${silent.length === 1 ? ' has' : 's have'} had no word for over a day and no ending record, so ${silent.length === 1 ? 'it is' : 'they are'} listed here, not as working: ${html(silent.map((line) => `${line.item ?? line.runner} (${line.state.toLowerCase()})`).join(', '))}.</p>`
       : ''
   }`;
 }

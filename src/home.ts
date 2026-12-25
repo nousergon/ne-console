@@ -14,10 +14,10 @@ import { builderState, type Read as Praxis } from './praxis.ts';
 import { count, products } from './products.ts';
 import { fresh, list, num, problem, type Record_, text } from './record.ts';
 
-/** Until the old configuration repository's asks move to system-ops (by 12-30, before its archive), they are not listed here. */
+/** Until the asks in the old tracker move (by 12-30, before its archive), they are not listed here. */
 const OLD_ASKS_MOVE = new Date('2027-01-01T00:00:00Z');
 const OLD_ASKS_NOTE =
-  '<p class="note">Asks still filed in the old configuration repository are not counted here until they move to system-ops, planned by 30 December.</p>';
+  '<p class="note">Asks still filed in the old configuration repository are not counted here until they move, planned by 30 December.</p>';
 
 export type Parts = {
   waiting: Record_;
@@ -44,7 +44,6 @@ export function page(parts: Parts, now: Date): string {
   const ledger = fresh(parts.costs.ledger, now, LEDGER_MAX_MS, 'cost ledger', { rows: 'list' });
   // The same day, count and stall rule as the Praxis page.
   const builder = builderState(parts.praxis, now);
-  const praxisStale = builder.problem;
   const total = list(ledger.value.rows).find((row) => row.line_id === 'total') ?? {};
   const spent = num(total.mtd_usd);
   const budget = num(total.budget_usd);
@@ -83,9 +82,9 @@ export function page(parts: Parts, now: Date): string {
   ];
   const tradingUnknown = tradingTone === 'unknown';
   const tone: Tone =
-    broken || tradingTone === 'bad' || over || builder.stalled
+    broken || tradingTone === 'bad' || over || builder.tone === 'bad'
       ? 'bad'
-      : unmet || asksUnknown || partsUnknown || unknown || spendUnknown || tradingUnknown || praxisStale
+      : unmet || asksUnknown || partsUnknown || unknown || spendUnknown || tradingUnknown || builder.tone === 'unknown'
         ? 'unknown'
         : 'good';
   const numbers: Tile[] = [
@@ -112,10 +111,9 @@ export function page(parts: Parts, now: Date): string {
       label: 'Landed by Praxis',
       value: builder.landed === undefined ? '–' : String(builder.landed),
       note:
-        praxisStale ??
-        builder.stalled ??
+        builder.why ??
         `on ${builder.day || 'the last finished day'}${builder.running?.landed !== undefined ? `; ${builder.running.landed} so far today, closes 7 PM PT` : ''}`,
-      tone: builder.stalled ? 'bad' : builder.landed === undefined ? 'unknown' : 'plain',
+      tone: builder.tone === 'good' ? 'plain' : builder.tone,
     },
     {
       label: 'Components needing someone',
