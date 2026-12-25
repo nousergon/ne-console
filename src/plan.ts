@@ -3,7 +3,7 @@
  * its items are that issue's sub-issues; the hourly issue ledger publishes them with each item's state, so "done" is
  * the ledger's done: closed with proof.
  */
-import { type Cell, day, heading, problems, type Tile, type Tone, table, tiles, verdict, worst } from './blocks.ts';
+import { type Cell, day, heading, type Tile, type Tone, table, top, verdict, worst } from './blocks.ts';
 import { fresh, type Json, list, object, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
@@ -188,9 +188,7 @@ export function page(found: Read, now: Date): string {
     });
 
   return [
-    verdict(said, tone),
-    problems([plan.problem, ledger.problem, unbalanced]),
-    tiles(numbers),
+    top(said, tone, numbers, { problems: [plan.problem, ledger.problem, unbalanced] }),
     wrongRows.length ? `${heading('What is wrong')}${table(['What', 'Why', 'Who', 'Until'], wrongRows, '')}` : '',
     `${heading('Tracks')}${table(
       ['Track', 'Due', 'Done', 'Now', 'Next'],
