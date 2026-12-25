@@ -161,7 +161,23 @@ test('a missing disk record or routes check is unknown, not healthy', () => {
   assert.doesNotMatch(routes, /Every route can be used/);
 });
 
-test('a units scan that missed a unit never says no unit failed', () => {
+test("a units scan that missed a unit never says no unit failed, even beside the last full scan's ok", () => {
+  const earlier = new Date(now.getTime() - 900_000).toISOString();
+  const mismatched = platform(
+    {
+      units: [{ unit: 'a.service', kind: 'service', active_state: 'active', avg_cpu_share_pct: null }],
+      unitsAt: recent,
+      diskRecord: { generated_utc: recent, disk: { total_used_bytes: 1, capacity_bytes: 10 } },
+      checks: [
+        { id: 'box-units', found: { status: 'ok', ran_at: earlier, cadence_minutes: 15 } },
+        { id: 'alert-delivery', found: { status: 'ok', ran_at: recent, cadence_minutes: 180 } },
+      ],
+    },
+    '',
+    now,
+  );
+  assert.notEqual(verdictTone(mismatched), GOOD);
+  assert.doesNotMatch(mismatched, /no unit failed|0\.0%/);
   const html = platform(
     {
       units: [{ unit: 'a.service', kind: 'service', active_state: 'active', avg_cpu_share_pct: null }],

@@ -14,6 +14,8 @@ export const CHECKS = ['box-units', 'box_disk', 'box_memory_headroom', 'box-size
 export const DISK_LIMIT_PCT = 85;
 const TOP = 8;
 const UNITS_MAX_MS = 45 * 60_000;
+/** The units table and its check's verdict are written by one run within this of each other. */
+const SAME_RUN_MS = 60_000;
 
 export type Read = {
   units: Json[];
@@ -52,7 +54,10 @@ export function page(found: Read, components: string, now: Date): string {
   const unitsStale = stale({ generated_utc: found.unitsAt }, now, UNITS_MAX_MS, 'units table');
   // The units check says whether the scan read every unit; a partial scan is not a complete one, so its rows are not
   // used either.
-  const scan = verdictOf(found.checks.find((check) => check.id === 'box-units')?.found ?? {}, now);
+  // The verdict must be the same run's: the collector writes the rows, then that run's verdict, a moment apart.
+  const scanCheck = found.checks.find((check) => check.id === 'box-units')?.found ?? {};
+  const sameRun = Math.abs(Date.parse(text(scanCheck.ran_at)) - Date.parse(found.unitsAt ?? '')) <= SAME_RUN_MS;
+  const scan = sameRun ? verdictOf(scanCheck, now) : 'unknown';
   const known = found.units.length > 0 && unitsStale === undefined && scan === 'ok';
   const units = known ? found.units : [];
   const failed = units.filter((row) => row.active_state === 'failed');
@@ -145,12 +150,12 @@ export function page(found: Read, components: string, now: Date): string {
   const busiest = table(
     ['Service', 'CPU', 'Memory now', 'Peak', 'Restarts', 'Up since'],
     [...services]
-      .sort((a, b) => (num(b.avg_cpu_share_pct) ?? 0) - (num(a.avg_cpu_share_pct) ?? 0))
+      .sort((a, b) => (num(b.avg_cpu_share_pct) ?? -1) - (num(a.avg_cpu_share_pct) ?? -1))
       .slice(0, TOP)
       .map((row) => ({
         cells: [
           text(row.unit),
-          `${(num(row.avg_cpu_share_pct) ?? 0).toFixed(1)}%`,
+          num(row.avg_cpu_share_pct) === undefined ? '–' : `${num(row.avg_cpu_share_pct)?.toFixed(1)}%`,
           mib(num(row.memory_current_bytes)),
           mib(num(row.memory_peak_bytes)),
           String(num(row.restarts) ?? '–'),
