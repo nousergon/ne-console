@@ -1,5 +1,5 @@
 /**
- * The menu: the ten approved pages, in a fixed order. Each is a page the shell builds from its records. A new page is
+ * The menu: the approved pages, in a fixed order. Each is a page the shell builds from its records. A new page is
  * a decision, so it is a line here, not a row in a table.
  */
 
@@ -14,6 +14,7 @@ export const MENU: Menu = {
     { slug: 'praxis', title: 'Praxis', group: 'Products' },
     { slug: 'gen', title: 'Gen', group: 'Products' },
     { slug: 'router', title: 'Router', group: 'Products' },
+    { slug: 'plan', title: 'Plan', group: 'Organisation' },
     { slug: 'delivery', title: 'Delivery', group: 'Organisation' },
     { slug: 'costs', title: 'Costs', group: 'Organisation' },
     { slug: 'platform', title: 'Platform', group: 'Organisation' },
