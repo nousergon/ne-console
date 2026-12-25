@@ -11,10 +11,11 @@ nav a[aria-current]{background:#e8ecff}nav h2{margin:14px 8px 4px;color:#666;fon
 main{flex:1;display:flex;flex-direction:column;min-width:0}
 p.problem{margin:0;background:#fde8e8;padding:6px 12px}
 p.verdict{font-size:16px;padding:10px 12px;border-radius:6px;margin:0 0 12px}h2{font-size:15px;margin:20px 0 6px}
-.tiles{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}.tile{flex:1 1 150px;padding:8px 10px;border-radius:6px;display:flex;flex-direction:column}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px;margin-bottom:12px}.tile{padding:8px 10px;border-radius:6px;display:flex;flex-direction:column}
 .tile b{font-size:20px}.tile small{color:#555}.charts{display:flex;flex-wrap:wrap;gap:16px}figure{margin:0;flex:1 1 420px;max-width:680px}
 figcaption{font-weight:600;margin-bottom:4px}svg{width:100%;height:auto;font-size:10px;fill:#555}.legend span{margin-right:12px;white-space:nowrap}
 .legend i{display:inline-block;width:10px;height:3px;margin-right:4px;vertical-align:middle}
+.marks{font-size:12px;color:#5a7a40;margin:2px 0}
 section{padding:12px;overflow:auto}table{border-collapse:collapse}td,th{border-bottom:1px solid #eee;padding:4px 8px;text-align:left;vertical-align:top}p.as-of{color:#666;margin:0 0 8px}
 td{white-space:nowrap}td:last-child{white-space:normal}
 .grid td.cell{width:14px;min-width:14px;padding:0;border:1px solid #fff;background:#eef0f3}.grid td.ran{background:#4b9b6a}.grid td.missed{background:#dc2626}.grid th{font-weight:normal;color:#666;padding:2px}.note{color:#666;font-size:.85em}

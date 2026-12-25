@@ -2,7 +2,7 @@
  * Costs: will the month end inside its budget, which lines are over, how much of each subscription's week is used,
  * and how many paid CI minutes today will take. Reads the cost ledger's table and the same-day Actions pace record.
  */
-import { type Signal, type Tile, type Tone, table, top, usd, verdict, worst } from './blocks.ts';
+import { plain, type Signal, type Tile, type Tone, table, top, usd, verdict, worst } from './blocks.ts';
 import { line } from './chart.ts';
 import { html } from './page.ts';
 import { DAILY_MAX_MS, fresh, type Json, list, num, object, text } from './record.ts';
@@ -145,7 +145,7 @@ export function page(found: Read, now: Date): string {
       )
       .map((row) => ({
         cells: [
-          text(row.service),
+          plain(text(row.service)),
           usd(num(row.mtd_usd)),
           usd(num(row.budget_usd)),
           usd(num(row.forecast_usd)),

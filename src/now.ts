@@ -4,6 +4,7 @@
  * missing, unreadable or late reads Unknown or Not responding, never Idle. Nothing here touches the database.
  */
 import { html } from './page.ts';
+import { clock } from './record.ts';
 import type { S3 } from './s3.ts';
 
 export type State = 'Working' | 'Idle' | 'Not responding' | 'Unknown';
@@ -134,7 +135,7 @@ export function praxis(found: NonNullable<Read['praxis']>, now: Date): Line[] {
         model: text(run.model),
         step: text(run.step),
         since: time(run.started_at),
-        note: late ? `No word since ${last?.toISOString() ?? 'its start'}; its lease has run out.` : note,
+        note: late ? `No word since ${last ? clock(last) : 'its start'}; its lease has run out.` : note,
       } satisfies Line;
     })
     .sort((a, b) => a.state.localeCompare(b.state) || (a.since?.getTime() ?? 0) - (b.since?.getTime() ?? 0));
@@ -174,7 +175,7 @@ export function shipru(found: NonNullable<Read['shipru']>, now: Date): Line[] {
     return [{ runner: 'Shipru', state: 'Unknown', note: 'Its report could not be read.' }];
   const ran = time(report.ran_at);
   if (ran === undefined || now.getTime() - ran.getTime() > SHIPRU_LATE_MS)
-    return [{ runner: 'Shipru', state: 'Not responding', note: `Last report ${ran?.toISOString() ?? 'unknown'}.` }];
+    return [{ runner: 'Shipru', state: 'Not responding', note: `Last report ${clock(ran)}.` }];
   const rows = (Array.isArray(report.rows) ? report.rows : []).filter(
     (row): row is Row => typeof row === 'object' && row !== null,
   );
@@ -236,8 +237,8 @@ export function table(found: Line[], now: Date): string {
   const rows = found
     .map(
       (line) =>
-        `<tr><td>${html(line.runner)}</td><td style="background:${COLOR[line.state]}">${html(line.state)}</td><td>${html(line.item ?? '')}</td><td>${html(line.model ?? '')}</td><td>${html(line.step ?? '')}</td><td>${html(line.since?.toISOString().replace('T', ' ').slice(0, 16) ?? '')}</td><td>${minutes(line.since)}</td><td>${html(line.note ?? '')}</td></tr>`,
+        `<tr><td>${html(line.runner)}</td><td style="background:${COLOR[line.state]}">${html(line.state)}</td><td>${html(line.item ?? '')}</td><td>${html(line.model ?? '')}</td><td>${html(line.step ?? '')}</td><td>${html(line.since ? clock(line.since) : '')}</td><td>${minutes(line.since)}</td><td>${html(line.note ?? '')}</td></tr>`,
     )
     .join('');
-  return `<p class="as-of">Read ${html(now.toISOString().replace('T', ' ').slice(0, 19))} UTC</p><table><thead><tr><th>Runner</th><th>State</th><th>Item</th><th>Model</th><th>Step</th><th>Since (UTC)</th><th>For</th><th>Note</th></tr></thead><tbody>${rows}</tbody></table>`;
+  return `<p class="as-of">Read ${html(clock(now))}</p><table><thead><tr><th>Runner</th><th>State</th><th>Item</th><th>Model</th><th>Step</th><th>Since</th><th>For</th><th>Note</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
