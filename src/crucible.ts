@@ -142,21 +142,16 @@ export function problemsAt(found: Read, now: Date): string[] {
   ].filter((line): line is string => line !== undefined);
 }
 
-/** The page as HTML. `nameLimitPct` is the deployment's single-name limit, from its config; unset shows no limit. */
-export function page(found: Read, components: string, now: Date, nameLimitPct?: number): string {
-  const trouble = problemsAt(found, now);
-  // An old performance record is not used: its returns read as not known.
-  const perf = found.perf && !stale(found.perf, now, TRADING_MAX_MS, 'performance record') ? found.perf : undefined;
-  // Old trading records are not used either: what they said reads as not known.
+/**
+ * The latest trading day as Crucible and Home both judge it: old trading records are not used, and the books are
+ * known to agree only from a readable, current check of a readable, current latest session.
+ */
+export function lastDay(found: Read, now: Date) {
   const current = (one: Json | undefined): Json | undefined => (one && !oldDay(one.trading_day, now) ? one : undefined);
   const sessionRecord = current(found.orders);
-  const bookRecord = current(found.book);
   const session = object(sessionRecord?.summary);
   const day = text(sessionRecord?.trading_day);
-  const sent = num(session.n_orders);
-  const filled = num(session.n_filled);
   const latest = found.reconciliations.at(-1);
-  // The books are known to agree only from a readable, current check of a readable, current latest session.
   const checked =
     sessionRecord !== undefined &&
     day !== '' &&
@@ -164,7 +159,28 @@ export function page(found: Read, components: string, now: Date, nameLimitPct?: 
     !latest.unread &&
     !oldDay(latest.trading_day, now) &&
     text(latest.trading_day) >= day;
-  const clean = checked && latest?.clean === true;
+  return {
+    sessionRecord,
+    bookRecord: current(found.book),
+    session,
+    day,
+    sent: num(session.n_orders),
+    filled: num(session.n_filled),
+    latest,
+    checked,
+    clean: checked && latest?.clean === true,
+    trouble: problemsAt(found, now),
+  };
+}
+
+/** The page as HTML. `nameLimitPct` is the deployment's single-name limit, from its config; unset shows no limit. */
+export function page(found: Read, components: string, now: Date, nameLimitPct?: number): string {
+  // An old performance record is not used: its returns read as not known.
+  const perf = found.perf && !stale(found.perf, now, TRADING_MAX_MS, 'performance record') ? found.perf : undefined;
+  const { sessionRecord, bookRecord, session, day, sent, filled, latest, checked, clean, trouble } = lastDay(
+    found,
+    now,
+  );
   const inception = object(window(perf, 'inception').cells);
   const mine = num(object(inception.absolute).return_pct);
   const spy = num(object(inception.vs_spy).benchmark_pct);

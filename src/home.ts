@@ -6,7 +6,7 @@
 import { asks } from './actions.ts';
 import { pct, type Tile, type Tone, tiles, usd, verdict } from './blocks.ts';
 import { type Read as Costs, LEDGER_MAX_MS } from './costs.ts';
-import { problemsAt, type Read as Trading } from './crucible.ts';
+import { lastDay, type Read as Trading } from './crucible.ts';
 import type { Line } from './now.ts';
 import { table as running } from './now.ts';
 import { html } from './page.ts';
@@ -33,13 +33,9 @@ export function page(parts: Parts, now: Date): string {
   const counted = partsUnknown ? [] : count(parts.components);
   const broken = counted.reduce((sum, line) => sum + line.bad.length, 0);
   const unknown = counted.reduce((sum, line) => sum + line.unknown.length, 0);
-  const session = object(parts.trading.orders?.summary);
-  const sent = num(session.n_orders);
-  const filled = num(session.n_filled);
-  const clean = parts.trading.reconciliations.at(-1)?.clean === true;
-  // The same records and the same age rule as the Crucible, Costs and Praxis pages.
-  const tradingTrouble = problemsAt(parts.trading, now);
-  const tradedWell = tradingTrouble.length === 0 && sent !== undefined && filled === sent && clean;
+  // The same records and the same rules as the Crucible, Costs and Praxis pages.
+  const { day, sent, filled, clean, trouble: tradingTrouble } = lastDay(parts.trading, now);
+  const tradedWell = tradingTrouble.length === 0 && sent !== undefined && sent > 0 && filled === sent && clean;
   const ledger = fresh(parts.costs.ledger, now, LEDGER_MAX_MS, 'cost ledger', { rows: 'list' });
   const praxis = fresh(parts.praxis.praxis, now, PRAXIS_MAX_MS, 'Praxis record', { summary: 'string' });
   const praxisStale = parts.praxis.problem ?? praxis.problem;
@@ -82,10 +78,10 @@ export function page(parts: Parts, now: Date): string {
   const numbers: Tile[] = [
     {
       label: 'Last trading day',
-      value: sent !== undefined ? `${filled ?? '?'} of ${sent} filled` : 'no record',
-      note:
-        tradingTrouble[0] ??
-        `${parts.trading.orders?.trading_day ?? ''}; books ${clean ? 'agree with' : 'differ from'} the broker`,
+      value: day && sent !== undefined ? `${filled ?? '?'} of ${sent} filled` : 'not known',
+      note: tradingTrouble.length
+        ? tradingTrouble.join(' ')
+        : `${day}; books ${clean ? 'agree with' : 'differ from'} the broker`,
       tone: tradingUnknown ? 'unknown' : tradedWell ? 'good' : 'bad',
     },
     {

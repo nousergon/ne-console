@@ -50,12 +50,21 @@ export function page(found: Read, components: string, now: Date): string {
   // The units table is written every 15 minutes; past 45 it is out of date, the box can't be seen and none of its
   // rows is used.
   const unitsStale = stale({ generated_utc: found.unitsAt }, now, UNITS_MAX_MS, 'units table');
-  const known = found.units.length > 0 && unitsStale === undefined;
+  // The units check says whether the scan read every unit; a partial scan is not a complete one, so its rows are not
+  // used either.
+  const scan = verdictOf(found.checks.find((check) => check.id === 'box-units')?.found ?? {}, now);
+  const known = found.units.length > 0 && unitsStale === undefined && scan === 'ok';
   const units = known ? found.units : [];
   const failed = units.filter((row) => row.active_state === 'failed');
   const services = units.filter((row) => row.kind === 'service' && row.active_state === 'active');
-  const cpu = services.reduce((sum, row) => sum + (num(row.avg_cpu_share_pct) ?? 0), 0);
-  const memory = services.reduce((sum, row) => sum + (num(row.memory_current_bytes) ?? 0), 0);
+  // A counter the collector could not read is null: it is counted as missing, never as zero.
+  const total = (field: string): { sum: number; missing: number } => {
+    const read = services.map((row) => num(row[field]));
+    const known = read.filter((value): value is number => value !== undefined);
+    return { sum: known.reduce((sum, value) => sum + value, 0), missing: read.length - known.length };
+  };
+  const cpu = total('avg_cpu_share_pct');
+  const memory = total('memory_current_bytes');
   const disk = object(fresh(found.diskRecord, now, DAILY_MAX_MS, 'disk record', { disk: 'object' }).value.disk);
   const used = num(disk.total_used_bytes);
   const capacity = num(disk.capacity_bytes);
@@ -70,7 +79,12 @@ export function page(found: Read, components: string, now: Date): string {
         ? 'unknown'
         : 'good';
   const said = !known
-    ? (unitsStale ?? 'The box cannot be seen: its units table could not be read.').replace(/\.$/, '')
+    ? (
+        unitsStale ??
+        (found.units.length === 0
+          ? 'The box cannot be seen: its units table could not be read.'
+          : 'The box cannot be fully seen: its units scan did not read every unit, so which units failed is not known.')
+      ).replace(/\.$/, '')
     : [
         failed.length ? `${failed.length} of ${found.units.length} units are in a failed state` : 'no unit failed',
         diskPct === undefined ? 'disk use is not known' : `disk ${diskPct.toFixed(0)}% full`,
@@ -95,14 +109,16 @@ export function page(found: Read, components: string, now: Date): string {
     },
     {
       label: 'CPU used by services',
-      value: known ? `${cpu.toFixed(1)}%` : '–',
-      note: 'average since each started, all cores',
+      value: known && services.length > cpu.missing ? `${cpu.sum.toFixed(1)}%` : '–',
+      note: `average since each started, all cores${cpu.missing ? `; ${cpu.missing} services without a reading` : ''}`,
       tone: known ? 'plain' : 'unknown',
     },
     {
       label: 'Memory held by services',
-      value: known ? mib(memory) : '–',
-      note: known ? `${services.length} services running` : 'the units table is not current',
+      value: known && services.length > memory.missing ? mib(memory.sum) : '–',
+      note: known
+        ? `${services.length} services running${memory.missing ? `, ${memory.missing} without a reading` : ''}`
+        : 'the units table is not current or complete',
       tone: known ? 'plain' : 'unknown',
     },
     {

@@ -78,6 +78,13 @@ for (const [when, s3] of Object.entries(stores)) {
         const first = /<p class="verdict" style="background:([^"]+)"/.exec(body)?.[1];
         assert.ok(first, `${item.slug}: no verdict`);
         assert.notEqual(first, GOOD, `${item.slug}: verdict is green`);
+        // A current check that says ok may colour its own tile; an unread or old record may colour none.
+        if (!when.startsWith('every record is current'))
+          assert.doesNotMatch(
+            body,
+            new RegExp(`class="tile" style="background:${GOOD}"`),
+            `${item.slug}: a tile is green`,
+          );
         assert.doesNotMatch(body, ALL_CLEAR, `${item.slug}: says all clear`);
       }
     } finally {
@@ -131,7 +138,10 @@ test('a missing disk record or routes check is unknown, not healthy', () => {
       units: [{ unit: 'a.service', kind: 'service', active_state: 'active' }],
       unitsAt: recent,
       diskRecord: {},
-      checks: [{ id: 'alert-delivery', found: { status: 'ok', ran_at: recent, cadence_minutes: 180 } }],
+      checks: [
+        { id: 'box-units', found: { status: 'ok', ran_at: recent, cadence_minutes: 15 } },
+        { id: 'alert-delivery', found: { status: 'ok', ran_at: recent, cadence_minutes: 180 } },
+      ],
     },
     '',
     now,
@@ -149,4 +159,22 @@ test('a missing disk record or routes check is unknown, not healthy', () => {
   );
   assert.notEqual(verdictTone(routes), GOOD);
   assert.doesNotMatch(routes, /Every route can be used/);
+});
+
+test('a units scan that missed a unit never says no unit failed', () => {
+  const html = platform(
+    {
+      units: [{ unit: 'a.service', kind: 'service', active_state: 'active', avg_cpu_share_pct: null }],
+      unitsAt: recent,
+      diskRecord: { generated_utc: recent, disk: { total_used_bytes: 1, capacity_bytes: 10 } },
+      checks: [
+        { id: 'box-units', found: { status: 'unknown', ran_at: recent, cadence_minutes: 15 } },
+        { id: 'alert-delivery', found: { status: 'ok', ran_at: recent, cadence_minutes: 180 } },
+      ],
+    },
+    '',
+    now,
+  );
+  assert.notEqual(verdictTone(html), GOOD);
+  assert.doesNotMatch(html, /no unit failed|No unit failed/);
 });
