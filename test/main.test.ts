@@ -11,10 +11,23 @@ async function started(base: string) {
   return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
 }
 
-test('the menu holds the ten approved pages and nothing else', () => {
+test('the menu holds the approved pages and nothing else (the Shipru vs Praxis page is temporary, by the owner on 12-25)', () => {
   assert.deepEqual(
     MENU.items.map((item) => item.title),
-    ['Home', 'Crucible', 'Data', 'Praxis', 'Gen', 'Router', 'Delivery', 'Costs', 'Platform', 'Media'],
+    [
+      'Home',
+      'Crucible',
+      'Data',
+      'Praxis',
+      'Gen',
+      'Router',
+      'Shipru vs Praxis',
+      'Plan',
+      'Delivery',
+      'Costs',
+      'Platform',
+      'Media',
+    ],
   );
 });
 
@@ -41,4 +54,17 @@ test('a saved Now or Actions link lands on Home, which replaced them', async () 
   assert.equal(moved.headers.get('location'), '/next/p/home');
   assert.match(home, /Waiting on you/);
   assert.match(home, /no record store configured/);
+});
+
+test('a page read as text keeps its colours in words and its record text, and runs nothing', async () => {
+  const { text } = await import('../src/text.ts');
+  const out = text(
+    '<p class="verdict" style="background:#fdd8d8">2 &#60;b&#62;bad&#60;/b&#62; things.</p><script>x()</script>' +
+      '<div class="tiles"><div class="tile" style="background:#fde9c8"><b>–</b><span>Spend</span><small>not read</small></div></div>' +
+      '<table><thead><tr><th>A</th></tr></thead><tbody><tr><td style="background:#d7f5dd">ok | fine</td></tr></tbody></table>',
+  );
+  assert.match(out, /^\[RED\] 2 <b>bad<\/b> things\./);
+  assert.match(out, /- Spend: – \(not read\) \[AMBER, not known\]/);
+  assert.match(out, /\| ok \/ fine \[GREEN\] \|/);
+  assert.doesNotMatch(out, /x\(\)/);
 });

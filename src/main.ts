@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { fileURLToPath } from 'node:url';
+import { page as compare, history } from './compare.ts';
 import { page as costs, read as ledger } from './costs.ts';
 import { page as crucible, read as trading } from './crucible.ts';
 import { page as data, read as feeds } from './data.ts';
@@ -12,12 +13,14 @@ import { page as media, read as readings } from './media.ts';
 import { MENU } from './menu.ts';
 import { judge, read, type Sources } from './now.ts';
 import { render } from './page.ts';
+import { page as plan, read as tracks } from './plan.ts';
 import { read as box, page as platform } from './platform.ts';
 import { read as builder, page as praxis } from './praxis.ts';
 import { components } from './products.ts';
 import { record } from './record.ts';
 import { page as router, read as routes } from './router.ts';
 import { bucket, type S3 } from './s3.ts';
+import { text } from './text.ts';
 
 export type Log = (event: string, fields?: Record<string, unknown>) => void;
 /** The path the console is served under on its host, such as `/next`; empty at the root. */
@@ -78,6 +81,11 @@ const OWN: Record<string, (records: Records, at: Date, log: Log) => Promise<stri
     });
     return data(found, components(parts, ['Data'], at), at);
   },
+  plan: async (records, at, log) => {
+    const found = await recent(records, 'plan', at, () => tracks(records.s3));
+    log('plan', { read: found.problem === undefined });
+    return plan(found, at);
+  },
   delivery: async (records, at, log) => {
     const found = await recent(records, 'delivery', at, () => work(records.s3));
     log('delivery', { repos: found.lines.length });
@@ -111,6 +119,24 @@ const OWN: Record<string, (records: Records, at: Date, log: Log) => Promise<stri
     ]);
     log('praxis', { read: found.problem === undefined });
     return praxis(found, components(parts, ['Praxis'], at), at);
+  },
+  compare: async (records, at, log) => {
+    const [found, past] = await Promise.all([
+      recent(records, 'praxis', at, () => builder(records.s3, records.sources.shipru)),
+      recent(records, 'praxis-history', at, () => history(records.s3)),
+    ]);
+    log('compare', {
+      read: found.problem === undefined,
+      shipru: Object.keys(found.shipru).length > 0,
+      history: past.problem === undefined,
+      issues: past.rows.length,
+    });
+    return compare(
+      found,
+      { signoff: process.env.CONSOLE_COMPARE_SIGNOFF_URL, checklist: process.env.CONSOLE_COMPARE_CHECKLIST_URL },
+      at,
+      past,
+    );
   },
   platform: async (records, at, log) => {
     const [found, parts] = await Promise.all([
@@ -162,6 +188,21 @@ async function answer(
     return void response
       .writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
       .end(await build(records, new Date(), log));
+  }
+  // Each page as plain text, for a reader who cannot open the console; /text lists the pages, one slug a line.
+  if (url === '/text')
+    return void response
+      .writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
+      .end(`${MENU.items.map((item) => item.slug).join('\n')}\n`);
+  const plain = /^\/text\/([a-z0-9-]+)$/.exec(url)?.[1];
+  if (plain !== undefined) {
+    const build = Object.hasOwn(OWN, plain) ? OWN[plain] : undefined;
+    if (build === undefined) return void response.writeHead(404).end('No such page');
+    const title = MENU.items.find((item) => item.slug === plain)?.title ?? plain;
+    const at = new Date();
+    return void response
+      .writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
+      .end(`# ${title}\nRead ${at.toISOString()}\n\n${text(await build(records, at, log))}`);
   }
   const slug = /^\/p\/([a-z0-9-]+)$/.exec(url)?.[1];
   if (slug === undefined) return void response.writeHead(404).end('No such page');

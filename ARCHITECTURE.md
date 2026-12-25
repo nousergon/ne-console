@@ -5,8 +5,9 @@ One row per module. A new module adds its row.
 | Module            | The one thing it owns                                                                                                              |
 | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | `src/main.ts`     | Serve the shell, route each page to its module, share record reads for 30 s (15 min for slow ones), log one JSON line per key step |
-| `src/menu.ts`     | The ten approved pages, in order                                                                                                   |
+| `src/menu.ts`     | The approved pages, in order                                                                                                       |
 | `src/page.ts`     | Render one page: the menu beside the page's content, and the shared style                                                          |
+| `src/text.ts`     | A page as plain text (verdict and tile colours in words, tables as rows) for readers who cannot open the console                   |
 | `src/blocks.ts`   | The parts every page is built from: verdict line, number tiles, tables, check table, number formats                                |
 | `src/chart.ts`    | An inline SVG line chart with dated marks                                                                                          |
 | `src/home.ts`     | Home: the verdict, four numbers, asks, runners and one row per page                                                                |
@@ -16,8 +17,10 @@ One row per module. A new module adds its row.
 | `src/crucible.ts` | Crucible: trading day, returns against benchmarks, models in use, holdings, orders, broker checks                                  |
 | `src/data.ts`     | Data: feeds that ran when due, a 14-day feed grid and board progress                                                               |
 | `src/praxis.ts`   | Praxis with Shipru: items landed, cost, review outcomes, alerts and latest runs                                                    |
+| `src/compare.ts`  | Temporary: Shipru beside Praxis, job by job, for their side-by-side week; deleted once it is decided                               |
 | `src/gen.ts`      | Gen: answering, conversation tests on the newest build, release, backup and calls                                                  |
 | `src/router.ts`   | Router: model calls by program and model, latency, spend and routes that cannot be used                                            |
+| `src/plan.ts`     | Plan: each track's items done, in progress and next, from the issue ledger's track rows                                            |
 | `src/delivery.ts` | Delivery: open issues, items landed and lines of code                                                                              |
 | `src/costs.ts`    | Costs: month against budget, lines over, subscription weeks used and paid CI minutes                                               |
 | `src/platform.ts` | Platform: failed units, disk, CPU and memory by service, alert delivery and the box's checks                                       |

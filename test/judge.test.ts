@@ -253,3 +253,81 @@ test("no page gets a current Praxis record's old days, with or without an open s
     assert.doesNotMatch(html, /40 items landed in 7 days/);
   }
 });
+
+test('the Shipru and Praxis comparison never counts a withdrawn issue or an unfinished run as ended', async () => {
+  const { page: compare } = await import('../src/compare.ts');
+  const html = compare(
+    {
+      praxis: {
+        generated_utc: recent,
+        cadence_minutes: 30,
+        rows: [
+          { table: 'run', item: 'krepis#1', outcome: 'landed', started_at: recent },
+          { table: 'run', item: 'krepis#2', outcome: 'pending_merge', started_at: recent },
+        ],
+      },
+      shipru: {
+        generated_utc: recent,
+        cadence_minutes: 5,
+        rows: [
+          { table: 'issue', item: 'nousergon/agens#1', stage: 'landed', unaided: true, ended: recent, taken: recent },
+          { table: 'issue', item: 'nousergon/agens#2', stage: 'withdrawn', ended: recent, taken: recent },
+          { table: 'issue', item: 'nousergon/agens#3', stage: 'reviewing', taken: recent, writing_minutes: 9 },
+        ],
+      },
+    } as never,
+    { signoff: 'https://example.com/signoff' },
+    now,
+  );
+  assert.match(html, /Shipru: 1 issues ended, 100% without help \(1 of 1\)/);
+  assert.match(html, /Praxis: 1 runs ended, 100% landed \(1 of 1\)/);
+  assert.match(html, /href="https:\/\/github.com\/nousergon\/krepis\/issues\/1"/);
+  // Minutes or failures that only some ended issues record are not summed into a smaller number.
+  assert.doesNotMatch(html, /writing 9/);
+  assert.match(html, /Failures, and whose<\/td><td[^>]*>not recorded yet/);
+});
+
+test('a page that only shows figures is never green', () => {
+  assert.notEqual(tone(top('Two figures.', 'plain', [{ label: 'A', value: '3', tone: 'plain' }])), GOOD);
+});
+
+test("the comparison never shows Praxis's steps from an old or unreadable issue history, or a partial sum", async () => {
+  const { praxisSteps } = await import('../src/compare.ts');
+  const at = (minutes: number) => new Date(now.getTime() - minutes * 60_000).toISOString();
+  const rows = [
+    {
+      repo: 'krepis',
+      issue: 1,
+      history: [
+        { stage: 'ready', at: at(100) },
+        { stage: 'claimed', at: at(90) },
+        { stage: 'needs_fix', at: at(80), reason_code: 'setup_failed' },
+        { stage: 'claimed', at: at(70) },
+        { stage: 'needs_fix', at: at(60), reason_code: 'something_new' },
+      ],
+    },
+    // Still in a step: its writing time has no end yet, so none of it is summed.
+    { repo: 'krepis', issue: 2, history: [{ stage: 'claimed', at: at(500) }] },
+    // Begun before the week: its earlier steps are outside the window, so none of it is summed.
+    {
+      repo: 'krepis',
+      issue: 3,
+      history: [
+        { stage: 'claimed', at: at(8 * 1440) },
+        { stage: 'landed', at: at(30) },
+      ],
+    },
+  ];
+  // Praxis writes its history once a sweep day, so one written 20 hours ago is current.
+  const good = praxisSteps({ rows, bad: 0, written: new Date(now.getTime() - 20 * 3_600_000) }, now);
+  assert.match(good.failures ?? '', /2 failures; naming ours 1, the model 0, the issue 0, not sorted 1/);
+  assert.match(good.steps ?? '', /waiting 10, writing 20, reviewing 0, merging 0 min over 1 issues/);
+  assert.match(good.steps ?? '', /2 still in a step or begun earlier are left out/);
+  const old = new Date(now.getTime() - 30 * 3_600_000);
+  for (const found of [
+    { rows, bad: 0, written: old },
+    { rows, bad: 1, written: now },
+    { rows: [], bad: 0, problem: 'x' },
+  ])
+    assert.equal(praxisSteps(found, now).steps, undefined);
+});
