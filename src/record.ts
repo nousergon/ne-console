@@ -51,7 +51,7 @@ export function stale(found: Json, now: Date, maxMs: number, what: string): stri
   const limit = until ?? (written && new Date(written.getTime() + (cadence ? 2 * cadence * 60_000 : maxMs)));
   if (limit === undefined) return `The ${what} does not say when it was written.`;
   return limit.getTime() < now.getTime()
-    ? `The ${what} is out of date: it was written ${written ? `${minute(written)} UTC` : 'at an unknown time'}.`
+    ? `The ${what} is out of date: it was written ${written ? clock(written) : 'at an unknown time'}.`
     : undefined;
 }
 
@@ -134,13 +134,23 @@ export async function record(s3: S3 | undefined, prefix: string | undefined, wha
   return found;
 }
 
-const minute = (at: Date): string => at.toISOString().replace('T', ' ').slice(0, 16);
+/** A moment as the reader lives it: Pacific time to the minute, "Thu Dec 24, 5:33 PM PT". The one clock of every page. */
+const PACIFIC = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/Los_Angeles',
+  weekday: 'short',
+  month: 'short',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+});
+export const clock = (at: Date | undefined): string =>
+  at === undefined || Number.isNaN(at.getTime()) ? 'an unknown time' : `${PACIFIC.format(at)} PT`;
 
 /** Why the table can't be trusted at `now`, if it can't. `what` names it. */
 export function problem(found: Record_, now: Date, what: string): string | undefined {
   if (found.unread) return found.unread;
   if (found.validUntil === undefined || found.validUntil.getTime() < now.getTime())
-    return `The ${what} is out of date: its check last ran ${found.ranAt ? `${minute(found.ranAt)} UTC` : 'at an unknown time'}.`;
+    return `The ${what} is out of date: its check last ran ${found.ranAt ? clock(found.ranAt) : 'at an unknown time'}.`;
   if (found.status !== 'ok') return `Its check says ${found.status || 'nothing'}: ${found.summary ?? ''}`;
   return undefined;
 }
@@ -150,5 +160,5 @@ export function head(found: Record_, now: Date, what: string): string {
   const wrong = problem(found, now, what);
   return wrong
     ? `<p class="problem">${html(wrong)}</p>`
-    : `<p class="as-of">Checked ${html(found.ranAt ? minute(found.ranAt) : '')} UTC, read ${html(minute(now))} UTC</p>`;
+    : `<p class="as-of">Checked ${html(clock(found.ranAt))}, read ${html(clock(now))}</p>`;
 }

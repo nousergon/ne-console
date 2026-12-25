@@ -2,7 +2,7 @@
  * Praxis, with Shipru beside it: how much work landed, at what cost, and what stops more landing. Reads Praxis's
  * day record (its rows: one per day, model family, meter, recent run and open alert) and Shipru's.
  */
-import { dayAge, type Tile, type Tone, table, top, usd, verdict } from './blocks.ts';
+import { type Cell, dayAge, type Tile, type Tone, table, top, usd, verdict } from './blocks.ts';
 import { line } from './chart.ts';
 import { html } from './page.ts';
 import { dayBehind, fresh, type Json, list, num, object, text } from './record.ts';
@@ -66,6 +66,20 @@ export function builderState(found: Read, now: Date) {
       ? `Praxis is stalled: work is ready and nothing has landed for ${hours ? `${hours} h` : 'over 3 h'}`
       : undefined,
   };
+}
+
+/**
+ * An alert's message as two short cells: what is wrong (its measure and value, without the breakdown) and the first
+ * step to take; the whole message opens on a click. Messages read "Praxis: <alert>: <measure> is N (...) (above X).
+ * <steps>"; one that doesn't is shown whole.
+ */
+export function alertSaid(message: string): [Cell, Cell] {
+  const whole = message.replace(/ See https:\S+$/, '');
+  const body = whole.replace(/^Praxis: [\w:-]+: /, '');
+  const [first = '', ...rest] = body.split(/(?<=\.) (?=[A-Z])/);
+  const wrong = first.replace(/ \([^)]*\)/g, '').replace(/\.$/, '');
+  const step = rest[0] ?? '';
+  return [wrong || whole, step ? { text: step.replace(/[;:] .*$/, '.'), more: whole } : ''];
 }
 
 export function page(found: Read, components: string, now: Date): string {
@@ -155,11 +169,13 @@ export function page(found: Read, components: string, now: Date): string {
     ? `<p class="note">Budget meters used: ${[...meters].map(([name, used]) => `${html(name)} ${used ?? '–'}%`).join(', ')}.</p>`
     : '';
   const open = table(
-    ['Alert', 'What to do'],
+    ['Alert', 'What is wrong', 'Next step'],
     alerts.map((row) => ({
       cells: [
-        text(row.alert).replace(/^sweep-producer-failure:/, ''),
-        text(row.message).replace(/ See https:\S+$/, ''),
+        text(row.alert)
+          .replace(/^sweep-producer-failure:/, '')
+          .replace(/-/g, ' '),
+        ...alertSaid(text(row.message)),
       ],
       tone: 'bad' as const,
     })),
