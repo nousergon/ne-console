@@ -97,6 +97,7 @@ export function page(parts: Parts, now: Date): string {
         (row) =>
           row.table === 'issue' &&
           text(row.stage) === 'landed' &&
+          Date.parse(text(row.ended)) <= now.getTime() &&
           now.getTime() - Date.parse(text(row.ended)) <= 86_400_000,
       ).length;
   const usage = usageTile(parts.usage, now);
@@ -123,10 +124,13 @@ export function page(parts: Parts, now: Date): string {
     {
       label: 'Landed by Praxis',
       value: builder.landed === undefined ? '–' : String(builder.landed),
-      note:
+      note: `${
         builder.why ??
-        `on ${builder.day || 'the last finished day'}${builder.running?.landed !== undefined ? `; ${builder.running.landed} so far today, closes 7 PM PT` : ''}; Shipru ${shipruLanded === undefined ? 'not known' : `${shipruLanded} in the last 24 h`}`,
-      tone: builder.tone === 'good' ? 'plain' : builder.tone,
+        `on ${builder.day || 'the last finished day'}${builder.running?.landed !== undefined ? `; ${builder.running.landed} so far today, closes 7 PM PT` : ''}`
+      }; Shipru ${shipruLanded === undefined ? 'not known' : `${shipruLanded} in the last 24 h`}`,
+      // A Shipru count that is not known makes the tile, and the verdict, not known: it is shown, never assumed.
+      tone:
+        builder.tone === 'bad' ? 'bad' : shipru.problem ? 'unknown' : builder.tone === 'good' ? 'plain' : builder.tone,
     },
     {
       label: 'Components needing someone',
@@ -139,7 +143,7 @@ export function page(parts: Parts, now: Date): string {
   ];
   const part = (title: string, body: string): string => `<h2>${html(title)}</h2>${body}`;
   return [
-    top(`${said.join('; ')}.`, tone, numbers, { problems: usage.problems }),
+    top(`${said.join('; ')}.`, tone, numbers, { problems: [...usage.problems, shipru.problem] }),
     part('Waiting on you', asks(parts.waiting, now) + (now < OLD_ASKS_MOVE ? OLD_ASKS_NOTE : '')),
     part('Working now', running(parts.lines, now)),
     part('Each page', products(parts.components, now)),

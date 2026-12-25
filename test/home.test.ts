@@ -109,3 +109,37 @@ test('a weekday with no order book for today is never shown as in', async () => 
   assert.equal(todayBook(found('2026-12-22'), new Date('2026-12-23T13:00:00Z')).value, 'not yet');
   assert.equal(todayBook(found('2026-12-24'), new Date('2026-12-26T16:00:00Z')).tone, 'plain');
 });
+
+test("Home's Shipru landed count is never taken from an old record, nor counts a future or older landing", () => {
+  const until = new Date(now.getTime() + 3_600_000);
+  const at = (hours: number) => new Date(now.getTime() - hours * 3_600_000).toISOString();
+  const issue = (ended: string) => ({ table: 'issue', stage: 'landed', ended });
+  const home = (shipru: Record<string, unknown>) =>
+    page(
+      {
+        waiting: { rows: [], status: 'ok', ranAt: now, validUntil: until },
+        lines: [],
+        components: { rows: [], status: 'ok', ranAt: now, validUntil: until },
+        trading: { reconciliations: [], champions: [], problems: [] } as never,
+        costs: { ledger: {}, minutes: {}, problem: 'unread' },
+        praxis: {
+          praxis: {
+            generated_utc: at(0),
+            cadence_minutes: 30,
+            rows: [
+              { table: 'day', day: '2026-12-22', landed: 50 },
+              { table: 'day', day: '2026-12-23', landed: 2 },
+            ],
+          },
+          shipru,
+        },
+        usage: [],
+      },
+      now,
+    );
+  const rows = [issue(at(2)), issue(at(-2)), issue(at(30))];
+  assert.match(home({ generated_utc: at(0), cadence_minutes: 30, rows }), /Shipru 1 in the last 24 h/);
+  const old = home({ generated_utc: at(5), cadence_minutes: 30, rows });
+  assert.match(old, /Shipru not known/);
+  assert.match(old, /Shipru record/);
+});

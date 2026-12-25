@@ -79,7 +79,12 @@ export function page(found: Read, now: Date): string {
     ledger.problem === undefined && !balances
       ? `The issue ledger says ${text(ledger.value.status)}: ${text(ledger.value.summary)}`
       : undefined;
+  // Moving is counted directly: an open track with no item in progress is not moving, whether items are left (stalled),
+  // all are done (finished but still open), or it has none (empty).
+  const moving = open.filter((track) => track.moving);
   const stalled = open.filter((track) => !track.moving && track.done < track.planned);
+  const finished = open.filter((track) => !track.moving && track.planned > 0 && track.done === track.planned);
+  const empty = open.filter((track) => !track.moving && track.planned === 0);
   const late = open.filter((track) => track.late);
   const planned = open.reduce((sum, track) => sum + track.planned, 0);
   const done = open.reduce((sum, track) => sum + track.done, 0);
@@ -106,9 +111,11 @@ export function page(found: Read, now: Date): string {
   } else {
     const wrong = [
       stalled.length ? `${stalled.length} stalled` : '',
+      finished.length ? `${finished.length} with every item done but still open` : '',
+      empty.length ? `${empty.length} with no items` : '',
       late.length ? `${late.length} past due` : '',
     ].filter(Boolean);
-    said = `${open.length} open track${open.length === 1 ? '' : 's'}: ${wrong.length ? `${open.length - stalled.length} moving, ${wrong.join(', ')}` : 'every open track is moving'}; ${done} of ${planned} items done${share === undefined ? '' : ` (${share}%)`}.`;
+    said = `${open.length} open track${open.length === 1 ? '' : 's'}: ${wrong.length ? `${moving.length} moving, ${wrong.join(', ')}` : 'every open track is moving'}; ${done} of ${planned} items done${share === undefined ? '' : ` (${share}%)`}.`;
     tone = worst(wrong.length ? 'bad' : 'good', balances ? 'good' : 'unknown');
   }
 
@@ -121,9 +128,9 @@ export function page(found: Read, now: Date): string {
     },
     {
       label: 'Tracks moving',
-      value: known ? `${open.length - stalled.length}/${open.length}` : '–',
+      value: known ? `${moving.length}/${open.length}` : '–',
       note: 'target: every open track',
-      tone: !known || open.length === 0 ? 'unknown' : stalled.length ? 'bad' : 'good',
+      tone: !known || open.length === 0 ? 'unknown' : moving.length < open.length ? 'bad' : 'good',
     },
     {
       label: 'Tracks past due',
@@ -150,8 +157,17 @@ export function page(found: Read, now: Date): string {
       cells: [link(track.row, named(track.row)), `past due ${text(track.row.due)}`, '', ''] as Cell[],
       tone: 'bad' as const,
     })),
-    ...stalled.map((track) => ({
-      cells: [link(track.row, named(track.row)), 'no item in progress', '', ''] as Cell[],
+    ...[...stalled, ...finished, ...empty].map((track) => ({
+      cells: [
+        link(track.row, named(track.row)),
+        track.planned === 0
+          ? 'open with no items'
+          : track.done === track.planned
+            ? 'every item done, but the track is still open'
+            : 'no item in progress',
+        '',
+        '',
+      ] as Cell[],
       tone: 'bad' as const,
     })),
     ...waiting.map((row) => ({
@@ -164,7 +180,7 @@ export function page(found: Read, now: Date): string {
       tone: 'unknown' as const,
     })),
   ];
-  const order = (track: Track): number => (track.late ? 0 : !track.moving && track.done < track.planned ? 1 : 2);
+  const order = (track: Track): number => (track.late ? 0 : track.moving ? 2 : 1);
   const trackRows = [...open]
     .sort((a, b) => order(a) - order(b) || text(a.row.due).localeCompare(text(b.row.due)))
     .map((track) => {

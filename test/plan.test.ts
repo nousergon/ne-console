@@ -77,3 +77,19 @@ test('a dropped item neither counts as planned nor as done', () => {
   assert.match(html, /1 of 2 items done \(50%\)/);
   assert.equal(tone(html), GOOD);
 });
+
+test('an open track with no items, or with every item done, is not counted as moving', () => {
+  const html = page(
+    {
+      ledger,
+      plan: {
+        generated_utc: at,
+        rows: [track('plans#1', ''), track('plans#2', ''), item('a#1', 'plans#2', 'done', 1)],
+      },
+    },
+    now,
+  );
+  assert.notEqual(tone(html), GOOD);
+  assert.match(html, /0 moving, 1 with every item done but still open, 1 with no items/);
+  assert.match(html, /0\/2/);
+});
