@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { page } from '../src/plan.ts';
+
+const GOOD = '#d7f5dd';
+const now = new Date('2026-12-28T18:00:00Z');
+const at = new Date(now.getTime() - 600_000).toISOString();
+const ledger = { status: 'ok', ran_at: at, valid_until: new Date(now.getTime() + 3_600_000).toISOString() };
+const track = (id: string, due: string) => ({ table: 'track', track: id, title: id, state: 'open', due });
+const item = (id: string, of: string, state: string, order: number) => ({
+  table: 'item',
+  track: of,
+  item: id,
+  title: id,
+  state,
+  order,
+  moved_at: at,
+});
+const tone = (html: string) => /<p class="verdict" style="background:([^"]+)"/.exec(html)?.[1];
+
+test('a track with no item in progress, or past its due date, is named and never green', () => {
+  const html = page(
+    {
+      ledger,
+      plan: {
+        generated_utc: at,
+        rows: [
+          track('plans#1', '2027-01-03'),
+          item('praxis#5', 'plans#1', 'in progress', 1),
+          track('plans#2', '2027-01-03'),
+          item('gen#7', 'plans#2', 'not started', 1),
+          track('plans#3', '2026-12-27'),
+          item('lib#9', 'plans#3', 'in progress', 1),
+        ],
+      },
+    },
+    now,
+  );
+  assert.notEqual(tone(html), GOOD);
+  assert.match(html, /2 moving, 1 stalled, 1 past due/);
+  assert.match(html, /no item in progress/);
+  assert.match(html, /past due 2026-12-27/);
+  assert.match(html, /gen#7/);
+});
+
+test('an empty plan, or a ledger that does not balance, never reads as every track moving', () => {
+  const empty = page({ ledger, plan: { generated_utc: at, rows: [] } }, now);
+  assert.notEqual(tone(empty), GOOD);
+  assert.match(empty, /No track is open/);
+  const unbalanced = page(
+    {
+      ledger: { ...ledger, status: 'attention', summary: 'does not balance: praxis#5' },
+      plan: { generated_utc: at, rows: [track('plans#1', ''), item('praxis#5', 'plans#1', 'in progress', 1)] },
+    },
+    now,
+  );
+  assert.notEqual(tone(unbalanced), GOOD);
+  assert.match(unbalanced, /does not balance: praxis#5/);
+});
+
+test('a dropped item neither counts as planned nor as done', () => {
+  const html = page(
+    {
+      ledger,
+      plan: {
+        generated_utc: at,
+        rows: [
+          track('plans#1', ''),
+          item('a#1', 'plans#1', 'done', 1),
+          item('a#2', 'plans#1', 'dropped', 2),
+          item('a#3', 'plans#1', 'in progress', 3),
+        ],
+      },
+    },
+    now,
+  );
+  assert.match(html, /1 of 2 items done \(50%\)/);
+  assert.equal(tone(html), GOOD);
+});
