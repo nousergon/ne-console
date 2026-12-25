@@ -100,11 +100,17 @@ const verdictTone = (html: string) => /<p class="verdict" style="background:([^"
 test('an unreadable or not-yet-written broker check is not covered by the clean check of the day before', async () => {
   const days: Record<string, string> = {
     'crucible/trader/reconciliation/2026-12-23.json': JSON.stringify({ trading_day: '2026-12-23', clean: true }),
-    'crucible/trader/execution_shortfall/2026-12-24.json': JSON.stringify({
-      trading_day: '2026-12-24',
+    // As the trader files them: under the data day before, with the day it traded inside.
+    'crucible/trader/execution_shortfall/2026-12-23.json': JSON.stringify({
+      trading_day: '2026-12-23',
+      calendar_date: '2026-12-24',
       summary: { n_orders: 2, n_filled: 2 },
     }),
-    'crucible/trader/order_books/2026-12-24.json': JSON.stringify({ trading_day: '2026-12-24', rows: [] }),
+    'crucible/trader/order_books/2026-12-23.json': JSON.stringify({
+      trading_day: '2026-12-23',
+      session_date: '2026-12-24',
+      rows: [],
+    }),
   };
   const store: S3 = {
     list: async (prefix) =>
@@ -138,6 +144,36 @@ test('an unreadable or not-yet-written broker check is not covered by the clean 
     new Date('2026-12-25T18:00:00Z'),
   );
   assert.doesNotMatch(mismatched, /books agree/);
+});
+
+test('a session filed under the day before is paired with the broker check of the day it traded', async () => {
+  const days: Record<string, string> = {
+    'crucible/trader/reconciliation/2026-12-24.json': JSON.stringify({ trading_day: '2026-12-24', clean: true }),
+    'crucible/trader/execution_shortfall/2026-12-23.json': JSON.stringify({
+      trading_day: '2026-12-23',
+      calendar_date: '2026-12-24',
+      summary: { n_orders: 2, n_filled: 2 },
+    }),
+    'crucible/trader/order_books/2026-12-23.json': JSON.stringify({
+      trading_day: '2026-12-23',
+      session_date: '2026-12-24',
+      rows: [],
+    }),
+  };
+  const store: S3 = {
+    list: async (prefix) =>
+      Object.keys(days)
+        .filter((key) => key.startsWith(prefix))
+        .map((key) => ({ key, modified: now })),
+    get: async (key) =>
+      days[key] ??
+      (key.endsWith('latest.json') ? JSON.stringify({ generated_utc: recent }) : Promise.reject(new Error('unread'))),
+  };
+  const found = await crucibleRead(store, store);
+  assert.match(crucible(found, '', now), /books agree/);
+  // A session record that doesn't say which day it traded pairs with no check.
+  const undated = { ...found, orders: { ...found.orders, calendar_date: undefined } } as never;
+  assert.doesNotMatch(crucible(undated, '', now), /books agree/);
 });
 
 test('a missing disk record or routes check is unknown, not healthy', () => {

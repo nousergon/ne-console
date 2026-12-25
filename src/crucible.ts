@@ -118,6 +118,15 @@ const series = (map: unknown): [string, number][] =>
     .filter((entry): entry is [string, number] => typeof entry[1] === 'number')
     .sort(([a], [b]) => a.localeCompare(b));
 
+/**
+ * The day a session traded. The trader files its session record and order book under the data day the book was
+ * built from (the session before), and says the traded day inside: `calendar_date` in the session record,
+ * `session_date` in the book. A broker check is filed under the day it checks. So the traded day is read from inside
+ * the record, never from its file name; a record that doesn't say is a session of unknown day and pairs with nothing.
+ */
+export const tradedOn = (record: Json | undefined): string =>
+  text(record?.calendar_date) || text(record?.session_date) || '';
+
 /** What can't be trusted at `now`: unread records, and records past their age (one rule for every page and Home). */
 const oldDay = (value: unknown, now: Date): boolean => {
   const at = Date.parse(`${text(value)}T21:00:00Z`);
@@ -130,15 +139,15 @@ export function problemsAt(found: Read, now: Date): string[] {
   return [
     ...found.problems,
     found.perf ? stale(found.perf, now, TRADING_MAX_MS, 'performance record') : undefined,
-    found.orders ? day(found.orders.trading_day, 'latest session record') : undefined,
-    found.book ? day(found.book.trading_day, 'latest order book') : undefined,
+    found.orders ? day(tradedOn(found.orders), 'latest session record') : undefined,
+    found.book ? day(tradedOn(found.book), 'latest order book') : undefined,
     found.reconciliations.length
       ? day(found.reconciliations.at(-1)?.trading_day, 'newest check against the broker')
       : undefined,
     // The books of the latest session are known to agree only once that session has been checked.
-    found.orders && text(found.reconciliations.at(-1)?.trading_day) < text(found.orders.trading_day)
-      ? `The session of ${text(found.orders.trading_day)} has not been checked against the broker yet.`
-      : found.orders && text(found.reconciliations.at(-1)?.trading_day) > text(found.orders.trading_day)
+    found.orders && text(found.reconciliations.at(-1)?.trading_day) < tradedOn(found.orders)
+      ? `The session of ${tradedOn(found.orders) || 'an unknown day'} has not been checked against the broker yet.`
+      : found.orders && text(found.reconciliations.at(-1)?.trading_day) > tradedOn(found.orders)
         ? `The broker was checked for ${text(found.reconciliations.at(-1)?.trading_day)}, but no session record for that day can be read.`
         : undefined,
   ].filter((line): line is string => line !== undefined);
@@ -149,10 +158,10 @@ export function problemsAt(found: Read, now: Date): string[] {
  * known to agree only from a readable, current check of a readable, current latest session.
  */
 export function lastDay(found: Read, now: Date) {
-  const current = (one: Json | undefined): Json | undefined => (one && !oldDay(one.trading_day, now) ? one : undefined);
+  const current = (one: Json | undefined): Json | undefined => (one && !oldDay(tradedOn(one), now) ? one : undefined);
   const sessionRecord = current(found.orders);
   const session = object(sessionRecord?.summary);
-  const day = text(sessionRecord?.trading_day);
+  const day = tradedOn(sessionRecord);
   const latest = found.reconciliations.at(-1);
   const checked =
     sessionRecord !== undefined &&
@@ -371,7 +380,7 @@ export function page(found: Read, components: string, now: Date, nameLimitPct?: 
     returns,
     heading(`Last session: orders sent and filled (${day || 'unknown day'})`),
     sessionTable,
-    heading(`Target holdings, largest first (${text(bookRecord?.trading_day) || 'unknown day'})`),
+    heading(`Target holdings, largest first (for ${tradedOn(bookRecord) || 'an unknown day'})`),
     holdings,
     heading('Checks against the broker, newest first'),
     checks,
