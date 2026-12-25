@@ -15,8 +15,24 @@ const NAMED = 4;
 /** `checks`: the checks that judged the components needing someone; several components can share one. */
 type Count = { product: string; ok: number; bad: string[]; unknown: string[]; checks: string[] };
 
+/** "5 h" or "40 min": how long ago, or how soon, in the unit a reader takes in at a glance. */
+const span = (ms: number): string =>
+  ms >= 5_400_000 ? `${Math.round(ms / 3_600_000)} h` : `${Math.max(0, Math.round(ms / 60_000))} min`;
+
+/**
+ * When a component needing someone was judged and when it is judged next, from its row's `ran_at` and
+ * `cadence_minutes`. A daily check's red can be hours old, and its subject may have recovered since, so the age is shown.
+ */
+function judged(row: Json, now: Date): string {
+  const ran = Date.parse(text(row.ran_at));
+  if (Number.isNaN(ran)) return '';
+  const cadence = Number(row.cadence_minutes);
+  const next = Number.isFinite(cadence) && cadence > 0 ? ran + cadence * 60_000 - now.getTime() : undefined;
+  return `, judged ${span(now.getTime() - ran)} ago${next === undefined ? '' : next > 0 ? `, next in ${span(next)}` : ''}`;
+}
+
 /** The rows counted per product, products with something wrong first. */
-export function count(found: Record_): Count[] {
+export function count(found: Record_, now?: Date): Count[] {
   const by = new Map<string, Count>();
   for (const row of found.rows) {
     if (text(row.lifecycle) !== 'in-service') continue;
@@ -27,7 +43,7 @@ export function count(found: Record_): Count[] {
     const name = text(row.component_id);
     if (state === 'ok') mine.ok += 1;
     else if (state === 'attention' || state === 'error') {
-      mine.bad.push(`${name} (${state})`);
+      mine.bad.push(`${name} (${state}${now ? judged(row, now) : ''})`);
       mine.checks.push(text(row.check_id) || name);
     } else mine.unknown.push(`${name} (${state || 'unknown'})`);
   }
@@ -43,7 +59,7 @@ export function count(found: Record_): Count[] {
 export function products(found: Record_, now: Date): string {
   if (problem(found, now, WHAT)) return head(found, now, WHAT);
   // One row per page, in menu order; components whose product is no page's are gathered in one last row by product.
-  const counted = count(found);
+  const counted = count(found, now);
   const pages = MENU.items.filter((item) => item.slug !== 'home');
   const stray = counted.filter((line) => !pages.some((item) => item.title === line.product));
   // Until the product map names pages, no page has a row of its own: then only the gathered row is shown.
