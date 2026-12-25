@@ -14,6 +14,8 @@ export const MENU: Menu = {
     { slug: 'praxis', title: 'Praxis', group: 'Products' },
     { slug: 'gen', title: 'Gen', group: 'Products' },
     { slug: 'router', title: 'Router', group: 'Products' },
+    // Temporary, for the week the two run side by side; deleted with src/compare.ts once it is decided.
+    { slug: 'compare', title: 'Shipru vs Praxis', group: 'Products' },
     { slug: 'delivery', title: 'Delivery', group: 'Organisation' },
     { slug: 'costs', title: 'Costs', group: 'Organisation' },
     { slug: 'platform', title: 'Platform', group: 'Organisation' },

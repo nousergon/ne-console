@@ -214,3 +214,32 @@ test('an open-faults table the alert load did not vouch for is never read as no 
   const marked = block({ rows: at, check: { ...check, status: '<b>x</b>' } }, now);
   assert.doesNotMatch(marked.html, /<b>/);
 });
+
+test('the Shipru and Praxis comparison never counts a withdrawn issue or an unfinished run as ended', async () => {
+  const { page: compare } = await import('../src/compare.ts');
+  const html = compare(
+    {
+      praxis: {
+        generated_utc: recent,
+        cadence_minutes: 30,
+        rows: [
+          { table: 'run', item: 'krepis#1', outcome: 'landed', started_at: recent },
+          { table: 'run', item: 'krepis#2', outcome: 'pending_merge', started_at: recent },
+        ],
+      },
+      shipru: {
+        generated_utc: recent,
+        cadence_minutes: 5,
+        rows: [
+          { table: 'issue', item: 'nousergon/agens#1', stage: 'landed', unaided: true, ended: recent, taken: recent },
+          { table: 'issue', item: 'nousergon/agens#2', stage: 'withdrawn', ended: recent, taken: recent },
+        ],
+      },
+    } as never,
+    'https://example.com/signoff',
+    now,
+  );
+  assert.match(html, /Shipru: 1 issues ended, 100% without help \(1 of 1\)/);
+  assert.match(html, /Praxis: 1 runs ended, 100% landed \(1 of 1\)/);
+  assert.match(html, /href="https:\/\/github.com\/nousergon\/krepis\/issues\/1"/);
+});

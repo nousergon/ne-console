@@ -16,6 +16,7 @@ One row per module. A new module adds its row.
 | `src/crucible.ts` | Crucible: trading day, returns against benchmarks, models in use, holdings, orders, broker checks                                  |
 | `src/data.ts`     | Data: feeds that ran when due, a 14-day feed grid and board progress                                                               |
 | `src/praxis.ts`   | Praxis with Shipru: items landed, cost, review outcomes, alerts and latest runs                                                    |
+| `src/compare.ts`  | Temporary: Shipru beside Praxis, job by job, for their side-by-side week; deleted once it is decided                               |
 | `src/gen.ts`      | Gen: answering, conversation tests on the newest build, release, backup and calls                                                  |
 | `src/router.ts`   | Router: model calls by program and model, latency, spend and routes that cannot be used                                            |
 | `src/delivery.ts` | Delivery: open issues, items landed and lines of code                                                                              |
