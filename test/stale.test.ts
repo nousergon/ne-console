@@ -21,6 +21,7 @@ test('an old alert-delivery ok does not tell the platform page that alerts work'
       units: [{ unit: 'a.service', kind: 'service', active_state: 'active' }],
       unitsAt: hoursAgo(0.1),
       diskRecord: {},
+      faults: { rows: {}, check: {} },
       checks: [{ id: 'alert-delivery', found: { status: 'ok', ran_at: hoursAgo(9), cadence_minutes: 180 } }],
     },
     '',
