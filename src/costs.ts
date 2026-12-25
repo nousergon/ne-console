@@ -84,7 +84,7 @@ export function page(found: Read, now: Date): string {
   const month = known
     ? `${period || 'This month'}: ${usd(spent)} spent of ${usd(budget)}, heading for ${usd(forecast)}${heading ? ', over budget' : ''}; ${over.length} line${over.length === 1 ? '' : 's'} over or going over`
     : `This month's spend is not known`;
-  const said = `${month}; ${num(minutes.so_far_minutes) ?? '–'} paid CI minutes today, heading for ${projected ?? '–'} of ${cap ?? '–'}.`;
+  const said = `${month}; ${num(minutes.so_far_minutes) ?? '–'} paid CI minutes today across the whole organisation, heading for ${projected ?? '–'} of ${cap ?? '–'}.`;
   const usage = list(ledger.value.usage).map((row) => {
     const points = Object.entries(object(row.used_pct)).filter(([, value]) => typeof value === 'number');
     return { label: text(row.label) || text(row.model), used: num(points.at(-1)?.[1]), resets: text(row.week_resets) };
@@ -109,7 +109,7 @@ export function page(found: Read, now: Date): string {
       tone: ledger.problem ? 'unknown' : over.length ? 'bad' : 'good',
     },
     {
-      label: 'Paid CI minutes today',
+      label: 'Paid CI minutes today, whole organisation',
       value: String(num(minutes.so_far_minutes) ?? '–'),
       note: `heading for ${projected ?? '–'}; cap ${cap ?? '–'}`,
       tone: projected === undefined || cap === undefined ? 'unknown' : minutesOver ? 'bad' : 'good',
