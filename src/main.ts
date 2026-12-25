@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { page as compare } from './compare.ts';
+import { page as compare, history } from './compare.ts';
 import { page as costs, read as ledger } from './costs.ts';
 import { page as crucible, read as trading } from './crucible.ts';
 import { page as data, read as feeds } from './data.ts';
@@ -121,12 +121,20 @@ const OWN: Record<string, (records: Records, at: Date, log: Log) => Promise<stri
     return praxis(found, components(parts, ['Praxis'], at), at);
   },
   compare: async (records, at, log) => {
-    const found = await recent(records, 'praxis', at, () => builder(records.s3, records.sources.shipru));
-    log('compare', { read: found.problem === undefined });
+    const [found, past] = await Promise.all([
+      recent(records, 'praxis', at, () => builder(records.s3, records.sources.shipru)),
+      recent(records, 'praxis-history', at, () => history(records.s3)),
+    ]);
+    log('compare', {
+      read: found.problem === undefined,
+      history: past.problem === undefined,
+      issues: past.rows.length,
+    });
     return compare(
       found,
       { signoff: process.env.CONSOLE_COMPARE_SIGNOFF_URL, checklist: process.env.CONSOLE_COMPARE_CHECKLIST_URL },
       at,
+      past,
     );
   },
   platform: async (records, at, log) => {
