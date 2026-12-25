@@ -182,6 +182,7 @@ test('a missing disk record or routes check is unknown, not healthy', () => {
       units: [{ unit: 'a.service', kind: 'service', active_state: 'active' }],
       unitsAt: recent,
       diskRecord: {},
+      faults: { rows: {}, check: {} },
       checks: [
         { id: 'box-units', found: { status: 'ok', ran_at: recent, cadence_minutes: 15 } },
         { id: 'alert-delivery', found: { status: 'ok', ran_at: recent, cadence_minutes: 180 } },
@@ -213,6 +214,7 @@ test("a units scan that missed a unit never says no unit failed, even beside the
       units: [{ unit: 'a.service', kind: 'service', active_state: 'active', avg_cpu_share_pct: null }],
       unitsAt: recent,
       diskRecord: { generated_utc: recent, disk: { total_used_bytes: 1, capacity_bytes: 10 } },
+      faults: { rows: {}, check: {} },
       checks: [
         {
           id: 'box-units',
@@ -236,6 +238,7 @@ test("a units scan that missed a unit never says no unit failed, even beside the
       units: [{ unit: 'a.service', kind: 'service', active_state: 'active', avg_cpu_share_pct: null }],
       unitsAt: recent,
       diskRecord: { generated_utc: recent, disk: { total_used_bytes: 1, capacity_bytes: 10 } },
+      faults: { rows: {}, check: {} },
       checks: [
         { id: 'box-units', found: { status: 'unknown', ran_at: recent, cadence_minutes: 15 } },
         { id: 'alert-delivery', found: { status: 'ok', ran_at: recent, cadence_minutes: 180 } },

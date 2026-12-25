@@ -3,6 +3,7 @@
  * box's own checks; never the host itself.
  */
 import { ago, checks as checkTable, type Tile, type Tone, table, top, worst } from './blocks.ts';
+import { ROWS as FAULTS, CHECK as FAULTS_CHECK, type Faults, block as faultBlock } from './faults.ts';
 import { DAILY_MAX_MS, fresh, type Json, num, object, sameRun, stale, text, verdictOf } from './record.ts';
 import type { S3 } from './s3.ts';
 
@@ -20,6 +21,7 @@ export type Read = {
   unitsAt?: string;
   diskRecord: Json;
   checks: { id: string; found: Json }[];
+  faults: Faults;
 };
 
 async function json(s3: S3, key: string): Promise<Json> {
@@ -31,10 +33,12 @@ async function json(s3: S3, key: string): Promise<Json> {
 }
 
 export async function read(s3: S3 | undefined): Promise<Read> {
-  if (s3 === undefined) return { units: [], diskRecord: {}, checks: [] };
-  const [units, disk, ...checks] = await Promise.all([
+  if (s3 === undefined) return { units: [], diskRecord: {}, checks: [], faults: { rows: {}, check: {} } };
+  const [units, disk, faultRows, faultCheck, ...checks] = await Promise.all([
     json(s3, UNITS),
     json(s3, DISK),
+    json(s3, FAULTS),
+    json(s3, FAULTS_CHECK),
     ...CHECKS.map((id) => json(s3, `ops/checks/${id}/latest.json`)),
   ]);
   return {
@@ -42,6 +46,7 @@ export async function read(s3: S3 | undefined): Promise<Read> {
     unitsAt: text(units.generated_utc),
     diskRecord: disk,
     checks: CHECKS.map((id, at) => ({ id, found: checks[at] ?? {} })),
+    faults: { rows: faultRows, check: faultCheck },
   };
 }
 
@@ -80,7 +85,9 @@ export function page(found: Read, components: string, now: Date): string {
   const delivered = delivery === 'ok';
   // Every signal is judged on its own, and every box check counts: one that is not ok is never hidden by another
   // that can't be told.
+  const faults = faultBlock(found.faults, now);
   const tone: Tone = worst(
+    faults.tone,
     !known ? 'unknown' : failed.length ? 'bad' : 'good',
     diskPct === undefined ? 'unknown' : diskPct > DISK_LIMIT_PCT ? 'bad' : 'good',
     ...found.checks.map((check): Tone => {
@@ -111,6 +118,7 @@ export function page(found: Read, components: string, now: Date): string {
         ? 'whether alerts reach anyone is not known'
         : 'alerts may not reach anyone',
     ...(badNames.length ? [`not ok: ${badNames.join(', ')}`] : []),
+    faults.said,
   ].join('; ');
   const numbers: Tile[] = [
     {
@@ -181,6 +189,7 @@ export function page(found: Read, components: string, now: Date): string {
   return [
     top(`${said}.`, tone, numbers),
     `<h2>Failed units</h2>${broken}`,
+    `<h2>Open faults, by treatment and age</h2>${faults.html}`,
     `<h2>Box checks (${found.checks.length - badChecks.length} of ${found.checks.length} ok)</h2>${checks}`,
     `<h2>Busiest services</h2>${busiest}`,
     components ? `<h2>Components</h2>${components}` : '',

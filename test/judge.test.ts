@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { top } from '../src/blocks.ts';
 import { page as crucible } from '../src/crucible.ts';
+import { block } from '../src/faults.ts';
 import { page as platform } from '../src/platform.ts';
 import { page as praxis } from '../src/praxis.ts';
 
@@ -21,6 +22,10 @@ const box = (units: unknown[], checks: { id: string; found: Record<string, unkno
       unitsAt: recent,
       diskRecord: { generated_utc: recent, disk: { total_used_bytes: usedPct, capacity_bytes: 100 } },
       checks,
+      faults: {
+        rows: { generated_utc: recent, rows: [] },
+        check: { status: 'ok', ran_at: recent, cadence_minutes: 60 },
+      },
     },
     '',
     now,
@@ -137,4 +142,33 @@ test('a known negative number is a number, not a missing one', () => {
     tone(top('Behind this month.', 'good', [{ label: 'This month', value: '-1.2 pts', tone: 'plain' }])),
     GOOD,
   );
+});
+
+test('an open-faults table the alert load did not vouch for is never read as no faults', () => {
+  const at = { generated_utc: recent, rows: [] };
+  // The load says it failed: the empty table says nothing about faults.
+  const failed = block({ rows: at, check: { status: 'error', ran_at: recent, cadence_minutes: 60 } }, now);
+  assert.equal(failed.tone, 'unknown');
+  assert.doesNotMatch(failed.html, /No fault is open/);
+  // The table is old: a run that could not read faults wrote nothing, so the file only aged.
+  const old = new Date(now.getTime() - 4 * 3_600_000).toISOString();
+  assert.equal(
+    block({ rows: { generated_utc: old, rows: [] }, check: { status: 'ok', ran_at: recent, cadence_minutes: 60 } }, now)
+      .tone,
+    'unknown',
+  );
+  // A fault with no treatment is bad, and named.
+  const loose = block(
+    {
+      rows: {
+        generated_utc: recent,
+        rows: [{ component: 'x', condition: 'y failed', treatment: 'unrouted', age_hours: 200 }],
+      },
+      check: { status: 'ok', ran_at: recent, cadence_minutes: 60 },
+    },
+    now,
+  );
+  assert.equal(loose.tone, 'bad');
+  assert.match(loose.html, /No treatment yet/);
+  assert.match(loose.html, /8 days/);
 });
