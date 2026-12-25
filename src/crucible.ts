@@ -219,7 +219,9 @@ export function page(found: Read, components: string, now: Date, nameLimitPct?: 
             ? 'books agree with the broker'
             : `books differ from the broker on ${text(latest.trading_day)}`
       : 'no check against the broker',
-    mine !== undefined ? `since inception ${pct(mine, true)} against the S&P 500's ${pct(spy, true)}` : '',
+    mine !== undefined
+      ? `since inception ${pct(mine, true)}, ${spy === undefined ? 'with the S&P 500 not known' : `${mine < spy ? 'behind' : 'ahead of'} the S&P 500's ${pct(spy, true)}`}`
+      : '',
   ].filter(Boolean);
   const risk = object(window(perf, 'inception').risk);
   const mtd = object(window(perf, 'mtd').cells);
@@ -393,7 +395,6 @@ export function page(found: Read, components: string, now: Date, nameLimitPct?: 
     holdings,
     heading('Checks against the broker, newest first'),
     checks,
-    heading('Components'),
-    components,
+    components ? `${heading('Components')}${components}` : '',
   ].join('');
 }

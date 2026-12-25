@@ -51,6 +51,9 @@ export function page(parts: Parts, now: Date): string {
   const forecast = num(total.forecast_usd);
   const over = forecast !== undefined && budget !== undefined && forecast > budget;
   const spendUnknown = spent === undefined || forecast === undefined || budget === undefined;
+  const linesOver = list(ledger.value.rows).filter(
+    (row) => row.line_id !== 'total' && ['Over budget now', 'Going over'].includes(text(row.verdict)),
+  ).length;
   const said = [
     ...(builder.stalled ? [builder.stalled] : []),
     asksUnknown
@@ -74,7 +77,9 @@ export function page(parts: Parts, now: Date): string {
         : tradingTone === 'bad'
           ? 'trading needs a look'
           : 'the trading records are missing or old',
-    spendUnknown ? 'spend is not known' : over ? 'spend is heading over budget' : 'spend is inside budget',
+    spendUnknown
+      ? 'spend is not known'
+      : `the month is heading for ${usd(forecast)} of ${usd(budget)}${over ? ', over budget' : ''}${linesOver ? ` with ${linesOver} line${linesOver === 1 ? '' : 's'} over or going over` : ''}`,
   ];
   const tradingUnknown = tradingTone === 'unknown';
   const tone: Tone =

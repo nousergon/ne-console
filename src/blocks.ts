@@ -162,7 +162,9 @@ export const plain = (code: string): string => {
 
 /** How old a day's figures are, said first so a reader never takes them for today's: "2026-12-22, 2 days ago". */
 export const dayAge = (value: string, now: Date): string => {
-  const days = Math.floor((now.getTime() - Date.parse(`${value}T00:00:00Z`)) / 86_400_000);
+  // "Today" is the reader's day, in Pacific time; both dates are counted as calendar days.
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' }).format(now);
+  const days = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${value}T00:00:00Z`)) / 86_400_000);
   return Number.isNaN(days)
     ? value
     : `${value}, ${days <= 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`}`;

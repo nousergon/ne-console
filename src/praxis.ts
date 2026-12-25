@@ -219,6 +219,6 @@ export function page(found: Read, components: string, now: Date): string {
     `<h2>By model family</h2>${families}${meterLine}`,
     `<h2>Latest runs</h2>${runs}`,
     `<h2>Shipru</h2>${shipru}`,
-    `<h2>Components</h2>${components}`,
+    components ? `<h2>Components</h2>${components}` : '',
   ].join('');
 }
