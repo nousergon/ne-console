@@ -28,6 +28,8 @@ export async function read(s3: S3 | undefined): Promise<Read> {
   return { issues, praxis, lines: list(lines.rows) };
 }
 
+/** Half of finished items should pass review on the first try; below that, review is doing the building. */
+const FIRST_TRY_TARGET_PCT = 50;
 const signed = (value: number): string => `${value > 0 ? '+' : ''}${value.toLocaleString('en-US')}`;
 const issueLink = (row: Json): Cell => {
   const repo = text(row.repo);
@@ -82,8 +84,17 @@ export function page(found: Read, now: Date): string {
       : undefined;
   const since = scanDays[0] ?? '';
   const tone: Tone =
-    open === undefined || net === undefined ? 'unknown' : net > 0 ? 'bad' : days.length ? 'good' : 'unknown';
-  const said = `${open === undefined || net === undefined ? 'Open issues are not known' : `${open} issues open (${net > 0 ? 'up' : 'down'} ${Math.abs(net)} on the day: ${opened} opened, ${closed} closed, ${parked} parked)`}; ${days.length ? `${landedWeek} items landed in 7 days` : 'items landed not known'}; code ${code === undefined ? 'size unknown' : `${code.toLocaleString('en-US')} lines`}${codeChange === undefined ? '' : `, ${signed(codeChange)} since ${since}`}.`;
+    open === undefined || net === undefined
+      ? 'unknown'
+      : net > 0
+        ? 'bad'
+        : // Fewer lines and first-try passes are the targets: growth or a low pass rate is not green.
+          !days.length ||
+            (codeChange !== undefined && codeChange > 0) ||
+            (firstTry !== undefined && firstTry < FIRST_TRY_TARGET_PCT)
+          ? 'unknown'
+          : 'good';
+  const said = `${open === undefined || net === undefined ? 'Open issues are not known' : `${open} issues open (${net > 0 ? 'up' : 'down'} ${Math.abs(net)} on the day: ${opened} opened, ${closed} closed, ${parked} parked)`}; ${days.length ? `${landedWeek} items landed in 7 days, ${firstTry ?? '–'}% of the last 20 passed review first time` : 'items landed not known'}; code ${code === undefined ? 'size unknown' : `${code.toLocaleString('en-US')} lines`}${codeChange === undefined ? '' : `, ${signed(codeChange)} since ${since}`}.`;
   const numbers: Tile[] = [
     {
       label: 'Issues open',
@@ -108,7 +119,8 @@ export function page(found: Read, now: Date): string {
     {
       label: 'Passed review on the first try',
       value: firstTry === undefined ? '–' : `${firstTry}%`,
-      note: 'of the last 20 finished items',
+      note: `of the last 20 finished items; target ${FIRST_TRY_TARGET_PCT}%`,
+      tone: firstTry === undefined ? 'unknown' : firstTry < FIRST_TRY_TARGET_PCT ? 'bad' : 'good',
     },
     {
       label: 'Lines of code',

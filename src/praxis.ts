@@ -2,7 +2,7 @@
  * Praxis, with Shipru beside it: how much work landed, at what cost, and what stops more landing. Reads Praxis's
  * day record (its rows: one per day, model family, meter, recent run and open alert) and Shipru's.
  */
-import { type Tile, type Tone, table, top, usd, verdict } from './blocks.ts';
+import { dayAge, type Tile, type Tone, table, top, usd, verdict } from './blocks.ts';
 import { line } from './chart.ts';
 import { html } from './page.ts';
 import { dayBehind, fresh, type Json, list, num, object, text } from './record.ts';
@@ -39,28 +39,55 @@ const rows = (found: Json, kind: string): Json[] => list(found.rows).filter((row
 const share = (part: number | undefined, whole: number | undefined): string =>
   part !== undefined && whole ? `${Math.round((100 * part) / whole)}%` : '–';
 
+/**
+ * Praxis as Praxis and Home both read it: its newest day, what landed on it, and whether it is stalled. One home, so
+ * the two pages give the same day and the same number.
+ */
+export function builderState(found: Read, now: Date) {
+  // An old record is not used: its numbers read as not known, with the reason shown.
+  const read = fresh(found.praxis, now, PRAXIS_MAX_MS, 'Praxis record', { rows: 'list' });
+  const all = rows(read.value, 'day').sort((a, b) => text(a.day).localeCompare(text(b.day)));
+  // Today's row is a day still running: the floor is a whole day's, so the newest finished day is judged.
+  const days = all.filter((row) => text(row.day) < now.toISOString().slice(0, 10));
+  const today = days.at(-1) ?? {};
+  const alerts = rows(read.value, 'alert');
+  const stall = alerts.find((row) => text(row.alert).endsWith('praxis-stalled'));
+  const hours = Math.round((num(Number(text(stall?.message).match(/stall_minutes is (\d+)/)?.[1])) ?? 0) / 60);
+  return {
+    problem: found.problem ?? read.problem,
+    record: read.value,
+    days,
+    today,
+    day: text(today.day),
+    landed: num(today.landed),
+    alerts,
+    // An open stall alert is the first thing a reader must see.
+    stalled: stall
+      ? `Praxis is stalled: work is ready and nothing has landed for ${hours ? `${hours} h` : 'over 3 h'}`
+      : undefined,
+  };
+}
+
 export function page(found: Read, components: string, now: Date): string {
   if (found.problem) return verdict(found.problem, 'unknown');
-  // An old record is not used: its numbers read as not known, with the reason shown.
-  const praxisRead = fresh(found.praxis, now, PRAXIS_MAX_MS, 'Praxis record', { rows: 'list' });
+  const state = builderState(found, now);
+  const praxisRead = { problem: state.problem };
   const shipruRead = fresh(found.shipru, now, PRAXIS_MAX_MS, 'Shipru record', { rows: 'list' });
-  const builder = praxisRead.value;
+  const builder = state.record;
   const other = shipruRead.value;
-  const days = rows(builder, 'day').sort((a, b) => text(a.day).localeCompare(text(b.day)));
-  // Today's row is a day still running: the floor is a whole day's, so it judges the newest finished day.
-  const finished = days.filter((row) => text(row.day) < now.toISOString().slice(0, 10));
-  const today = finished.at(-1) ?? {};
-  const weekAgo = finished.at(-8);
-  const landed = num(today.landed);
-  const week = finished.slice(-7).reduce((sum, row) => sum + (num(row.landed) ?? 0), 0);
-  const alerts = rows(builder, 'alert');
-  // The newest finished day must be yesterday: an older one says nothing about how Praxis is doing now.
+  const { days, today, landed, alerts, stalled } = state;
+  const weekAgo = days.at(-8);
+  const week = days.slice(-7).reduce((sum, row) => sum + (num(row.landed) ?? 0), 0);
   // A newest day that is missing, not a date or old says nothing about now (record.ts dayBehind).
   const behind = landed !== undefined && dayBehind(text(today.day), now);
   const tone: Tone =
-    landed === undefined || behind ? 'unknown' : landed < LANDED_FLOOR ? 'bad' : alerts.length ? 'unknown' : 'good';
+    stalled || (landed !== undefined && landed < LANDED_FLOOR)
+      ? 'bad'
+      : landed === undefined || behind || alerts.length
+        ? 'unknown'
+        : 'good';
   const spent = num(today.cost_usd);
-  const said = `${behind ? 'The newest finished day is old. ' : ''}${text(today.day) || 'Today'}: ${landed ?? 'an unknown number of'} items landed (floor ${LANDED_FLOOR}), ${num(today.last20_final_pct) ?? '–'}% of the last 20 finished items landed; ${praxisRead.problem ? 'open alerts not known' : alerts.length ? `${alerts.length} alert${alerts.length === 1 ? '' : 's'} open` : 'no alert open'}.`;
+  const said = `${stalled ? `${stalled}. ` : ''}${text(today.day) ? `Figures for ${dayAge(text(today.day), now)}` : 'Today'}: ${landed ?? 'an unknown number of'} items landed (floor ${LANDED_FLOOR}), ${num(today.last20_final_pct) ?? '–'}% of the last 20 finished items landed; ${praxisRead.problem ? 'open alerts not known' : alerts.length ? `${alerts.length} alert${alerts.length === 1 ? '' : 's'} open` : 'no alert open'}.`;
   const before = num(weekAgo?.landed);
   const change = landed !== undefined && before !== undefined ? landed - before : undefined;
   const numbers: Tile[] = [

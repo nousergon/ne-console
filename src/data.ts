@@ -17,7 +17,8 @@ export const GRID_DAYS = 14;
 const HISTORY_DAYS = 45;
 const BOARD_MAX_MS = 3 * 86_400_000;
 
-type Feed = { id: string; name: string; met: boolean; detail: string; days: Set<string> };
+/** `missed` is the day of the due run the board found no record of, from its own words. */
+type Feed = { id: string; name: string; met: boolean; detail: string; days: Set<string>; missed?: string };
 export type Read = {
   board: Record<string, unknown>;
   feeds: Feed[];
@@ -48,6 +49,7 @@ export async function read(s3: S3 | undefined): Promise<Read> {
         name: text(row.component_id).replace(/^data-collector-d\d+-/, '') || id,
         met: text(row.state) === 'MET',
         detail: text(row.detail),
+        ...(text(row.state) === 'MET' ? {} : missedDay(text(row.detail))),
         days: new Set(folders.map((folder) => folder.slice(`${RUNS}${id}/`.length, -1))),
       };
     }),
@@ -73,6 +75,11 @@ export async function read(s3: S3 | undefined): Promise<Read> {
   return { board, feeds, history };
 }
 
+const missedDay = (detail: string): { missed?: string } => {
+  const day = /run due at (\d{4}-\d{2}-\d{2})/.exec(detail)?.[1];
+  return day ? { missed: day } : {};
+};
+
 const back = (now: Date, days: number): string[] =>
   Array.from({ length: days }, (_, at) =>
     new Date(now.getTime() - (days - 1 - at) * 86_400_000).toISOString().slice(0, 10),
@@ -94,6 +101,11 @@ export function page(found: Read, components: string, now: Date): string {
   const total = num(board.clauses_total);
   const late = feeds.filter((feed) => !feed.met);
   const links = object(board.connection_counts);
+  // The chart ends with the board's own reading, so its last point and the tile are the same number.
+  const series: [string, number][] = found.history.map((row): [string, number] => [row.day, row.met]);
+  const boardDay = text(board.trading_day);
+  if (met !== undefined && boardDay && !series.some(([day]) => day === boardDay)) series.push([boardDay, met]);
+  series.sort(([x], [y]) => x.localeCompare(y));
   const weekAgo = found.history.at(-8);
   const newest = found.history.at(-1);
   const moved = newest && weekAgo ? newest.met - weekAgo.met : undefined;
@@ -125,7 +137,7 @@ export function page(found: Read, components: string, now: Date): string {
   ];
   const chart = line(
     'Board checks met, by trading day, as the daily data report counts them',
-    [{ name: 'Met', points: found.history.map((row) => [row.day, row.met]) }],
+    [{ name: 'Met', points: series }],
     '',
     [],
     false,
@@ -138,12 +150,13 @@ export function page(found: Read, components: string, now: Date): string {
       (feed) =>
         `<tr><td style="background:${feed.met ? '#d7f5dd' : '#fdd8d8'}" title="${html(feed.detail)}">${html(feed.id)} ${html(feed.name)}</td>${days
           .map(
-            (day) => `<td class="cell${feed.days.has(day) ? ' ran' : ''}" title="${html(`${feed.id} ${day}`)}"></td>`,
+            (day) =>
+              `<td class="cell${feed.days.has(day) ? ' ran' : feed.missed === day ? ' missed' : ''}" title="${html(`${feed.id} ${day}${feed.missed === day ? ': due, no run recorded' : ''}`)}"></td>`,
           )
           .join('')}</tr>`,
     )
     .join('');
-  const grid = `<table class="grid">${head}${body}</table><p class="note">A filled square is a day the feed recorded a run. A weekly feed fills one square a week; red names missed their last due run.</p>`;
+  const grid = `<table class="grid">${head}${body}</table><p class="note">A green square is a day the feed recorded a run; a red square is the due run the board found no record of. A weekly feed fills one square a week.</p>`;
   const missed = table(
     ['Feed', 'What the board found'],
     late.map((feed) => ({
