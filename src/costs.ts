@@ -87,6 +87,8 @@ export function page(found: Read, now: Date): string {
   const period = text(total.billing_period);
   const over = rows.filter((row) => row.line_id !== 'total' && OVER.has(text(row.verdict)));
   const staleLines = rows.filter((row) => text(row.verdict) === 'Stale data');
+  // A line that spends with no budget cannot be judged, so it leaves the month not known; at $0 there is nothing to judge.
+  const unbudgeted = rows.filter((row) => text(row.verdict) === 'No budget' && (num(row.mtd_usd) ?? 0) > 0);
   // A line verdict the page does not know is not read as fine.
   const strange = rows.filter((row) => row.line_id !== 'total' && !KNOWN_VERDICTS.has(text(row.verdict)));
   // The meter counts a UTC day: a record from before midnight is young enough and still not today's.
@@ -114,7 +116,7 @@ export function page(found: Read, now: Date): string {
   const overNow = rows.some((row) => row.line_id !== 'total' && text(row.verdict) === 'Over budget now');
   const tone: Tone = worst(
     heading || overNow ? 'bad' : !known ? 'unknown' : 'good',
-    over.length || staleLines.length || strange.length ? 'unknown' : 'good',
+    over.length || staleLines.length || strange.length || unbudgeted.length ? 'unknown' : 'good',
     projected === undefined || cap === undefined ? 'unknown' : minutesOver ? 'bad' : 'good',
   );
   const month = known
@@ -196,6 +198,9 @@ export function page(found: Read, now: Date): string {
       problems: [ledger.problem, minutesProblem, minutesCheck.problem ?? checkSilent, ...capped],
       signals: [
         ...staleLines.map((row): Signal => [`${text(row.service) || text(row.line_id)} (stale data)`, 'unknown']),
+        ...unbudgeted.map(
+          (row): Signal => [`${text(row.service) || text(row.line_id)} (spends with no budget)`, 'unknown'],
+        ),
         ...strange.map(
           (row): Signal => [`${text(row.service) || text(row.line_id)} (verdict "${text(row.verdict)}")`, 'unknown'],
         ),

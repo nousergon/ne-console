@@ -11,7 +11,6 @@ export const UNITS = 'ops/checks/box-units/units.json';
 /** The box's own checks, in the order the page lists them. */
 export const CHECKS = ['box-units', 'box_memory_headroom', 'box-size', 'alert-delivery'] as const;
 /** Disk past this share of capacity needs a clean-up before it fills. */
-export const DISK_LIMIT_PCT = 85;
 const TOP = 8;
 const UNITS_MAX_MS = 45 * 60_000;
 
@@ -87,7 +86,7 @@ export function page(found: Read, components: string, now: Date): string {
   const tone: Tone = worst(
     faults.tone,
     !known ? 'unknown' : failed.length ? 'bad' : 'good',
-    diskPct === undefined ? 'unknown' : diskPct > DISK_LIMIT_PCT ? 'bad' : 'good',
+    diskPct === undefined ? 'unknown' : 'good',
     ...found.checks.map((check): Tone => {
       const said = verdictOf(check.found, now);
       return said === 'ok' ? 'good' : said;
@@ -109,7 +108,7 @@ export function page(found: Read, components: string, now: Date): string {
       : failed.length
         ? `${failed.length} of ${found.units.length} units are in a failed state`
         : 'no unit failed',
-    diskPct === undefined ? 'disk use is not known' : `disk ${diskPct.toFixed(0)}% full`,
+    diskPct === undefined ? 'disk use is not known' : `disk ${diskPct.toFixed(1)}% full`,
     delivered
       ? 'a test alert reached the log'
       : delivery === 'unknown'
@@ -127,9 +126,11 @@ export function page(found: Read, components: string, now: Date): string {
     },
     {
       label: 'Disk used',
-      value: diskPct === undefined ? '–' : `${diskPct.toFixed(0)}%`,
-      note: `limit ${DISK_LIMIT_PCT}%`,
-      tone: diskPct === undefined ? 'unknown' : diskPct > DISK_LIMIT_PCT ? 'bad' : 'good',
+      value: diskPct === undefined ? '–' : `${diskPct.toFixed(1)}%`,
+      // The box's own disk alarms judge the disk, and a firing one is an open fault on this page: a limit kept here
+      // too would be a second home that can disagree with them.
+      note: 'judged by the box disk alarms; a firing one is listed under open faults',
+      tone: diskPct === undefined ? 'unknown' : 'plain',
     },
     {
       label: 'CPU used by services',

@@ -105,10 +105,19 @@ export async function history(s3: S3 | undefined): Promise<History> {
   }
 }
 
+/** The middle value, or the mean of the two middle values; undefined for none. */
+const median = (values: number[]): number | undefined => {
+  if (!values.length) return undefined;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return Math.round(sorted.length % 2 ? (sorted[mid] ?? 0) : ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2);
+};
+
 /**
- * Praxis's minutes in each step and its failures by whose, over the last week. Minutes are summed only over issues
+ * Praxis's median minutes per issue in each step and its failures by whose, over the last week. The two tools end
+ * different numbers of issues, so a total would compare counts, not speed. Minutes come only from issues
  * whose whole history lies in the week and that are in no step now, so every step they entered has its end: an issue
- * still in a step, or begun before the week, would add only part of its time and read as a smaller total. Not known
+ * still in a step, or begun before the week, would add only part of its time and read as quicker. Not known
  * when the history is missing, old, or holds a line this page cannot read.
  */
 export function praxisSteps(found: History, now: Date): { steps?: string; failures?: string; problem?: string } {
@@ -119,7 +128,7 @@ export function praxisSteps(found: History, now: Date): { steps?: string; failur
     };
   if (found.bad) return { problem: `Praxis's issue history has ${found.bad} lines that are not JSON.` };
   const since = now.getTime() - WINDOW_MS;
-  const minutes = new Map<string, number>();
+  const minutes = new Map<string, number[]>();
   const failed = new Map<string, number>();
   let whole = 0;
   let partial = 0;
@@ -137,11 +146,13 @@ export function praxisSteps(found: History, now: Date): { steps?: string; failur
     if (first && last && last.at >= since) {
       if (first.at >= since && timed(last.stage) === undefined) {
         whole += 1;
+        const mine = new Map<string, number>();
         moves.forEach((move, index) => {
           const step = timed(move.stage);
           const next = moves[index + 1];
-          if (step && next) minutes.set(step, (minutes.get(step) ?? 0) + (next.at - move.at) / 60_000);
+          if (step && next) mine.set(step, (mine.get(step) ?? 0) + (next.at - move.at) / 60_000);
         });
+        for (const [step] of PRAXIS_STEPS) minutes.set(step, [...(minutes.get(step) ?? []), mine.get(step) ?? 0]);
       } else partial += 1;
     }
     for (const move of moves) {
@@ -154,7 +165,7 @@ export function praxisSteps(found: History, now: Date): { steps?: string; failur
   }
   const left = partial ? `; ${partial} still in a step or begun earlier are left out` : '';
   const steps = whole
-    ? `${PRAXIS_STEPS.map(([step]) => `${step} ${Math.round(minutes.get(step) ?? 0)}`).join(', ')} min over ${whole} issues begun and out of every step within 7 days${left}`
+    ? `median per issue: ${PRAXIS_STEPS.map(([step]) => `${step} ${median(minutes.get(step) ?? []) ?? 0}`).join(', ')} min, over ${whole} issues begun and out of every step within 7 days${left}`
     : `no issue began and left every step within 7 days${left}`;
   const named = WHOSE.map(([whose]) => `${whose} ${failed.get(whose) ?? 0}`).join(', ');
   return {
@@ -201,11 +212,14 @@ function shipru(found: Json): Side & {
     rows.length && rows.every((row) => num(row[key]) !== undefined)
       ? rows.reduce((total, row) => total + (num(row[key]) ?? 0), 0)
       : undefined;
-  // Minutes only where every ended issue records the step: a partial sum would read as a smaller one.
-  const minutes = STEPS.map((step) => [step, sum(`${step}_minutes`, ended)] as const);
-  const model = sum('model_minutes', ended);
+  // A median per issue, so the two tools compare speed and not how many issues each ended; only where every ended
+  // issue records the step, since a median of some would leave out the rest.
+  const middle = (key: string): number | undefined =>
+    ended.every((row) => num(row[key]) !== undefined) ? median(ended.map((row) => num(row[key]) ?? 0)) : undefined;
+  const minutes = STEPS.map((step) => [step, middle(`${step}_minutes`)] as const);
+  const model = middle('model_minutes');
   const steps = minutes.every(([, value]) => value !== undefined)
-    ? `${minutes.map(([step, value]) => `${step} ${value}`).join(', ')} min; the models ${model ?? '–'} of them`
+    ? `median per issue: ${minutes.map(([step, value]) => `${step} ${value}`).join(', ')} min, over ${ended.length} issues; the models' part, median ${model ?? '–'}`
     : undefined;
   // `failures` is text on every row once recorded; absent on any ended row, the count is not known.
   const told = ended.length > 0 && ended.every((row) => typeof row.failures === 'string');
@@ -284,7 +298,13 @@ export function page(
     ['Measure', 'Shipru', 'Praxis'],
     [
       { cells: ['Ended, and the share finished without help', ofTool(a, 'without help'), ofTool(b, 'landed')] },
-      { cells: ["Minutes in each step, and the models' part", a?.steps ?? missingNote, told.steps ?? 'not known'] },
+      {
+        cells: [
+          "Minutes in each step, median per issue, and the models' part",
+          a?.steps ?? missingNote,
+          told.steps ?? 'not known',
+        ],
+      },
       { cells: ['Failures, and whose', a?.failures ?? missingNote, told.failures ?? 'not known'] },
       {
         cells: [

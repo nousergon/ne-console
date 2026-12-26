@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { top } from '../src/blocks.ts';
+import { page as costs } from '../src/costs.ts';
 import { page as crucible } from '../src/crucible.ts';
 import { block } from '../src/faults.ts';
 import { page as platform } from '../src/platform.ts';
@@ -44,10 +45,17 @@ const box = (units: unknown[], checks: { id: string; found: Record<string, unkno
 
 test('a known failure is never hidden by a signal that cannot be told', () => {
   const unit = { unit: 'a.service', kind: 'service', active_state: 'active' };
-  // The units scan is partial, yet the disk is past its limit: the page is bad, and says why.
-  const full = box([unit], [{ id: 'box-units', found: { status: 'unknown', ran_at: recent } }], 95);
+  // The units scan is partial, yet another box check failed: the page is bad, and says why.
+  const full = box(
+    [unit],
+    [
+      { id: 'box-units', found: { status: 'unknown', ran_at: recent } },
+      { id: 'box_memory_headroom', found: { status: 'error', ran_at: recent, cadence_minutes: 15, label: 'Memory' } },
+    ],
+    95,
+  );
   assert.equal(tone(full), BAD);
-  assert.match(full, /disk 95% full/);
+  assert.match(full, /not ok: Memory/);
   // Units, disk and alerts are fine, but another box check is not ok: never green.
   const checkDown = box(
     [unit],
@@ -330,7 +338,7 @@ test("the comparison never shows Praxis's steps from an old or unreadable issue 
   // Praxis writes its history once a sweep day, so one written 20 hours ago is current.
   const good = praxisSteps({ rows, bad: 0, written: new Date(now.getTime() - 20 * 3_600_000) }, now);
   assert.match(good.failures ?? '', /2 failures; naming ours 1, the model 0, the issue 0, not sorted 1/);
-  assert.match(good.steps ?? '', /waiting 10, writing 20, reviewing 0, merging 0 min over 1 issues/);
+  assert.match(good.steps ?? '', /median per issue: waiting 10, writing 20, reviewing 0, merging 0 min, over 1 issues/);
   assert.match(good.steps ?? '', /2 still in a step or begun earlier are left out/);
   const old = new Date(now.getTime() - 30 * 3_600_000);
   for (const found of [
@@ -394,8 +402,67 @@ test("a box size record past its valid-until leaves the disk's use unknown, neve
       '',
       now,
     );
-  assert.match(page(size(later)), /disk 40% full/);
+  assert.match(page(size(later)), /disk 40\.0% full/);
   const old = page(size(earlier));
   assert.match(old, /disk use is not known/);
   assert.notEqual(tone(old), GOOD);
+});
+
+test('the disk tile keeps no limit of its own, so it never disagrees with the box disk alarms', () => {
+  const html = box(
+    [{ unit: 'a.service', kind: 'service', active_state: 'active' }],
+    [ok('box-units'), ok('alert-delivery')],
+    85.1,
+  );
+  assert.match(html, /disk 85\.1% full/);
+  assert.doesNotMatch(html, /limit 85%/);
+  assert.notEqual(tone(html), BAD);
+});
+
+test('a cost line that spends with no budget leaves the month not known, never on track', () => {
+  const line = (line_id: string, verdict: string, mtd_usd: number) => ({ line_id, service: line_id, verdict, mtd_usd });
+  const page = (rows: object[]) =>
+    costs(
+      {
+        ledger: {
+          generated_utc: recent,
+          rows: [
+            { line_id: 'total', mtd_usd: 10, budget_usd: 100, forecast_usd: 20, billing_period: '2026-12' },
+            ...rows,
+          ],
+        },
+        minutes: {
+          generated_utc: recent,
+          window: { start: '2026-12-24T00:00:00Z' },
+          total_minutes: 1,
+          projected_minutes: 2,
+          daily_cap: 100,
+          complete: true,
+          repositories: [],
+        },
+        minutesCheck: { status: 'ok', ran_at: recent, cadence_minutes: 120, findings: [] },
+      },
+      now,
+    );
+  assert.equal(tone(page([line('Unused', 'No budget', 0)])), GOOD);
+  const spending = page([line('Newly used', 'No budget', 3)]);
+  assert.notEqual(tone(spending), GOOD);
+  assert.match(spending, /Not known: newly used \(spends with no budget\)/);
+});
+
+test('step minutes compare the tools per issue, never as totals over different numbers of issues', async () => {
+  const { praxisSteps } = await import('../src/compare.ts');
+  const at = (minutes: number) => new Date(now.getTime() - minutes * 60_000).toISOString();
+  // Three issues each spend 10 minutes writing: the step reads 10, not the 30 a total would show.
+  const rows = [1, 2, 3].map((issue) => ({
+    repo: 'krepis',
+    issue,
+    history: [
+      { stage: 'claimed', at: at(100) },
+      { stage: 'landed', at: at(90) },
+    ],
+  }));
+  const steps = praxisSteps({ rows, bad: 0, written: new Date(now.getTime() - 3_600_000) }, now).steps ?? '';
+  assert.match(steps, /writing 10,/);
+  assert.match(steps, /over 3 issues/);
 });

@@ -229,7 +229,7 @@ test("a units scan that missed a unit never says no unit failed, even beside the
             status: 'ok',
             ran_at: recent,
             cadence_minutes: 1440,
-            rows: [{ day: '2026-12-24', disk_used_percent: 10 }],
+            rows: [{ day: '2026-12-24', disk_used_percent: 12 }],
           },
         },
       ],
