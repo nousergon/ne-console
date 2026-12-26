@@ -68,3 +68,14 @@ test('parts judged by one shared check share one row, and a long result shows it
   assert.match(html, /a, b \(one check: shared-metrics\)/);
   assert.match(html, /<summary>first fault here<\/summary>/);
 });
+
+test("a red judged hours ago shows its age and when it is judged next, so a recovered subject isn't read as broken now", () => {
+  const shown = products(
+    {
+      ...fresh,
+      rows: [{ ...row('Zeta', 'z1', 'error'), ran_at: '2026-12-24T06:00:00Z', cadence_minutes: 1440 }],
+    },
+    now,
+  );
+  assert.match(shown, /z1 \(error, judged 12 h ago, next in 12 h\)/);
+});

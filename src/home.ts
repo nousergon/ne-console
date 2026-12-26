@@ -1,6 +1,6 @@
 /**
- * Home: what needs me, is anything broken, who is working. A verdict line, four numbers (trading, money, building,
- * broken parts), then the asks, the runners and one row per page. Every block is read from S3 by its own module;
+ * Home: what needs me, is anything broken, who is working. A verdict line, six numbers (trading, money, building, faults,
+ * today's order book, model limits), then the asks, the runners and one row per page. Every block is read from S3 by its own module;
  * this one only puts them in order and sums them up.
  */
 import { asks } from './actions.ts';
@@ -39,6 +39,10 @@ export function page(parts: Parts, now: Date): string {
   const unmet = asksUnknown ? 0 : parts.waiting.rows.filter((row) => text(row.outcome) !== 'MET').length;
   const counted = partsUnknown ? [] : count(parts.components);
   const broken = counted.reduce((sum, line) => sum + line.bad.length, 0);
+  // Components judged by one check share one fault: the number counts the failing checks, so one fault is not counted
+  // once per component it touches.
+  const faults = new Set(counted.flatMap((line) => line.checks)).size;
+  const shared = broken > faults ? ` across ${broken} components` : '';
   const unknown = counted.reduce((sum, line) => sum + line.unknown.length, 0);
   // The same records and the same rules as the Crucible, Costs and Praxis pages.
   const { day, sent, filled, checked, clean, trouble: tradingTrouble, tone: tradingTone } = lastDay(parts.trading, now);
@@ -67,7 +71,7 @@ export function page(parts: Parts, now: Date): string {
     partsUnknown
       ? 'the components could not be read'
       : broken
-        ? `${broken} component${broken === 1 ? '' : 's'} need someone`
+        ? `${faults} fault${faults === 1 ? '' : 's'} need someone${shared}`
         : unknown
           ? `no component is known to need someone, but ${unknown} can't be told`
           : 'no component needs someone',
@@ -133,9 +137,11 @@ export function page(parts: Parts, now: Date): string {
         builder.tone === 'bad' ? 'bad' : shipru.problem ? 'unknown' : builder.tone === 'good' ? 'plain' : builder.tone,
     },
     {
-      label: 'Components needing someone',
-      value: partsUnknown ? '–' : String(broken),
-      note: partsUnknown ? 'the components could not be read' : `${unknown} more can't be told yet`,
+      label: 'Faults needing someone',
+      value: partsUnknown ? '–' : String(faults),
+      note: partsUnknown
+        ? 'the components could not be read'
+        : `${broken > faults ? `${broken} components; ` : ''}${unknown} more can't be told yet`,
       tone: partsUnknown || (!broken && unknown) ? 'unknown' : broken ? 'bad' : 'good',
     },
     todayBook(parts.trading, now),
