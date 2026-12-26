@@ -3,7 +3,7 @@
  * today's order book, model limits), then the asks, the runners and one row per page. Every block is read from S3 by its own module;
  * this one only puts them in order and sums them up.
  */
-import { asks } from './actions.ts';
+import { asks, waiting } from './actions.ts';
 import { pct, type Tile, type Tone, top, usd } from './blocks.ts';
 import { type Read as Costs, LEDGER_MAX_MS } from './costs.ts';
 import { lastDay, type Read as Trading, todayBook } from './crucible.ts';
@@ -38,7 +38,7 @@ export function page(parts: Parts, now: Date): string {
   // list's rows are not counted as current.
   const asksUnknown = problem(parts.waiting, now, 'list of asks') !== undefined;
   const partsUnknown = problem(parts.components, now, 'table of components') !== undefined;
-  const unmet = asksUnknown ? 0 : parts.waiting.rows.filter((row) => text(row.outcome) !== 'MET').length;
+  const unmet = asksUnknown ? 0 : waiting(parts.waiting.rows, now);
   const counted = partsUnknown ? [] : count(parts.components);
   const broken = counted.reduce((sum, line) => sum + line.bad.length, 0);
   // Components judged by one check share one fault: the number counts the failing checks, so one fault is not counted

@@ -51,3 +51,22 @@ test('a list read while fresh reads out of date once its valid-until passes, tho
   assert.match(asks(read, new Date('2026-12-24T17:58:00Z')), /Nothing is waiting/);
   assert.match(asks(read, now), /out of date/);
 });
+
+test('a red-line pull request links to the pull request, and an ask due later is not counted as waiting', async () => {
+  const { waiting } = await import('../src/actions.ts');
+  const rows = [
+    { repo: 'o/r', number: 7, kind: 'pull', title: 'p', outcome: 'APPROVAL', reason: 'owner, red line 3' },
+    { repo: 'o/r', number: 8, title: 'later', outcome: 'UNMET', reason: '', due: '2027-01-05' },
+    { repo: 'o/r', number: 9, title: 'today', outcome: 'UNMET', reason: '', due: '2026-12-24' },
+  ];
+  const fresh = store({
+    'c/latest.json': { status: 'ok', ran_at: '2026-12-24T17:20:00Z', valid_until: '2026-12-24T18:50:00Z' },
+    'c/rows.json': { generated_utc: '2026-12-24T17:20:00Z', rows },
+  });
+  const shown = asks(await record(fresh, 'c/', 'list of asks'), now);
+  assert.match(shown, /href="https:\/\/github.com\/o\/r\/pull\/7"/);
+  assert.match(shown, /waits for your approval\. owner, red line 3/);
+  assert.doesNotMatch(shown, /o\/r#8/);
+  assert.match(shown, /1 more is due later, the first on 2027-01-05/);
+  assert.equal(waiting(rows, now), 2);
+});
