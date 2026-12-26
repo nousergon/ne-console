@@ -374,6 +374,8 @@ test('a cost line that spends with no budget leaves the month not known, never o
   const spending = page([line('Newly used', 'No budget', 3)]);
   assert.notEqual(tone(spending), GOOD);
   assert.match(spending, /Not known: newly used \(spends with no budget\)/);
+  // With no current record of credits, the gross spend must not read as cash.
+  assert.match(spending, /the cash spent, is not known/);
 });
 
 test('a pool issue that failed before it landed counts as a failure, a withdrawal before any draft counts nowhere, and found done is already done', async () => {

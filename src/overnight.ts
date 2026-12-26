@@ -96,8 +96,12 @@ export function block(found: Read, now: Date): { html: string; problems: string[
   // Actions minutes come by UTC day, not from 7 PM: the column says which window it counts, and an unread or old file
   // reads not known, never zero.
   const actionsAt = Date.parse(text(found.actions.generated_utc));
+  // After UTC midnight the record still holds yesterday until the meter runs: its window must start today.
   const actionsOk =
-    Array.isArray(found.actions.repositories) && !Number.isNaN(actionsAt) && now.getTime() - actionsAt <= MAX_MS;
+    Array.isArray(found.actions.repositories) &&
+    !Number.isNaN(actionsAt) &&
+    now.getTime() - actionsAt <= MAX_MS &&
+    text(object(found.actions.window).start).slice(0, 10) === now.toISOString().slice(0, 10);
   const minutes = new Map(
     list(found.actions.repositories).map((row) => [text(row.repo), Math.round(Number(row.minutes) || 0)]),
   );

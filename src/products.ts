@@ -132,17 +132,10 @@ function next(row: Json): string {
  * working ones as a count. `names` are the product names the page covers. The block brings its own heading and a line
  * on how to read it, so every page says the same thing the same way.
  */
-export function components(
-  found: Record_,
-  names: string[],
-  now: Date,
-  only: (id: string) => boolean = () => true,
-): string {
+export function components(found: Record_, names: string[], now: Date): string {
   const title = '<h2>Jobs behind this page</h2>';
   if (problem(found, now, WHAT)) return `${title}${head(found, now, WHAT)}`;
-  const mine = found.rows.filter(
-    (row) => text(row.lifecycle) === 'in-service' && names.includes(text(row.product)) && only(text(row.component_id)),
-  );
+  const mine = found.rows.filter((row) => text(row.lifecycle) === 'in-service' && names.includes(text(row.product)));
   // A page with no job mapped shows no block at all, rather than an empty one.
   if (mine.length === 0) return '';
   const ok = mine.filter((row) => text(row.state) === 'ok').length;

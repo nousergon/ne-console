@@ -87,7 +87,7 @@ export function block(found: Faults, now: Date): { html: string; tone: Tone; sai
   const urgent = rows.filter((row) => !routed(text(row.treatment)));
   const tone: Tone = urgent.length ? 'bad' : 'good';
   const grid = table(
-    ['Treatment', ...BANDS.map(([name]) => name), 'All'],
+    ['Treatment', ...BANDS.map(([name]) => name), 'All', 'Next step'],
     kinds
       .map(([key, name]) => {
         const mine = rows.filter((row) => text(row.treatment) === key);
@@ -99,6 +99,7 @@ export function block(found: Faults, now: Date): { html: string; tone: Tone; sai
           name,
           ...BANDS.map(([, inBand]) => String(mine.filter((row) => inBand(hours(row))).length)),
           String(mine.length),
+          nextStep(key),
         ],
         ...(routed(key) ? {} : { tone: 'bad' as Tone }),
       })),

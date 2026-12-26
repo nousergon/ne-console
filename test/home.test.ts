@@ -215,4 +215,16 @@ test("the overnight block never reads 'nothing happened' or zero minutes from a 
     assert.equal(one.problems.length, 2);
     assert.doesNotMatch(one.html, /No fault opened|None merged/);
   }
+  // Just after UTC midnight the record still holds yesterday's minutes: they are not known, never today's.
+  const minutes = (start: string): string =>
+    block(
+      {
+        merged: { generated_utc: fresh, rows: [{ repo: 'o/a', merged_at: '2026-12-24T04:00:00Z' }] },
+        faults: { generated_utc: fresh, rows: [] },
+        actions: { generated_utc: fresh, window: { start }, repositories: [{ repo: 'a', minutes: 7 }] },
+      },
+      now,
+    ).html;
+  assert.match(minutes('2026-12-23T00:00:00Z'), /<td>o\/a<\/td><td>1<\/td><td>not known<\/td>/);
+  assert.match(minutes('2026-12-24T00:00:00Z'), /<td>o\/a<\/td><td>1<\/td><td>7<\/td>/);
 });

@@ -53,8 +53,6 @@ function recent<T>(records: Records, name: string, at: Date, read: () => Promise
   mine.set(name, { at: at.getTime(), found });
   return found;
 }
-/** Shipru's jobs share the Praxis product in the table of jobs; their names tell them apart. */
-const SHIPRU_JOB = /^shipru/;
 /** The pages: each reads its records in S3, never the database. */
 const OWN: Record<string, (records: Records, at: Date, log: Log, query: URLSearchParams) => Promise<string>> = {
   home: async (records, at, log) => {
@@ -136,11 +134,7 @@ const OWN: Record<string, (records: Records, at: Date, log: Log, query: URLSearc
       recent(records, 'components', at, () => record(records.s3, records.components, 'table of components')),
     ]);
     log('praxis', { read: found.problem === undefined });
-    return praxis(
-      found,
-      components(parts, ['Praxis'], at, (id) => !SHIPRU_JOB.test(id)),
-      at,
-    );
+    return praxis(found, components(parts, ['Praxis'], at), at);
   },
   shipru: async (records, at, log) => {
     const [found, parts, flight] = await Promise.all([
@@ -149,12 +143,7 @@ const OWN: Record<string, (records: Records, at: Date, log: Log, query: URLSearc
       recent(records, 'work', at, () => inFlight(records.s3, records.sources.shipru)),
     ]);
     log('shipru', { read: Object.keys(found.shipru).length > 0 });
-    return shipru(
-      found.shipru,
-      slice(flight, 'Shipru', at),
-      components(parts, ['Praxis'], at, (id) => SHIPRU_JOB.test(id)),
-      at,
-    );
+    return shipru(found.shipru, slice(flight, 'Shipru', at), components(parts, ['Shipru'], at), at);
   },
   compare: async (records, at, log) => {
     const [found, past] = await Promise.all([

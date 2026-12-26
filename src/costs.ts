@@ -58,11 +58,12 @@ const daysIn = (period: string): number => {
 
 /**
  * The lines whose spend above is gross, part of it paid by a prepaid credit: what the credit paid and the cash, from
- * the new ledger. An old or unread new ledger says nothing here rather than a guess.
+ * the new ledger. An old or unread new ledger says that the cash spent is not known, never nothing.
  */
 function credits(shadow: Json, now: Date): string {
   const read = fresh(shadow, now, LEDGER_MAX_MS, 'new cost ledger', { rows: 'list' });
-  if (read.problem) return '';
+  if (read.problem)
+    return `<p class="note">${html(`The figures below are before any prepaid credit; what a credit paid, and so the cash spent, is not known: ${read.problem}`)}</p>`;
   const paid = list(read.value.rows).filter((row) => row.line_id !== 'total' && (num(row.credit_usd) ?? 0) >= 1);
   if (!paid.length) return '';
   const said = paid

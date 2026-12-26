@@ -27,7 +27,7 @@ export async function read(s3: S3 | undefined): Promise<Read> {
   try {
     return { index: object(JSON.parse(await s3.get(INDEX))), ...(watch ? { watch } : {}) };
   } catch {
-    return { problem: 'The reading list could not be read.' };
+    return { problem: 'The reading list could not be read.', ...(watch ? { watch } : {}) };
   }
 }
 
@@ -38,11 +38,13 @@ const title = (row: Json): Cell => {
 };
 
 export function page(found: Read, now: Date): string {
-  if (found.index === undefined) return verdict(found.problem ?? 'The reading list could not be read.', 'unknown');
+  const watched = `<h2>This week's five to watch or listen to</h2>${watching(found.watch, now)}`;
+  if (found.index === undefined)
+    return verdict(found.problem ?? 'The reading list could not be read.', 'unknown') + watched;
   const index = found.index;
   // A list without its picks, sources or week can't say what was picked: it says what it lacks.
   const lacks = missing(index, { current: 'list', sources: 'list', week: 'string' }, 'reading list');
-  if (lacks) return verdict(lacks, 'unknown');
+  if (lacks) return verdict(lacks, 'unknown') + watched;
   const summary = object(index.summary);
   const week = text(index.week);
   const written = new Date(text(index.generated_at));
@@ -95,7 +97,7 @@ export function page(found: Read, now: Date): string {
     '<p class="note">Your own learning, not a running system: each Sunday a job picks five readings and five videos or podcasts on AI engineering from the sources it follows. A pick you have not marked done comes back the next week.</p>',
     `<h2>This week's five readings</h2>${current}`,
     broken,
-    `<h2>This week's five to watch or listen to</h2>${watching(found.watch, now)}`,
+    watched,
   ].join('');
 }
 

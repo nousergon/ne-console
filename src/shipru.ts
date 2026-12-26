@@ -35,14 +35,14 @@ export function page(record: Json, work: string, components: string, now: Date):
     const when = at(row.ended);
     return when !== undefined && now.getTime() - when <= span;
   };
-  const landed = issues.filter((row) => text(row.stage) === 'landed' && ended(row, DAY_MS));
-  // A withdrawal before any draft was never work, so it is no stop.
-  // One row per issue, its latest try: an issue tried three times is one issue.
+  // One row per issue, its latest try: an issue tried three times is one issue, and lands once.
   const latest = new Map<string, Json>();
   for (const row of issues) {
     const seen = latest.get(text(row.item));
     if (!seen || (at(row.taken) ?? 0) >= (at(seen.taken) ?? 0)) latest.set(text(row.item), row);
   }
+  const landed = [...latest.values()].filter((row) => text(row.stage) === 'landed' && ended(row, DAY_MS));
+  // A withdrawal before any draft was never work, so it is no stop.
   const stopped = [...latest.values()].filter(
     (row) =>
       (text(row.stage) === 'stopped' || (text(row.stage) === 'withdrawn' && (num(row.drafts) ?? 0) > 0)) &&
