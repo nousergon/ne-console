@@ -16,11 +16,6 @@ import { count, products } from './products.ts';
 import { fresh, list, num, problem, type Record_, text } from './record.ts';
 import { type Meters, tile as usageTile } from './usage.ts';
 
-/** Until the asks in the old tracker move (by 12-30, before its archive), they are not listed here. */
-const OLD_ASKS_MOVE = new Date('2027-01-01T00:00:00Z');
-const OLD_ASKS_NOTE =
-  '<p class="note">Asks still filed in the old configuration repository are not counted here until they move, planned by 30 December.</p>';
-
 export type Parts = {
   waiting: Record_;
   lines: Line[];
@@ -153,7 +148,7 @@ export function page(parts: Parts, now: Date): string {
   const part = (title: string, body: string): string => `<h2>${html(title)}</h2>${body}`;
   return [
     top(`${said.join('; ')}.`, tone, numbers, { problems: [...usage.problems, shipru.problem, ...night.problems] }),
-    part('Waiting on you', asks(parts.waiting, now) + (now < OLD_ASKS_MOVE ? OLD_ASKS_NOTE : '')),
+    part('Waiting on you', asks(parts.waiting, now)),
     part('Overnight', night.html),
     part('Working now', running(parts.lines, now)),
     part('Each page', products(parts.components, now)),
