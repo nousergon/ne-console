@@ -23,7 +23,7 @@ One row per module. A new module adds its row.
 | `src/gen.ts`       | Gen: answering, conversation tests on the newest build, release, backup and calls                                                  |
 | `src/router.ts`    | Router: model calls by program and model, latency, spend and routes that cannot be used                                            |
 | `src/plan.ts`      | Plan: each track's items done, in progress and next, from the issue ledger's track rows                                            |
-| `src/delivery.ts`  | Delivery: open issues, items landed and lines of code                                                                              |
+| `src/delivery.ts`  | Delivery: open plan items, items landed and lines of code                                                                          |
 | `src/costs.ts`     | Costs: month against budget, lines over, subscription weeks used and paid CI minutes                                               |
 | `src/platform.ts`  | Platform: failed units, disk, CPU and memory by service, alert delivery and the box's checks                                       |
 | `src/faults.ts`    | Open faults by treatment and age, from the alert catalog load and its verdict; shown on Platform                                   |

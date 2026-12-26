@@ -21,8 +21,18 @@ const box = (units: unknown[], checks: { id: string; found: Record<string, unkno
     {
       units: units as never,
       unitsAt: recent,
-      diskRecord: { generated_utc: recent, disk: { total_used_bytes: usedPct, capacity_bytes: 100 } },
-      checks,
+      checks: [
+        ...checks,
+        {
+          id: 'box-size',
+          found: {
+            status: 'ok',
+            ran_at: recent,
+            cadence_minutes: 1440,
+            rows: [{ day: '2026-12-24', disk_used_percent: usedPct }],
+          },
+        },
+      ],
       faults: {
         rows: { generated_utc: recent, rows: [] },
         check: { status: 'ok', ran_at: recent, cadence_minutes: 60, findings: [] },
@@ -239,10 +249,9 @@ test("no page gets a current Praxis record's old days, with or without an open s
     assert.match(state.why ?? '', /figures are old/);
     const html = delivery(
       {
-        issues: {
+        plan: {
           generated_utc: recent,
-          cadence_minutes: 60,
-          metrics: { open_count: 5, opened_last_24h: 0, closed_last_24h: 1, parked_last_24h: 0 },
+          rows: [{ table: 'track', track: 's#1', state: 'open', open: 5, opened_7d: 0, closed_7d: 1 }],
         },
         praxis,
         lines: [],
@@ -348,4 +357,45 @@ test("Gen's failed test names the check that failed before the wording notes", a
     now,
   );
   assert.match(html, /failed: consistent; notes: prose:long_quote/);
+});
+
+test('a plan track without its counts leaves the open plan items not known, never a smaller total', async () => {
+  const { page: delivery } = await import('../src/delivery.ts');
+  const track = (name: string, counts: object) => ({ table: 'track', track: name, state: 'open', ...counts });
+  const shown = (rows: object[]) => delivery({ plan: { generated_utc: recent, rows }, praxis: {}, lines: [] }, now);
+  const whole = shown([
+    track('s#1', { open: 5, opened_7d: 3, closed_7d: 1 }),
+    track('s#2', { open: 2, opened_7d: 0, closed_7d: 2 }),
+    { table: 'track', track: 's#3', state: 'closed', open: 9, opened_7d: 9, closed_7d: 0 },
+  ]);
+  assert.match(whole, /7 plan items open in 2 tracks \(down 0 in 7 days: 3 opened, 3 closed\)/);
+  const partial = shown([track('s#1', { open: 5, opened_7d: 3, closed_7d: 1 }), track('s#2', { open: 2 })]);
+  assert.match(partial, /Open plan items are not known/);
+});
+
+test("a box size record past its valid-until leaves the disk's use unknown, never its last figure", () => {
+  const size = (valid_until: string) => ({
+    id: 'box-size',
+    found: { status: 'ok', ran_at: recent, valid_until, rows: [{ day: '2026-12-24', disk_used_percent: 40 }] },
+  });
+  const later = new Date(now.getTime() + 3_600_000).toISOString();
+  const earlier = new Date(now.getTime() - 60_000).toISOString();
+  const page = (check: object) =>
+    platform(
+      {
+        units: [{ unit: 'a.service', kind: 'service', active_state: 'active' }] as never,
+        unitsAt: recent,
+        checks: [ok('box-units'), ok('alert-delivery'), check as never],
+        faults: {
+          rows: { generated_utc: recent, rows: [] },
+          check: { status: 'ok', ran_at: recent, cadence_minutes: 60, findings: [] },
+        },
+      },
+      '',
+      now,
+    );
+  assert.match(page(size(later)), /disk 40% full/);
+  const old = page(size(earlier));
+  assert.match(old, /disk use is not known/);
+  assert.notEqual(tone(old), GOOD);
 });
