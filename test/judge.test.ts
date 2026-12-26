@@ -376,7 +376,7 @@ test('a cost line that spends with no budget leaves the month not known, never o
   assert.match(spending, /Not known: newly used \(spends with no budget\)/);
 });
 
-test('a pool issue that failed before it landed counts as a failure, and a withdrawal before any draft counts nowhere', async () => {
+test('a pool issue that failed before it landed counts as a failure, a withdrawal before any draft counts nowhere, and found done is already done', async () => {
   const { pool } = await import('../src/compare.ts');
   const ago = (hours: number) => new Date(now.getTime() - hours * 3_600_000).toISOString();
   const row = (n: number, repo: string, stage: string, ended: string, more = {}) => ({
@@ -406,6 +406,7 @@ test('a pool issue that failed before it landed counts as a failure, and a withd
   const history = [
     praxis(4, ago(8), 'drafted', 'needs_fix', 'drafted', 'landed'),
     praxis(5, ago(8), 'drafted', 'withdrawn'),
+    praxis(8, ago(8), 'found_done'),
     // Claimed before the split, or held before the first draw: neither is in the pool.
     praxis(6, ago(12), 'drafted', 'landed'),
     praxis(7, ago(8), 'drafted', 'landed'),
@@ -422,6 +423,7 @@ test('a pool issue that failed before it landed counts as a failure, and a withd
     'o/tracker#3 finished alone',
     'tracker#4 finished alone',
     'tracker#5 failed',
+    'tracker#8 already done',
   ]);
 });
 
@@ -457,6 +459,7 @@ test("the pool comparison is not known when its start is not set or Praxis's iss
   );
   assert.match(html, /In the pool: not known/);
   assert.match(html, /history has 2 lines this page cannot read/);
+  assert.doesNotMatch(html, /No pool issue has ended|No issue has been drawn/);
   assert.match(
     compare({ praxis: {}, shipru } as never, {}, now, { rows: [], bad: 0, written }),
     /pool split starts, or its tracker, is not set/,

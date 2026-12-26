@@ -192,7 +192,7 @@ function shipruResult(rows: Json[], draw: Json): Result {
 /**
  * Praxis's result for one pool issue, from its stage history. Finished = landed; failed = given back (refiled) or
  * taken away after a draft (withdrawn after `drafted`). A `needs_fix` is Praxis trying again, not an ending. Praxis
- * records no help, so a landing counts as without help, and it records no cost per issue.
+ * records no help, so a landing counts as without help, and it records no cost per issue. found_done = already done.
  */
 function praxisResult(row: Json | undefined, draw: Json, tracker: string): Result {
   const moves = list(row?.history)
@@ -204,8 +204,10 @@ function praxisResult(row: Json | undefined, draw: Json, tracker: string): Resul
     (move, index) => move.stage === 'refiled' || (move.stage === 'withdrawn' && drafted(index)),
   );
   const landIndex = moves.findIndex((move) => move.stage === 'landed');
-  const endIndex = failIndex >= 0 ? failIndex : landIndex;
-  const how = failIndex >= 0 ? 'failed' : landIndex >= 0 ? 'finished' : 'open';
+  // Praxis closes an issue whose acceptance already holds as found_done: already done, neither finished nor failed.
+  const doneIndex = moves.findIndex((move) => move.stage === 'found_done');
+  const endIndex = failIndex >= 0 ? failIndex : landIndex >= 0 ? landIndex : doneIndex;
+  const how = failIndex >= 0 ? 'failed' : landIndex >= 0 ? 'finished' : doneIndex >= 0 ? 'already done' : 'open';
   let steps: Record<string, number> | undefined;
   if (endIndex >= 0) {
     steps = Object.fromEntries(PRAXIS_STEPS.map(([step]) => [step, 0]));
@@ -309,7 +311,8 @@ export function periods(results: Result[], key: (moment: number) => string): { c
 
 /** A tool's middle minutes in each step and its failures by whose, over its ended pool issues. */
 function overall(results: Result[], tool: 'Shipru' | 'Praxis'): { steps: string; failures: string } {
-  const mine = results.filter((one) => one.tool === tool);
+  // Only ended issues: an open one's failed try may still be followed by a landing, so it is not counted yet.
+  const mine = results.filter((one) => one.tool === tool && one.end !== undefined);
   const timed = mine.filter((one) => one.steps);
   const names = tool === 'Shipru' ? STEPS : PRAXIS_STEPS.map(([step]) => step);
   const steps = timed.length
@@ -452,6 +455,8 @@ export function page(
     'Minutes from taken to merge, middle',
     'Cost per finished',
   ];
+  // With the pool not known, an empty table would read as "nothing happened"; it says not known instead.
+  const unknownPool = 'Not known: see the reason above.';
   const s1 = results ? overall(results, 'Shipru') : undefined;
   const p1 = results ? overall(results, 'Praxis') : undefined;
   const measures = table(
@@ -482,7 +487,7 @@ export function page(
           Number.isNaN(one.drawn) ? '–' : clock(new Date(one.drawn)),
         ],
       })),
-    'No issue has been drawn.',
+    results ? 'No issue has been drawn.' : unknownPool,
   );
   const link = (url: string | undefined, words: string): string =>
     url && /^https:\/\//.test(url)
@@ -495,12 +500,16 @@ export function page(
     heading(`Toward taking over: Shipru's issues since the count started, pool or not`),
     table(['Condition', 'Now', 'Needs'], ahead?.conditions ?? [], "Shipru's record could not be read."),
     heading('The pool by week (week starting Monday, UTC)'),
-    table(['Week', ...heads], results ? periods(results, weekOf) : [], 'No pool issue has ended.'),
+    table(
+      ['Week', ...heads],
+      results ? periods(results, weekOf) : [],
+      results ? 'No pool issue has ended.' : unknownPool,
+    ),
     heading('The pool by day (UTC, the day an issue ended)'),
     table(
       ['Day', ...heads],
       results ? periods(results, (moment) => new Date(moment).toISOString().slice(0, 10)) : [],
-      'No pool issue has ended.',
+      results ? 'No pool issue has ended.' : unknownPool,
     ),
     heading('Steps and failures, over all ended pool issues'),
     measures,
