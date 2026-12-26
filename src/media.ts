@@ -1,8 +1,8 @@
 /**
- * Media: the week's five readings and what came before them. The reading-list job writes one index a week; this
+ * Media: the week's five readings. The reading-list job writes one index a week; this
  * page only reads it. It is the one page about the reader's own learning, not a running system.
  */
-import { type Cell, cell, type Tile, type Tone, table, top, verdict } from './blocks.ts';
+import { type Cell, cell, type Tile, type Tone, top, verdict } from './blocks.ts';
 import { html } from './page.ts';
 import { type Json, list, missing, num, object, text } from './record.ts';
 import type { S3 } from './s3.ts';

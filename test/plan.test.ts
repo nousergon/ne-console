@@ -95,7 +95,7 @@ test('an open track with no items, or with every item done, is not counted as mo
 });
 
 test('a target date is shown with the pace it needs, so an unreachable date never reads as on course', () => {
-  // 10 items left, due 2027-01-03, read 2026-12-28: 6 days, so 2 a day; 1 done in the last 7 days.
+  // 10 items left, due 2027-01-03, read 2026-12-28: 7 days counted inclusively, so 2 a day; 1 done in the last 7 days.
   const rows = [
     track('plans#1', '2027-01-03'),
     item('a#1', 'plans#1', 'done', 1),
