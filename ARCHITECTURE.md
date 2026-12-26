@@ -2,33 +2,33 @@
 
 One row per module. A new module adds its row.
 
-| Module            | The one thing it owns                                                                                                              |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `src/main.ts`     | Serve the shell, route each page to its module, share record reads for 30 s (15 min for slow ones), log one JSON line per key step |
-| `src/menu.ts`     | The approved pages, in order                                                                                                       |
-| `src/page.ts`     | Render one page: the menu beside the page's content, and the shared style                                                          |
-| `src/text.ts`     | A page as plain text (verdict and tile colours in words, tables as rows) for readers who cannot open the console                   |
-| `src/blocks.ts`   | The parts every page is built from: verdict line, number tiles, tables, check table, number formats                                |
-| `src/chart.ts`    | An inline SVG line chart with dated marks                                                                                          |
-| `src/home.ts`     | Home: the verdict, six numbers, asks, overnight, runners and one row per page                                                      |
-| `src/actions.ts`  | Home's asks waiting on the operator, from the open-asks check's record                                                             |
-| `src/now.ts`      | Home's working-now table: each runner's Working, Idle, Not responding or Unknown line                                              |
-| `src/overnight.ts`| Home's overnight block: faults opened since 7 PM PT and merges by repository                                                       |
-| `src/usage.ts`    | Home's weekly model limits used, from each subscription meter's record                                                             |
-| `src/products.ts` | Component rows by page: Home's one row per page, and each page's own components                                                    |
-| `src/crucible.ts` | Crucible: trading day, returns against benchmarks, models in use, holdings, orders, broker checks                                  |
-| `src/data.ts`     | Data: feeds that ran when due, a 14-day feed grid and board progress                                                               |
-| `src/praxis.ts`   | Praxis with Shipru: items landed, cost, review outcomes, alerts and latest runs                                                    |
-| `src/compare.ts`  | Temporary: Shipru beside Praxis, job by job, for their side-by-side week; deleted once it is decided                               |
-| `src/gen.ts`      | Gen: answering, conversation tests on the newest build, release, backup and calls                                                  |
-| `src/router.ts`   | Router: model calls by program and model, latency, spend and routes that cannot be used                                            |
-| `src/plan.ts`     | Plan: each track's items done, in progress and next, from the issue ledger's track rows                                            |
-| `src/delivery.ts` | Delivery: open issues, items landed and lines of code                                                                              |
-| `src/costs.ts`    | Costs: month against budget, lines over, subscription weeks used and paid CI minutes                                               |
-| `src/platform.ts` | Platform: failed units, disk, CPU and memory by service, alert delivery and the box's checks                                       |
-| `src/faults.ts`   | Open faults by treatment and age, from the alert catalog load and its verdict; shown on Platform                                   |
-| `src/media.ts`    | Media: the week's five readings and the weeks before                                                                               |
-| `src/record.ts`   | Read one check's record in S3 (verdict and rows), say when it can't be trusted, and read JSON loosely                              |
-| `src/s3.ts`       | Read S3 with the instance's own credentials: signed list, folder list and get, nothing else                                        |
-| `grafana/`        | Grafana's settings, data source and dashboards over the Postgres console views; no page links to it any more                       |
-| `ne_console/`     | The release wheel: the compiled shell in `shell/` and the `grafana/` folder, no Python code                                        |
+| Module             | The one thing it owns                                                                                                              |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `src/main.ts`      | Serve the shell, route each page to its module, share record reads for 30 s (15 min for slow ones), log one JSON line per key step |
+| `src/menu.ts`      | The approved pages, in order                                                                                                       |
+| `src/page.ts`      | Render one page: the menu beside the page's content, and the shared style                                                          |
+| `src/text.ts`      | A page as plain text (verdict and tile colours in words, tables as rows) for readers who cannot open the console                   |
+| `src/blocks.ts`    | The parts every page is built from: verdict line, number tiles, tables, check table, number formats                                |
+| `src/chart.ts`     | An inline SVG line chart with dated marks                                                                                          |
+| `src/home.ts`      | Home: the verdict, six numbers, asks, overnight, runners and one row per page                                                      |
+| `src/actions.ts`   | Home's asks waiting on the operator, from the open-asks check's record                                                             |
+| `src/now.ts`       | Home's working-now table: each runner's Working, Idle, Not responding or Unknown line                                              |
+| `src/overnight.ts` | Home's overnight block: faults opened since 7 PM PT and merges by repository                                                       |
+| `src/usage.ts`     | Home's weekly model limits used, from each subscription meter's record                                                             |
+| `src/products.ts`  | Component rows by page: Home's one row per page, and each page's own components                                                    |
+| `src/crucible.ts`  | Crucible: trading day, returns against benchmarks, models in use, holdings, orders, broker checks                                  |
+| `src/data.ts`      | Data: feeds that ran when due, a 14-day feed grid and board progress                                                               |
+| `src/praxis.ts`    | Praxis with Shipru: items landed, cost, review outcomes, alerts and latest runs                                                    |
+| `src/compare.ts`   | Temporary: Shipru beside Praxis, job by job, for their side-by-side week; deleted once it is decided                               |
+| `src/gen.ts`       | Gen: answering, conversation tests on the newest build, release, backup and calls                                                  |
+| `src/router.ts`    | Router: model calls by program and model, latency, spend and routes that cannot be used                                            |
+| `src/plan.ts`      | Plan: each track's items done, in progress and next, from the issue ledger's track rows                                            |
+| `src/delivery.ts`  | Delivery: open issues, items landed and lines of code                                                                              |
+| `src/costs.ts`     | Costs: month against budget, lines over, subscription weeks used and paid CI minutes                                               |
+| `src/platform.ts`  | Platform: failed units, disk, CPU and memory by service, alert delivery and the box's checks                                       |
+| `src/faults.ts`    | Open faults by treatment and age, from the alert catalog load and its verdict; shown on Platform                                   |
+| `src/media.ts`     | Media: the week's five readings and the weeks before                                                                               |
+| `src/record.ts`    | Read one check's record in S3 (verdict and rows), say when it can't be trusted, and read JSON loosely                              |
+| `src/s3.ts`        | Read S3 with the instance's own credentials: signed list, folder list and get, nothing else                                        |
+| `grafana/`         | Grafana's settings, data source and dashboards over the Postgres console views; no page links to it any more                       |
+| `ne_console/`      | The release wheel: the compiled shell in `shell/` and the `grafana/` folder, no Python code                                        |
