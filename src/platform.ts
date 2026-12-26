@@ -10,7 +10,6 @@ import type { S3 } from './s3.ts';
 export const UNITS = 'ops/checks/box-units/units.json';
 /** The box's own checks, in the order the page lists them. */
 export const CHECKS = ['box-units', 'box_memory_headroom', 'box-size', 'alert-delivery'] as const;
-/** Disk past this share of capacity needs a clean-up before it fills. */
 const TOP = 8;
 const UNITS_MAX_MS = 45 * 60_000;
 

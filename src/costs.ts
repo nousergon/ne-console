@@ -88,7 +88,9 @@ export function page(found: Read, now: Date): string {
   const over = rows.filter((row) => row.line_id !== 'total' && OVER.has(text(row.verdict)));
   const staleLines = rows.filter((row) => text(row.verdict) === 'Stale data');
   // A line that spends with no budget cannot be judged, so it leaves the month not known; at $0 there is nothing to judge.
-  const unbudgeted = rows.filter((row) => text(row.verdict) === 'No budget' && (num(row.mtd_usd) ?? 0) > 0);
+  const unbudgeted = rows.filter(
+    (row) => row.line_id !== 'total' && text(row.verdict) === 'No budget' && (num(row.mtd_usd) ?? 0) > 0,
+  );
   // A line verdict the page does not know is not read as fine.
   const strange = rows.filter((row) => row.line_id !== 'total' && !KNOWN_VERDICTS.has(text(row.verdict)));
   // The meter counts a UTC day: a record from before midnight is young enough and still not today's.
