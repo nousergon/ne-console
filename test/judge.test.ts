@@ -21,8 +21,18 @@ const box = (units: unknown[], checks: { id: string; found: Record<string, unkno
     {
       units: units as never,
       unitsAt: recent,
-      diskRecord: { generated_utc: recent, disk: { total_used_bytes: usedPct, capacity_bytes: 100 } },
-      checks,
+      checks: [
+        ...checks,
+        {
+          id: 'box-size',
+          found: {
+            status: 'ok',
+            ran_at: recent,
+            cadence_minutes: 1440,
+            rows: [{ day: '2026-12-24', disk_used_percent: usedPct }],
+          },
+        },
+      ],
       faults: {
         rows: { generated_utc: recent, rows: [] },
         check: { status: 'ok', ran_at: recent, cadence_minutes: 60, findings: [] },
@@ -361,4 +371,31 @@ test('a plan track without its counts leaves the open plan items not known, neve
   assert.match(whole, /7 plan items open in 2 tracks \(down 0 in 7 days: 3 opened, 3 closed\)/);
   const partial = shown([track('s#1', { open: 5, opened_7d: 3, closed_7d: 1 }), track('s#2', { open: 2 })]);
   assert.match(partial, /Open plan items are not known/);
+});
+
+test("a box size record past its valid-until leaves the disk's use unknown, never its last figure", () => {
+  const size = (valid_until: string) => ({
+    id: 'box-size',
+    found: { status: 'ok', ran_at: recent, valid_until, rows: [{ day: '2026-12-24', disk_used_percent: 40 }] },
+  });
+  const later = new Date(now.getTime() + 3_600_000).toISOString();
+  const earlier = new Date(now.getTime() - 60_000).toISOString();
+  const page = (check: object) =>
+    platform(
+      {
+        units: [{ unit: 'a.service', kind: 'service', active_state: 'active' }] as never,
+        unitsAt: recent,
+        checks: [ok('box-units'), ok('alert-delivery'), check as never],
+        faults: {
+          rows: { generated_utc: recent, rows: [] },
+          check: { status: 'ok', ran_at: recent, cadence_minutes: 60, findings: [] },
+        },
+      },
+      '',
+      now,
+    );
+  assert.match(page(size(later)), /disk 40% full/);
+  const old = page(size(earlier));
+  assert.match(old, /disk use is not known/);
+  assert.notEqual(tone(old), GOOD);
 });

@@ -2,7 +2,7 @@
  * Delivery: is the plan's backlog shrinking, how much work lands, and is the code growing or shrinking. Reads the
  * plan's tracks from the hourly issue ledger (as the Plan page does), Praxis's day rows and the per-repository line counts.
  */
-import { type Cell, type Tile, type Tone, table, top } from './blocks.ts';
+import { type Tile, type Tone, table, top } from './blocks.ts';
 import { line } from './chart.ts';
 import { PLAN, PLAN_MAX_MS } from './plan.ts';
 import { builderState, PRAXIS } from './praxis.ts';

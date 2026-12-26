@@ -1,16 +1,15 @@
 /**
- * Platform: is the box healthy and does an alert reach someone. Reads the host-units table, the disk record and the
- * box's own checks; never the host itself.
+ * Platform: is the box healthy and does an alert reach someone. Reads the host-units table and the box's own checks,
+ * whose daily size check carries the root disk's use; never the host itself.
  */
 import { ago, checks as checkTable, type Tile, type Tone, table, top, worst } from './blocks.ts';
 import { ROWS as FAULTS, CHECK as FAULTS_CHECK, type Faults, block as faultBlock } from './faults.ts';
-import { DAILY_MAX_MS, fresh, type Json, num, object, sameRun, stale, text, verdictOf } from './record.ts';
+import { DAILY_MAX_MS, fresh, type Json, list, num, object, sameRun, stale, text, verdictOf } from './record.ts';
 import type { S3 } from './s3.ts';
 
 export const UNITS = 'ops/checks/box-units/units.json';
-export const DISK = 'ops/checks/box_disk/latest.json';
 /** The box's own checks, in the order the page lists them. */
-export const CHECKS = ['box-units', 'box_disk', 'box_memory_headroom', 'box-size', 'alert-delivery'] as const;
+export const CHECKS = ['box-units', 'box_memory_headroom', 'box-size', 'alert-delivery'] as const;
 /** Disk past this share of capacity needs a clean-up before it fills. */
 export const DISK_LIMIT_PCT = 85;
 const TOP = 8;
@@ -19,7 +18,6 @@ const UNITS_MAX_MS = 45 * 60_000;
 export type Read = {
   units: Json[];
   unitsAt?: string;
-  diskRecord: Json;
   checks: { id: string; found: Json }[];
   faults: Faults;
 };
@@ -33,10 +31,9 @@ async function json(s3: S3, key: string): Promise<Json> {
 }
 
 export async function read(s3: S3 | undefined): Promise<Read> {
-  if (s3 === undefined) return { units: [], diskRecord: {}, checks: [], faults: { rows: {}, check: {} } };
-  const [units, disk, faultRows, faultCheck, ...checks] = await Promise.all([
+  if (s3 === undefined) return { units: [], checks: [], faults: { rows: {}, check: {} } };
+  const [units, faultRows, faultCheck, ...checks] = await Promise.all([
     json(s3, UNITS),
-    json(s3, DISK),
     json(s3, FAULTS),
     json(s3, FAULTS_CHECK),
     ...CHECKS.map((id) => json(s3, `ops/checks/${id}/latest.json`)),
@@ -44,7 +41,6 @@ export async function read(s3: S3 | undefined): Promise<Read> {
   return {
     units: Array.isArray(units.rows) ? units.rows.map(object) : [],
     unitsAt: text(units.generated_utc),
-    diskRecord: disk,
     checks: CHECKS.map((id, at) => ({ id, found: checks[at] ?? {} })),
     faults: { rows: faultRows, check: faultCheck },
   };
@@ -76,10 +72,12 @@ export function page(found: Read, components: string, now: Date): string {
   };
   const cpu = total('avg_cpu_share_pct');
   const memory = total('memory_current_bytes');
-  const disk = object(fresh(found.diskRecord, now, DAILY_MAX_MS, 'disk record', { disk: 'object' }).value.disk);
-  const used = num(disk.total_used_bytes);
-  const capacity = num(disk.capacity_bytes);
-  const diskPct = used !== undefined && capacity ? (100 * used) / capacity : undefined;
+  // The size check's newest row: the root disk's use, judged by the record's own valid-until.
+  const size = found.checks.find((check) => check.id === 'box-size')?.found ?? {};
+  const diskPct = num(
+    object(list(fresh(size, now, DAILY_MAX_MS, 'box size check', { rows: 'list' }).value.rows).at(-1))
+      .disk_used_percent,
+  );
   const badChecks = found.checks.filter((check) => verdictOf(check.found, now) !== 'ok');
   const delivery = verdictOf(found.checks.find((check) => check.id === 'alert-delivery')?.found ?? {}, now);
   const delivered = delivery === 'ok';
