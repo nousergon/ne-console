@@ -4,7 +4,7 @@
  * the ledger's done: closed with proof.
  */
 import { type Cell, day, heading, type Tile, type Tone, table, top, verdict, worst } from './blocks.ts';
-import { fresh, type Json, list, object, text } from './record.ts';
+import { fresh, type Json, list, num, object, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 /** The ledger's verdict: whether its books balance. */
@@ -192,13 +192,16 @@ export function page(found: Read, now: Date): string {
     })),
   ];
   const order = (track: Track): number => (track.late ? 0 : track.moving ? 2 : 1);
+  // The owner's order first; a track the priorities leave out comes after every ranked one, by due date.
+  const rank = (track: Track): number => num(track.row.rank) ?? Number.POSITIVE_INFINITY;
   const trackRows = [...open]
-    .sort((a, b) => order(a) - order(b) || text(a.row.due).localeCompare(text(b.row.due)))
+    .sort((a, b) => rank(a) - rank(b) || text(a.row.due).localeCompare(text(b.row.due)))
     .map((track) => {
       const working = track.items.filter((item) => item.state === 'in progress');
       const next = track.items.find((item) => item.state === 'not started');
       return {
         cells: [
+          String(num(track.row.rank) ?? '–'),
           link(track.row, named(track.row)),
           text(track.row.due) || '–',
           `${track.done}/${track.planned}`,
@@ -216,10 +219,10 @@ export function page(found: Read, now: Date): string {
 
   return [
     top(said, tone, numbers, { problems: [plan.problem, ledger.problem, unbalanced] }),
-    '<p class="note">The plan: each track (one goal, an issue in the plan repository) with its items done, in progress and next. Tracks are listed problems first, then by due date; there is no priority rank yet.</p>',
+    '<p class="note">The plan: each track (one goal, an issue in the plan repository) with its items done, in progress and next. Tracks are listed in your order of priority (Rank); a track with no rank is not in that order and comes last, by due date. A red row is past due or not moving.</p>',
     wrongRows.length ? `${heading('What is wrong')}${table(['What', 'Why', 'Who', 'Until'], wrongRows, '')}` : '',
     `${heading('Tracks')}${table(
-      ['Track', 'Due', 'Done', 'Now', 'Next'],
+      ['Rank', 'Track', 'Due', 'Done', 'Now', 'Next'],
       trackRows,
       known ? 'No track is open.' : 'Not known: the plan record is not current.',
     )}`,

@@ -117,3 +117,23 @@ test('a pace slower than the target needs never shows as a plain figure', () => 
   const tile = /<div class="tile" style="background:([^"]+)"[^>]*>(?:(?!<\/div>).)*Items done/s.exec(html)?.[1];
   assert.equal(tile, '#fdd8d8');
 });
+
+test('tracks follow the priority order, and an unranked track never jumps ahead of a ranked one by its due date', () => {
+  const html = page(
+    {
+      ledger,
+      plan: {
+        generated_utc: at,
+        rows: [
+          { ...track('plans#1', '2027-01-01') },
+          { ...track('plans#2', '2027-03-01'), rank: 2 },
+          { ...track('plans#3', '2027-02-01'), rank: 1 },
+        ],
+      },
+    },
+    now,
+  );
+  const tracks = html.slice(html.indexOf('>Tracks<'));
+  const place = (id: string) => tracks.indexOf(`>${id}<`);
+  assert.ok(place('plans#3') < place('plans#2') && place('plans#2') < place('plans#1'));
+});
