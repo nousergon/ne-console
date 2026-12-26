@@ -224,20 +224,23 @@ export function page(found: Read, components: string, now: Date): string {
     })),
     praxisRead.problem ? 'Not known: the Praxis record is not current.' : 'No alert is open.',
   );
+  // The latest runs grouped by issue, so an issue tried again and again shows as one row with its count.
+  const latest = rows(builder, 'run')
+    .sort((a, b) => text(b.ended_at).localeCompare(text(a.ended_at)))
+    .slice(0, RUNS);
+  const byItem = new Map<string, Json[]>();
+  for (const row of latest) byItem.set(text(row.item), [...(byItem.get(text(row.item)) ?? []), row]);
   const runs = table(
-    ['Item', 'Drafted by', 'Outcome', 'Why'],
-    rows(builder, 'run')
-      .sort((a, b) => text(b.ended_at).localeCompare(text(a.ended_at)))
-      .slice(0, RUNS)
-      .map((row) => ({
-        cells: [
-          text(row.item),
-          text(row.lane),
-          text(row.outcome).replace('_', ' '),
-          text(row.reason).split(':')[0] ?? '',
-        ],
-        tone: text(row.outcome) === 'landed' ? ('good' as const) : ('plain' as const),
-      })),
+    ['Item', 'Runs', 'Outcomes, newest first', 'Why, newest'],
+    [...byItem].map(([item, mine]) => ({
+      cells: [
+        item,
+        String(mine.length),
+        mine.map((row) => text(row.outcome).replace('_', ' ') || 'running').join(', '),
+        text(mine[0]?.reason).split(':')[0] ?? '',
+      ],
+      tone: mine.some((row) => text(row.outcome) === 'landed') ? ('good' as const) : ('plain' as const),
+    })),
     praxisRead.problem ? 'Not known: the Praxis record is not current.' : 'No run recorded.',
   );
   const feed = rows(other, 'feed')[0] ?? {};
@@ -260,8 +263,8 @@ export function page(found: Read, components: string, now: Date): string {
     `<div class="charts">${chart}</div>`,
     `<h2>Open alerts</h2>${open}`,
     `<h2>By model family</h2>${families}${meterLine}`,
-    `<h2>Latest runs</h2>${runs}`,
-    `<h2>Shipru</h2>${shipru}`,
+    `<h2>Latest ${RUNS} runs, by issue</h2>${runs}`,
+    `<h2>Shipru</h2><p>Its models and today's work. How it compares with Praxis on the same issues is on the Compare page.</p>${shipru}`,
     components ? `<h2>Components</h2>${components}` : '',
   ].join('');
 }

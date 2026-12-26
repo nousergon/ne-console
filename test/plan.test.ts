@@ -104,3 +104,16 @@ test('a target date is shown with the pace it needs, so an unreachable date neve
   const html = page({ ledger, plan: { generated_utc: at, rows } }, now);
   assert.match(html, /needs 2 a day, made 0 a day in the last 7/);
 });
+
+test('a pace slower than the target needs never shows as a plain figure', () => {
+  const rows = [
+    track('plans#1', '2026-12-31'),
+    item('a#1', 'plans#1', 'in progress', 1),
+    item('a#2', 'plans#1', 'not started', 2),
+  ];
+  const html = page({ ledger, plan: { generated_utc: at, rows } }, now);
+  // Two items left in four days needs 1 a day; none was done in the last 7.
+  assert.match(html, /needs 1 a day, made 0 a day in the last 7/);
+  const tile = /<div class="tile" style="background:([^"]+)"[^>]*>(?:(?!<\/div>).)*Items done/s.exec(html)?.[1];
+  assert.equal(tile, '#fdd8d8');
+});

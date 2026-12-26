@@ -85,7 +85,7 @@ export function block(found: Read, now: Date): { html: string; problems: string[
             tone: text(row.closed_at) ? 'plain' : 'bad',
           })),
         'No fault opened.',
-      )}${opened.length > SHOWN ? `<p>${opened.length - SHOWN} more not shown; the Platform page lists every open fault.</p>` : ''}`;
+      )}${opened.length > SHOWN ? `<p>Shown: the ${SHOWN} newest, still-open ones first. ${opened.length - SHOWN} more not shown; the Platform page lists every open fault.</p>` : ''}`;
   const merged = mergedProblem ? [] : list(found.merged.rows).filter((row) => after(row.merged_at, from));
   const byRepo = new Map<string, number>();
   for (const row of merged) byRepo.set(text(row.repo) || 'unknown', (byRepo.get(text(row.repo) || 'unknown') ?? 0) + 1);

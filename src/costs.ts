@@ -88,6 +88,10 @@ export function page(found: Read, now: Date): string {
   const over = rows.filter((row) => row.line_id !== 'total' && OVER.has(text(row.verdict)));
   const staleLines = rows.filter((row) => text(row.verdict) === 'Stale data');
   // A line that spends with no budget cannot be judged, so it leaves the month not known; at $0 there is nothing to judge.
+  // Lines with no budget that have spent nothing are named, so a reader sees why they are not judged.
+  const idle = rows
+    .filter((row) => row.line_id !== 'total' && text(row.verdict) === 'No budget' && (num(row.mtd_usd) ?? 0) <= 0)
+    .map((row) => text(row.service) || text(row.line_id));
   const unbudgeted = rows.filter(
     (row) => row.line_id !== 'total' && text(row.verdict) === 'No budget' && (num(row.mtd_usd) ?? 0) > 0,
   );
@@ -210,6 +214,9 @@ export function page(found: Read, now: Date): string {
     }),
     `<div class="charts">${chart}</div>`,
     `<h2>Lines with a dollar or more this month</h2>${lines}`,
+    idle.length
+      ? `<p>Not judged, with no budget and nothing spent this month: ${html(idle.join(', '))}. A line that spends with no budget makes the month not known.</p>`
+      : '',
     `<h2>Paid CI minutes today, by repository</h2>${table(
       ['Repository', 'Minutes', 'Runs', 'Jobs not finished'],
       list(minutes.repositories)
