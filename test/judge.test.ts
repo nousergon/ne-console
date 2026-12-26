@@ -239,10 +239,9 @@ test("no page gets a current Praxis record's old days, with or without an open s
     assert.match(state.why ?? '', /figures are old/);
     const html = delivery(
       {
-        issues: {
+        plan: {
           generated_utc: recent,
-          cadence_minutes: 60,
-          metrics: { open_count: 5, opened_last_24h: 0, closed_last_24h: 1, parked_last_24h: 0 },
+          rows: [{ table: 'track', track: 's#1', state: 'open', open: 5, opened_7d: 0, closed_7d: 1 }],
         },
         praxis,
         lines: [],
@@ -348,4 +347,18 @@ test("Gen's failed test names the check that failed before the wording notes", a
     now,
   );
   assert.match(html, /failed: consistent; notes: prose:long_quote/);
+});
+
+test('a plan track without its counts leaves the open plan items not known, never a smaller total', async () => {
+  const { page: delivery } = await import('../src/delivery.ts');
+  const track = (name: string, counts: object) => ({ table: 'track', track: name, state: 'open', ...counts });
+  const shown = (rows: object[]) => delivery({ plan: { generated_utc: recent, rows }, praxis: {}, lines: [] }, now);
+  const whole = shown([
+    track('s#1', { open: 5, opened_7d: 3, closed_7d: 1 }),
+    track('s#2', { open: 2, opened_7d: 0, closed_7d: 2 }),
+    { table: 'track', track: 's#3', state: 'closed', open: 9, opened_7d: 9, closed_7d: 0 },
+  ]);
+  assert.match(whole, /7 plan items open in 2 tracks \(down 0 in 7 days: 3 opened, 3 closed\)/);
+  const partial = shown([track('s#1', { open: 5, opened_7d: 3, closed_7d: 1 }), track('s#2', { open: 2 })]);
+  assert.match(partial, /Open plan items are not known/);
 });

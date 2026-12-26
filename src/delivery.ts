@@ -1,18 +1,18 @@
 /**
- * Delivery: is the backlog shrinking, how much work lands, and is the code growing or shrinking. Reads the daily
- * issue scan, Praxis's day rows and the per-repository line counts.
+ * Delivery: is the plan's backlog shrinking, how much work lands, and is the code growing or shrinking. Reads the
+ * plan's tracks from the hourly issue ledger (as the Plan page does), Praxis's day rows and the per-repository line counts.
  */
 import { type Cell, type Tile, type Tone, table, top } from './blocks.ts';
 import { line } from './chart.ts';
+import { PLAN, PLAN_MAX_MS } from './plan.ts';
 import { builderState, PRAXIS } from './praxis.ts';
-import { DAILY_MAX_MS, dayBehind, fresh, type Json, list, num, object, text } from './record.ts';
+import { dayBehind, fresh, type Json, list, num, object, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
-export const ISSUES = 'ops/checks/issue_life/latest.json';
 export const LINES = 'ops/checks/repo-lines/rows.json';
 const REPOS = 12;
 
-export type Read = { issues: Json; praxis: Json; lines: Json[]; problem?: string };
+export type Read = { plan: Json; praxis: Json; lines: Json[]; problem?: string };
 
 const json = async (s3: S3, key: string): Promise<Json> => {
   try {
@@ -23,35 +23,31 @@ const json = async (s3: S3, key: string): Promise<Json> => {
 };
 
 export async function read(s3: S3 | undefined): Promise<Read> {
-  if (s3 === undefined) return { issues: {}, praxis: {}, lines: [], problem: 'No records bucket is set.' };
-  const [issues, praxis, lines] = await Promise.all([json(s3, ISSUES), json(s3, PRAXIS), json(s3, LINES)]);
-  return { issues, praxis, lines: list(lines.rows) };
+  if (s3 === undefined) return { plan: {}, praxis: {}, lines: [], problem: 'No records bucket is set.' };
+  const [plan, praxis, lines] = await Promise.all([json(s3, PLAN), json(s3, PRAXIS), json(s3, LINES)]);
+  return { plan, praxis, lines: list(lines.rows) };
 }
 
 /** Half of finished items should pass review on the first try; below that, review is doing the building. */
 const FIRST_TRY_TARGET_PCT = 50;
 const signed = (value: number): string => `${value > 0 ? '+' : ''}${value.toLocaleString('en-US')}`;
-const issueLink = (row: Json): Cell => {
-  const repo = text(row.repo);
-  const number = num(row.number);
-  const name = `${repo.replace(/^nousergon\//, '')}#${number ?? ''}`;
-  return repo && number !== undefined ? { text: name, href: `https://github.com/${repo}/issues/${number}` } : name;
-};
 
 export function page(found: Read, now: Date): string {
-  // An old scan or Praxis record is shown as not known, never as the last good numbers.
-  const issues = fresh(found.issues, now, DAILY_MAX_MS, 'issue scan', { metrics: 'object' });
+  // An old plan or Praxis record is shown as not known, never as the last good numbers.
+  const plan = fresh(found.plan, now, PLAN_MAX_MS, 'plan', { rows: 'list' });
   // Praxis's days as Praxis judges them (one home): finished, current days only, none when they are old or unknown.
   const state = builderState({ praxis: found.praxis, shipru: {} }, now);
   const praxisProblem = state.days.length ? undefined : (state.why ?? 'Praxis has no finished day');
-  const metrics = object(issues.value.metrics);
-  const open = num(metrics.open_count);
-  const opened = num(metrics.opened_last_24h);
-  const closed = num(metrics.closed_last_24h);
-  const parked = num(metrics.parked_last_24h);
-  const net =
-    opened !== undefined && closed !== undefined && parked !== undefined ? opened - closed - parked : undefined;
-  const median = num(metrics.median_age_days);
+  // The open tracks' own counts, as the ledger writes them; a track without them leaves the total not known.
+  const tracks = list(plan.value.rows).filter((row) => row.table === 'track' && text(row.state) === 'open');
+  const sum = (field: string): number | undefined =>
+    plan.problem || tracks.some((row) => num(row[field]) === undefined)
+      ? undefined
+      : tracks.reduce((total, row) => total + (num(row[field]) ?? 0), 0);
+  const open = sum('open');
+  const opened = sum('opened_7d');
+  const closed = sum('closed_7d');
+  const net = opened !== undefined && closed !== undefined ? opened - closed : undefined;
   const days = state.days;
   const landedWeek = days.slice(-7).reduce((sum, row) => sum + (num(row.landed) ?? 0), 0);
   const landedBefore = days.slice(-14, -7).reduce((sum, row) => sum + (num(row.landed) ?? 0), 0);
@@ -94,19 +90,13 @@ export function page(found: Read, now: Date): string {
             (firstTry !== undefined && firstTry < FIRST_TRY_TARGET_PCT)
           ? 'unknown'
           : 'good';
-  const said = `${open === undefined || net === undefined ? 'Open issues are not known' : `${open} issues open (${net > 0 ? 'up' : 'down'} ${Math.abs(net)} on the day: ${opened} opened, ${closed} closed and ${parked} parked)`}; ${days.length ? `${landedWeek} items landed in 7 days, ${firstTry ?? '–'}% of the last 20 passed review first time` : 'items landed not known'}; code ${code === undefined ? 'size unknown' : `${code.toLocaleString('en-US')} lines`}${codeChange === undefined ? '' : `, ${signed(codeChange)} since ${since}`}.`;
+  const said = `${open === undefined || net === undefined ? 'Open plan items are not known' : `${open} plan items open in ${tracks.length} tracks (${net > 0 ? 'up' : 'down'} ${Math.abs(net)} in 7 days: ${opened} opened, ${closed} closed)`}; ${days.length ? `${landedWeek} items landed in 7 days, ${firstTry ?? '–'}% of the last 20 passed review first time` : 'items landed not known'}; code ${code === undefined ? 'size unknown' : `${code.toLocaleString('en-US')} lines`}${codeChange === undefined ? '' : `, ${signed(codeChange)} since ${since}`}.`;
   const numbers: Tile[] = [
     {
-      label: 'Issues open',
+      label: 'Plan items open',
       value: open === undefined ? '–' : open.toLocaleString('en-US'),
-      note: net === undefined ? 'change not known' : `${signed(net)} on the day`,
+      note: net === undefined ? 'change not known' : `${signed(net)} in 7 days`,
       tone: open === undefined || net === undefined ? 'unknown' : net > 0 ? 'bad' : 'good',
-    },
-    {
-      label: 'Median issue age',
-      value: median === undefined ? '–' : `${Math.round(median)} days`,
-      note: 'half the open issues are younger',
-      ...(median === undefined ? { tone: 'unknown' as const } : {}),
     },
     {
       label: 'Items landed in 7 days',
@@ -153,26 +143,9 @@ export function page(found: Read, now: Date): string {
       })),
     'No line counts.',
   );
-  const oldest = table(
-    ['Issue', 'Days open', 'Title'],
-    list(metrics.oldest_ten).map((row) => ({
-      cells: [issueLink(row), String(Math.round(num(row.age_days) ?? 0)), text(row.title)],
-    })),
-    issues.problem
-      ? 'The issue scan is not current.'
-      : !Array.isArray(metrics.oldest_ten) || open !== 0
-        ? 'The issue scan does not list its oldest issues.'
-        : 'No open issue.',
-  );
   return [
-    top(said, tone, numbers, {
-      problems: [issues.problem, praxisProblem],
-      // The oldest issues must be listed whenever any is open: an empty list beside open issues is not known.
-      signals:
-        issues.problem || list(metrics.oldest_ten).length || open === 0 ? [] : [['the oldest open issues', 'unknown']],
-    }),
+    top(said, tone, numbers, { problems: [plan.problem, praxisProblem] }),
     `<div class="charts">${landed}${lines}</div>`,
     `<h2>Largest repositories</h2>${repos}`,
-    `<h2>Oldest open issues</h2>${oldest}`,
   ].join('');
 }

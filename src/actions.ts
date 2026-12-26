@@ -49,7 +49,9 @@ export function asks(found: Record_, now: Date): string {
       const repo = text(row.repo);
       const number = typeof row.number === 'number' ? row.number : 0;
       const outcome = text(row.outcome);
-      const reason = text(row.reason);
+      // A pull request's reason is its Merge: line; only the part before its first " · " names the red line.
+      const reason =
+        text(row.kind) === 'pull' ? `(${text(row.reason).split(' · ')[0]})`.replace('()', '') : text(row.reason);
       const link = `https://github.com/${encodeURI(repo)}/${text(row.kind) === 'pull' ? 'pull' : 'issues'}/${number}`;
       const meaning = OUTCOME[outcome] ?? `Unknown outcome ${outcome}.`;
       return `<tr><td><a href="${html(link)}" target="_blank" rel="noopener">${html(text(row.title) || `${repo}#${number}`)}</a></td><td>${html(`${repo}#${number}`)}</td><td>${html(meaning)}${reason ? ` ${html(reason)}` : ''}</td></tr>`;
