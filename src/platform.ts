@@ -153,7 +153,7 @@ export function page(found: Read, components: string, now: Date): string {
     },
   ];
   const broken = table(
-    ['Unit', 'Failed', 'Started by'],
+    ['Unit', 'Failed', 'Started by', 'Next step'],
     [...failed]
       .sort((x, y) => text(y.changed).localeCompare(text(x.changed)))
       .map((row) => ({
@@ -161,6 +161,7 @@ export function page(found: Read, components: string, now: Date): string {
           text(row.unit),
           text(row.changed) ? ago(text(row.changed), now) : '–',
           Array.isArray(row.started_by) ? row.started_by.map(text).join(', ') : '–',
+          'The owner of the unit reads its log on the box and fixes it; it leaves this list at its next good run.',
         ],
         tone: 'bad' as const,
       })),
@@ -186,10 +187,11 @@ export function page(found: Read, components: string, now: Date): string {
   const checks = checkTable(found.checks, now);
   return [
     top(`${said}.`, tone, numbers),
+    '<p class="note">The server the fleet runs on: its failed services, its open faults and what happens next with each, its own checks, and which services use the most CPU and memory. A unit is one service or timer on the server.</p>',
     `<h2>Failed units</h2>${broken}`,
     `<h2>Open faults, by treatment and age</h2>${faults.html}`,
     `<h2>Box checks (${found.checks.length - badChecks.length} of ${found.checks.length} ok)</h2>${checks}`,
     `<h2>Busiest services</h2>${busiest}`,
-    components ? `<h2>Components</h2>${components}` : '',
+    components,
   ].join('');
 }

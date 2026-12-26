@@ -436,6 +436,7 @@ export function page(found: Read, components: string, now: Date, nameLimitPct?: 
   return [
     problems,
     top(`${said.join('; ')}.`, tone, numbers),
+    '<p class="note">Crucible, the trading system: whether the last trading day ran and its records match the broker, returns against the benchmarks, the models in use, holdings and orders. Red means trading needs a look today.</p>',
     `<div class="charts">${charts}</div>`,
     heading('Models in use, one per slot'),
     models,
@@ -447,6 +448,6 @@ export function page(found: Read, components: string, now: Date, nameLimitPct?: 
     holdings,
     heading('Checks against the broker, newest first'),
     checks,
-    components ? `${heading('Components')}${components}` : '',
+    components,
   ].join('');
 }

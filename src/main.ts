@@ -21,8 +21,10 @@ import { components } from './products.ts';
 import { record } from './record.ts';
 import { page as router, read as routes } from './router.ts';
 import { bucket, type S3 } from './s3.ts';
+import { page as shipru } from './shipru.ts';
 import { text } from './text.ts';
 import { meters } from './usage.ts';
+import { page as board, holder, read as inFlight, slice } from './work.ts';
 
 export type Log = (event: string, fields?: Record<string, unknown>) => void;
 /** The path the console is served under on its host, such as `/next`; empty at the root. */
@@ -51,8 +53,10 @@ function recent<T>(records: Records, name: string, at: Date, read: () => Promise
   mine.set(name, { at: at.getTime(), found });
   return found;
 }
+/** Shipru's jobs share the Praxis product in the table of jobs; their names tell them apart. */
+const SHIPRU_JOB = /^shipru/;
 /** The pages: each reads its records in S3, never the database. */
-const OWN: Record<string, (records: Records, at: Date, log: Log) => Promise<string>> = {
+const OWN: Record<string, (records: Records, at: Date, log: Log, query: URLSearchParams) => Promise<string>> = {
   home: async (records, at, log) => {
     const [running, waiting, parts, trades, spend, built, usage, overnight] = await Promise.all([
       recent(records, 'now', at, () => read(records.s3, records.sources, at)),
@@ -93,6 +97,12 @@ const OWN: Record<string, (records: Records, at: Date, log: Log) => Promise<stri
     log('plan', { read: found.problem === undefined });
     return plan(found, at);
   },
+  work: async (records, at, log, query) => {
+    const found = await recent(records, 'work', at, () => inFlight(records.s3, records.sources.shipru));
+    const who = holder(query.get('who'));
+    log('work', { sources: Object.values(found).filter((one) => Object.keys(one).length > 0).length, who });
+    return board(found, at, who);
+  },
   delivery: async (records, at, log) => {
     const found = await recent(records, 'delivery', at, () => work(records.s3));
     log('delivery', { repos: found.lines.length });
@@ -103,8 +113,9 @@ const OWN: Record<string, (records: Records, at: Date, log: Log) => Promise<stri
       recent(records, 'gen', at, () => genRead(records.s3)),
       recent(records, 'components', at, () => record(records.s3, records.components, 'table of components')),
     ]);
+    const flight = await recent(records, 'work', at, () => inFlight(records.s3, records.sources.shipru));
     log('gen', { checks: found.checks.length, calls: found.usage.length });
-    return gen(found, components(parts, ['Gen'], at), at);
+    return gen(found, components(parts, ['Gen'], at), at, slice(flight, 'Gen', at));
   },
   router: async (records, at, log) => {
     const [found, parts] = await Promise.all([
@@ -115,7 +126,7 @@ const OWN: Record<string, (records: Records, at: Date, log: Log) => Promise<stri
     return router(found, components(parts, ['Router'], at), at);
   },
   media: async (records, at, log) => {
-    const found = await recent(records, 'media', at, () => readings(records.s3));
+    const found = await recent(records, 'media', at, () => readings(records.s3), SLOW_MS);
     log('media', { read: found.index !== undefined });
     return media(found, at);
   },
@@ -125,7 +136,25 @@ const OWN: Record<string, (records: Records, at: Date, log: Log) => Promise<stri
       recent(records, 'components', at, () => record(records.s3, records.components, 'table of components')),
     ]);
     log('praxis', { read: found.problem === undefined });
-    return praxis(found, components(parts, ['Praxis'], at), at);
+    return praxis(
+      found,
+      components(parts, ['Praxis'], at, (id) => !SHIPRU_JOB.test(id)),
+      at,
+    );
+  },
+  shipru: async (records, at, log) => {
+    const [found, parts, flight] = await Promise.all([
+      recent(records, 'praxis', at, () => builder(records.s3, records.sources.shipru)),
+      recent(records, 'components', at, () => record(records.s3, records.components, 'table of components')),
+      recent(records, 'work', at, () => inFlight(records.s3, records.sources.shipru)),
+    ]);
+    log('shipru', { read: Object.keys(found.shipru).length > 0 });
+    return shipru(
+      found.shipru,
+      slice(flight, 'Shipru', at),
+      components(parts, ['Praxis'], at, (id) => SHIPRU_JOB.test(id)),
+      at,
+    );
   },
   compare: async (records, at, log) => {
     const [found, past] = await Promise.all([
@@ -194,8 +223,11 @@ async function answer(
   records: Records,
 ): Promise<void> {
   // The proxy passes the full path, base included.
-  const full = request.url ?? '/';
+  const [full = '/', search = ''] = (request.url ?? '/').split('?', 2);
   const url = full.startsWith(`${base}/`) ? full.slice(base.length) : full === base ? '/' : undefined;
+  // A page's view, such as one holder on Work. Re-encoded, so it is safe to put back in a link or a script.
+  const query = new URLSearchParams(search);
+  const view = query.size ? `?${query}` : '';
   if (url === undefined) return void response.writeHead(404).end('No such page');
   if (url === '/') return void response.writeHead(302, { location: `${base}/p/home` }).end();
   if (url === '/healthz') return void response.writeHead(200, { 'content-type': 'text/plain' }).end('ok');
@@ -206,7 +238,7 @@ async function answer(
     if (build === undefined) return void response.writeHead(404).end('No such page');
     return void response
       .writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
-      .end(await build(records, new Date(), log));
+      .end(await build(records, new Date(), log, query));
   }
   // Each page as plain text, for a reader who cannot open the console; /text lists the pages, one slug a line.
   if (url === '/text')
@@ -221,17 +253,17 @@ async function answer(
     const at = new Date();
     return void response
       .writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
-      .end(`# ${title}\nRead ${at.toISOString()}\n\n${text(await build(records, at, log))}`);
+      .end(`# ${title}\nRead ${at.toISOString()}\n\n${text(await build(records, at, log, query))}`);
   }
   const slug = /^\/p\/([a-z0-9-]+)$/.exec(url)?.[1];
   if (slug === undefined) return void response.writeHead(404).end('No such page');
   if (MOVED.has(slug)) return void response.writeHead(301, { location: `${base}/p/home` }).end();
   const build = Object.hasOwn(OWN, slug) ? OWN[slug] : undefined;
-  const content = await build?.(records, new Date(), log);
+  const content = await build?.(records, new Date(), log, query);
   const current = MENU.items.find((item) => item.slug === slug);
   let own: string | undefined;
   if (content !== undefined) {
-    const script = `setInterval(async()=>{try{const a=await fetch(${JSON.stringify(`${base}/own/${slug}`)});if(a.ok)document.getElementById('own').innerHTML=await a.text()}catch{}},${REFRESH_MS})`;
+    const script = `setInterval(async()=>{try{const a=await fetch(${JSON.stringify(`${base}/own/${slug}${view}`)});if(a.ok)document.getElementById('own').innerHTML=await a.text()}catch{}},${REFRESH_MS})`;
     own = `<section id="own">${content}</section><script>${script}</script>`;
   }
   const status = current !== undefined ? 200 : 404;

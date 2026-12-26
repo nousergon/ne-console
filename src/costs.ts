@@ -1,6 +1,6 @@
 /**
  * Costs: will the month end inside its budget, which lines are over, how much of each subscription's week is used,
- * and how many paid CI minutes today will take. Reads the cost ledger's table and the Actions meter's records.
+ * and how many paid GitHub Actions minutes today will take. Reads the cost ledger's table and the Actions meter's records.
  */
 import { plain, type Signal, type Tile, type Tone, table, top, usd, verdict, worst } from './blocks.ts';
 import { line } from './chart.ts';
@@ -12,6 +12,11 @@ import type { S3 } from './s3.ts';
 export const COSTS = 'ops/checks/cost_ledger/table.json';
 /** The Actions meter: today's paid minutes by repository, projected against the record's own daily cap. */
 export const MINUTES = 'ops/checks/actions-workflows/today.json';
+/**
+ * The new cost ledger, live from 12-31: it splits each line's gross use from what a prepaid credit paid. Until the
+ * switch, the page reads only that split from it, to say how much of a gross figure was cash.
+ */
+export const SHADOW = 'ops/checks/cost_ledger/shadow/table.json';
 /** The meter's check: its findings say which day or repository is past its own cap, in its own words. */
 export const MINUTES_CHECK = 'ops/checks/actions-workflows/latest.json';
 /** Verdicts that need someone, as the ledger words them. */
@@ -23,7 +28,7 @@ export const LEDGER_MAX_MS = 6 * 3_600_000;
 /** The meter writes every two hours; three missed runs make its figures out of date. */
 const MINUTES_MAX_MS = 6 * 3_600_000;
 
-export type Read = { ledger: Json; minutes: Json; minutesCheck?: Json; problem?: string };
+export type Read = { ledger: Json; minutes: Json; minutesCheck?: Json; shadow?: Json; problem?: string };
 
 const json = async (s3: S3, key: string): Promise<Json> => {
   try {
@@ -35,14 +40,15 @@ const json = async (s3: S3, key: string): Promise<Json> => {
 
 export async function read(s3: S3 | undefined): Promise<Read> {
   if (s3 === undefined) return { ledger: {}, minutes: {}, problem: 'No records bucket is set.' };
-  const [ledger, minutes, minutesCheck] = await Promise.all([
+  const [ledger, minutes, minutesCheck, shadow] = await Promise.all([
     json(s3, COSTS),
     json(s3, MINUTES),
     json(s3, MINUTES_CHECK),
+    json(s3, SHADOW),
   ]);
   return list(ledger.rows).length
-    ? { ledger, minutes, minutesCheck }
-    : { ledger, minutes, minutesCheck, problem: 'The cost ledger could not be read.' };
+    ? { ledger, minutes, minutesCheck, shadow }
+    : { ledger, minutes, minutesCheck, shadow, problem: 'The cost ledger could not be read.' };
 }
 
 const daysIn = (period: string): number => {
@@ -50,26 +56,46 @@ const daysIn = (period: string): number => {
   return year && month ? new Date(Date.UTC(year, month, 0)).getUTCDate() : 30;
 };
 
+/**
+ * The lines whose spend above is gross, part of it paid by a prepaid credit: what the credit paid and the cash, from
+ * the new ledger. An old or unread new ledger says nothing here rather than a guess.
+ */
+function credits(shadow: Json, now: Date): string {
+  const read = fresh(shadow, now, LEDGER_MAX_MS, 'new cost ledger', { rows: 'list' });
+  if (read.problem) return '';
+  const paid = list(read.value.rows).filter((row) => row.line_id !== 'total' && (num(row.credit_usd) ?? 0) >= 1);
+  if (!paid.length) return '';
+  const said = paid
+    .map(
+      (row) =>
+        `${text(row.service) || text(row.line_id)}: ${usd(num(row.gross_mtd_usd))} is use before credit; ${usd(num(row.credit_usd))} of it was paid by a prepaid credit, so the cash spent is ${usd(num(row.mtd_usd))}`,
+    )
+    .join('. ');
+  return `<p class="note">${html(`${said}. The table shows the figure before credit until the new cost ledger takes over on 12-31.`)}</p>`;
+}
+
 export function page(found: Read, now: Date): string {
   if (found.problem) return verdict(found.problem, 'unknown');
   // An old ledger or minutes record is not used at all: its numbers read as not known, with the reason shown.
   const ledger = fresh(found.ledger, now, LEDGER_MAX_MS, 'cost ledger', { rows: 'list' });
-  const minutesRead = fresh(found.minutes, now, MINUTES_MAX_MS, 'CI minutes record', {
+  const minutesRead = fresh(found.minutes, now, MINUTES_MAX_MS, 'GitHub Actions minutes record', {
     total_minutes: 'number',
     projected_minutes: 'number',
     daily_cap: 'number',
     repositories: 'list',
   });
   // The check's findings name what is past its cap; only a current check's words are shown.
-  const minutesCheck = fresh(found.minutesCheck ?? {}, now, MINUTES_MAX_MS, 'CI minutes check', { findings: 'list' });
+  const minutesCheck = fresh(found.minutesCheck ?? {}, now, MINUTES_MAX_MS, 'GitHub Actions minutes check', {
+    findings: 'list',
+  });
   // Each finding names the day or repository it is about, so it is never read as today's figure.
   const capped = list(minutesCheck.value.findings).map((one) => {
     const [kind, name] = text(one.key).split(':');
     const about =
       kind === 'day'
-        ? `Paid CI minutes on ${name}`
+        ? `Paid GitHub Actions minutes on ${name}`
         : kind === 'repo'
-          ? `Paid CI minutes of ${name}, last settled day`
+          ? `Paid GitHub Actions minutes of ${name}, last settled day`
           : text(one.key);
     return `${about}: ${text(one.detail).replace(/(\d+) jobs not finished after the settle time/, '$1 CI job(s) still unfinished, so the total may rise')}.`;
   });
@@ -77,7 +103,7 @@ export function page(found: Read, now: Date): string {
   const checkStatus = text(minutesCheck.value.status);
   const checkSilent =
     minutesCheck.problem === undefined && checkStatus !== 'ok' && capped.length === 0
-      ? `The CI minutes check says ${checkStatus || 'nothing'} and names no finding.`
+      ? `The GitHub Actions minutes check says ${checkStatus || 'nothing'} and names no finding.`
       : undefined;
   const rows = list(ledger.value.rows);
   const total = rows.find((row) => row.line_id === 'total') ?? {};
@@ -105,7 +131,7 @@ export function page(found: Read, now: Date): string {
   const minutesProblem =
     minutesRead.problem ??
     (notToday
-      ? `The CI minutes record is for ${text(object(minutesRead.value.window).start).slice(0, 10) || 'an unknown day'}, not today.`
+      ? `The GitHub Actions minutes record is for ${text(object(minutesRead.value.window).start).slice(0, 10) || 'an unknown day'}, not today.`
       : undefined);
   const cap = num(minutes.daily_cap);
   const projected = num(minutes.projected_minutes);
@@ -128,7 +154,7 @@ export function page(found: Read, now: Date): string {
   const month = known
     ? `${period || 'This month'}: ${usd(spent)} spent of ${usd(budget)}, heading for ${usd(forecast)}${heading ? ', over budget' : ''}; ${over.length} line${over.length === 1 ? '' : 's'} over or going over`
     : `This month's spend is not known`;
-  const said = `${month}; ${soFar} paid CI minutes today across the whole organisation, heading for ${projected ?? '–'} of ${cap ?? '–'}.`;
+  const said = `${month}; ${soFar} paid GitHub Actions minutes today across the whole organisation, heading for ${projected ?? '–'} of ${cap ?? '–'}.`;
   const usage = list(ledger.value.usage).map((row) => {
     const points = Object.entries(object(row.used_pct)).filter(([, value]) => typeof value === 'number');
     return { label: text(row.label) || text(row.model), used: num(points.at(-1)?.[1]), resets: text(row.week_resets) };
@@ -153,9 +179,9 @@ export function page(found: Read, now: Date): string {
       tone: ledger.problem ? 'unknown' : over.length ? 'bad' : 'good',
     },
     {
-      label: 'Paid CI minutes today, whole organisation',
+      label: 'Paid GitHub Actions minutes today, whole organisation',
       value: soFar,
-      note: `heading for ${projected ?? '–'}; cap ${cap ?? '–'}`,
+      note: `heading for ${projected ?? '–'}; cap ${cap ?? '–'}; their dollars are the GitHub (org) line`,
       tone: projected === undefined || cap === undefined ? 'unknown' : minutesOver ? 'bad' : 'good',
     },
     ...usage.map(
@@ -212,12 +238,14 @@ export function page(found: Read, now: Date): string {
         ),
       ],
     }),
+    '<p class="note">What the month costs against its budget, line by line, and how many paid GitHub Actions minutes today will take. A red line is over or heading over its budget; the owner of that line cuts it or asks for a bigger budget.</p>',
     `<div class="charts">${chart}</div>`,
     `<h2>Lines with a dollar or more this month</h2>${lines}`,
+    credits(found.shadow ?? {}, now),
     idle.length
       ? `<p>Not judged, with no budget and nothing spent this month: ${html(idle.join(', '))}. A line that spends with no budget makes the month not known.</p>`
       : '',
-    `<h2>Paid CI minutes today, by repository</h2>${table(
+    `<h2>Paid GitHub Actions minutes today, by repository</h2><p class="note">Private repositories only: public ones run free. Minutes past the month's free allowance are billed in the GitHub (org) line above.</p>${table(
       ['Repository', 'Minutes', 'Runs', 'Jobs not finished'],
       list(minutes.repositories)
         .filter((row) => (num(row.minutes) ?? 0) > 0 || (num(row.unfinished_jobs) ?? 0) > 0)

@@ -4,6 +4,7 @@
  * hourly checks write; a file that is missing or over three hours old reads not known, never "nothing happened".
  */
 import { type Cell, table } from './blocks.ts';
+import { nextStep } from './faults.ts';
 import { html } from './page.ts';
 import { closes } from './praxis.ts';
 import { clock, type Json, list, object, text } from './record.ts';
@@ -11,12 +12,14 @@ import type { S3 } from './s3.ts';
 
 export const MERGED = 'ops/checks/issue-ledger/merged.json';
 export const FAULTS = 'ops/checks/alerts-catalog-load/recent.json';
+/** Paid GitHub Actions minutes so far today (UTC), by private repository; public repositories run free. */
+export const ACTIONS = 'ops/checks/actions-workflows/today.json';
 /** Both files are written hourly; past this they say nothing about the night. */
 const MAX_MS = 3 * 3_600_000;
 /** Faults shown by name, still open first and newest first; the rest are counted. */
 const SHOWN = 12;
 
-export type Read = { merged: Json; faults: Json };
+export type Read = { merged: Json; faults: Json; actions: Json };
 
 export async function read(s3: S3 | undefined): Promise<Read> {
   const one = async (key: string): Promise<Json> => {
@@ -26,8 +29,8 @@ export async function read(s3: S3 | undefined): Promise<Read> {
       return {};
     }
   };
-  const [merged, faults] = await Promise.all([one(MERGED), one(FAULTS)]);
-  return { merged, faults };
+  const [merged, faults, actions] = await Promise.all([one(MERGED), one(FAULTS), one(ACTIONS)]);
+  return { merged, faults, actions };
 }
 
 /** The last 7 PM Pacific at or before `now`: when the night, and Praxis's day, began. */
@@ -63,7 +66,7 @@ export function block(found: Read, now: Date): { html: string; problems: string[
   const faults = faultsProblem
     ? `<p>${html(faultsProblem)}</p>`
     : `<p>${opened.length} fault${opened.length === 1 ? '' : 's'} opened since ${html(clock(new Date(from)))}; ${open} still open.</p>${table(
-        ['Component', 'What', 'Opened', 'Now'],
+        ['Job', 'What', 'Opened', 'Now', 'Next step'],
         [...opened]
           .sort(
             (a, b) =>
@@ -81,6 +84,7 @@ export function block(found: Read, now: Date): { html: string; problems: string[
               text(row.closed_at)
                 ? `recovered ${clock(new Date(text(row.closed_at)))}${text(row.close_reason) ? ` (${text(row.close_reason)})` : ''}`
                 : 'still open',
+              text(row.closed_at) ? 'Nothing: it recovered.' : nextStep(text(row.treatment)),
             ] as Cell[],
             tone: text(row.closed_at) ? 'plain' : 'bad',
           })),
@@ -89,11 +93,26 @@ export function block(found: Read, now: Date): { html: string; problems: string[
   const merged = mergedProblem ? [] : list(found.merged.rows).filter((row) => after(row.merged_at, from));
   const byRepo = new Map<string, number>();
   for (const row of merged) byRepo.set(text(row.repo) || 'unknown', (byRepo.get(text(row.repo) || 'unknown') ?? 0) + 1);
+  // Actions minutes come by UTC day, not from 7 PM: the column says which window it counts, and an unread or old file
+  // reads not known, never zero.
+  const actionsAt = Date.parse(text(found.actions.generated_utc));
+  const actionsOk =
+    Array.isArray(found.actions.repositories) && !Number.isNaN(actionsAt) && now.getTime() - actionsAt <= MAX_MS;
+  const minutes = new Map(
+    list(found.actions.repositories).map((row) => [text(row.repo), Math.round(Number(row.minutes) || 0)]),
+  );
+  const burn = (repo: string): string => {
+    if (!actionsOk) return 'not known';
+    const short = repo.split('/').pop() ?? repo;
+    return minutes.has(short) ? String(minutes.get(short)) : 'free (public)';
+  };
   const pulls = mergedProblem
     ? `<p>${html(mergedProblem)}</p>`
-    : `<p>${merged.length} pull request${merged.length === 1 ? '' : 's'} merged since ${html(clock(new Date(from)))}.</p>${table(
-        ['Repository', 'Merged'],
-        [...byRepo.entries()].sort((a, b) => b[1] - a[1]).map(([repo, count]) => ({ cells: [repo, String(count)] })),
+    : `<p>${merged.length} pull request${merged.length === 1 ? '' : 's'} merged since ${html(clock(new Date(from)))}. Actions minutes are GitHub's paid minutes for each repository so far today (from midnight UTC${actionsOk ? `, counted ${html(clock(new Date(actionsAt)))}` : ''}); a public repository runs free. No record gives minutes per pull request.</p>${table(
+        ['Repository', 'Merged', 'Paid Actions minutes today'],
+        [...byRepo.entries()]
+          .sort((a, b) => b[1] - a[1])
+          .map(([repo, count]) => ({ cells: [repo, String(count), burn(repo)] })),
         'None merged.',
       )}`;
   return {

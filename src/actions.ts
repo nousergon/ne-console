@@ -34,7 +34,7 @@ export const waiting = (rows: Json[], now: Date): number =>
 export function asks(found: Record_, now: Date): string {
   // An unread, old or failed list shows only why: its last rows are not shown as current.
   if (problem(found, now, WHAT)) return head(found, now, WHAT);
-  const top = head(found, now, WHAT);
+  const top = `${head(found, now, WHAT)}<p class="note">A job rebuilds this list from GitHub every hour, and an ask leaves it when its issue or pull request closes. If a run is missed for 90 minutes, this block turns red and says when it last ran.</p>`;
   const { now: due, later } = split(found.rows, now);
   const first = later
     .map((row) => text(row.due))

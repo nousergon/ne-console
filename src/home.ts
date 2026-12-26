@@ -39,7 +39,7 @@ export function page(parts: Parts, now: Date): string {
   // Components judged by one check share one fault: the number counts the failing checks, so one fault is not counted
   // once per component it touches.
   const faults = new Set(counted.flatMap((line) => line.checks)).size;
-  const shared = broken > faults ? ` across ${broken} components` : '';
+  const shared = broken > faults ? ` across ${broken} jobs` : '';
   const unknown = counted.reduce((sum, line) => sum + line.unknown.length, 0);
   // The same records and the same rules as the Crucible, Costs and Praxis pages.
   const { day, sent, filled, checked, clean, trouble: tradingTrouble, tone: tradingTone } = lastDay(parts.trading, now);
@@ -66,12 +66,12 @@ export function page(parts: Parts, now: Date): string {
           ? `${unmet} asks wait for you`
           : 'nothing waits for you',
     partsUnknown
-      ? 'the components could not be read'
+      ? 'the table of jobs could not be read'
       : broken
         ? `${faults} fault${faults === 1 ? '' : 's'} need someone${shared}`
         : unknown
-          ? `no component is known to need someone, but ${unknown} can't be told`
-          : 'no component needs someone',
+          ? `no job is known to be failing, but ${unknown} have no reading yet`
+          : 'no job is failing',
     tradedWell
       ? 'trading ran and the books agree'
       : checked && !clean
@@ -138,8 +138,8 @@ export function page(parts: Parts, now: Date): string {
       label: 'Faults needing someone',
       value: partsUnknown ? '–' : String(faults),
       note: partsUnknown
-        ? 'the components could not be read'
-        : `${broken > faults ? `${broken} components; ` : ''}${unknown} more can't be told yet`,
+        ? 'the table of jobs could not be read'
+        : `${broken > faults ? `${broken} jobs; ` : ''}${unknown} more jobs with no reading yet`,
       tone: partsUnknown || (!broken && unknown) ? 'unknown' : broken ? 'bad' : 'good',
     },
     todayBook(parts.trading, now),
@@ -148,9 +148,16 @@ export function page(parts: Parts, now: Date): string {
   const part = (title: string, body: string): string => `<h2>${html(title)}</h2>${body}`;
   return [
     top(`${said.join('; ')}.`, tone, numbers, { problems: [...usage.problems, shipru.problem, ...night.problems] }),
+    '<p class="note">What needs you, what broke since last night, and which runners are working. Each block says when its record was last checked; a block whose record is late turns red and says so, so nothing old passes for current.</p>',
     part('Waiting on you', asks(parts.waiting, now)),
     part('Overnight', night.html),
-    part('Working now', running(parts.lines, now)),
-    part('Each page', products(parts.components, now)),
+    part(
+      'Runners working now',
+      `<p class="note">One row per runner, the programs that take issues and do the work (Praxis, Shipru, Codex and the others), and what each is on now. It lists runners, not issues; the Work page lists the issues.</p>${running(parts.lines, now)}`,
+    ),
+    part(
+      "Each page's jobs",
+      `<p class="note">For each page, how many of the jobs behind it are working, failing, or have no reading yet. A red row has a failing job; its page says what to do next.</p>${products(parts.components, now)}`,
+    ),
   ].join('');
 }

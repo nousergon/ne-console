@@ -43,9 +43,9 @@ export function count(found: Record_, now?: Date): Count[] {
     const name = text(row.component_id);
     if (state === 'ok') mine.ok += 1;
     else if (state === 'attention' || state === 'error') {
-      mine.bad.push(`${name} (${state}${now ? judged(row, now) : ''})`);
+      mine.bad.push(`${name} (failing${now ? judged(row, now) : ''})`);
       mine.checks.push(text(row.check_id) || name);
-    } else mine.unknown.push(`${name} (${state || 'unknown'})`);
+    } else mine.unknown.push(`${name} (${state === 'stale' ? 'stopped reporting' : 'no reading'})`);
   }
   return [...by.values()].sort(
     (a, b) => b.bad.length - a.bad.length || b.unknown.length - a.unknown.length || a.product.localeCompare(b.product),
@@ -87,17 +87,17 @@ export function products(found: Record_, now: Date): string {
   const rows = lines
     .map(({ name, line }) => {
       if (line === undefined)
-        return `<tr><td style="background:#f3f4f6">${name}</td><td colspan="4">No component is mapped to this page yet.</td></tr>`;
+        return `<tr><td style="background:#f3f4f6">${name}</td><td colspan="4">No job is mapped to this page yet.</td></tr>`;
       // Every component that needs someone is named; only those that can't be told are cut short.
       const shown = line.unknown.slice(0, NAMED);
       const named = [...line.bad, ...shown];
       const rest =
-        line.unknown.length > shown.length ? ` and ${line.unknown.length - shown.length} more not known` : '';
+        line.unknown.length > shown.length ? ` and ${line.unknown.length - shown.length} more with no reading` : '';
       const colour = line.bad.length ? '#fdd8d8' : line.unknown.length ? '#fde9c8' : '#d7f5dd';
       return `<tr><td style="background:${colour}">${name}</td><td>${line.ok}</td><td>${line.bad.length}</td><td>${line.unknown.length}</td><td>${html(named.join(', ') + rest)}</td></tr>`;
     })
     .join('');
-  return `${head(found, now, WHAT)}<table><thead><tr><th>Page</th><th>OK</th><th>Needs someone</th><th>Not known</th><th>Which</th></tr></thead><tbody>${rows}</tbody></table>`;
+  return `${head(found, now, WHAT)}<table><thead><tr><th>Page</th><th>Jobs working</th><th>Failing</th><th>No reading</th><th>Which</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
 /** A long result's first failing line, after any "N of M ok." count, with the whole result one click away. */
@@ -108,13 +108,43 @@ export function firstLine(summary: string): Cell {
   return short === summary ? summary : { text: short || summary.slice(0, 157), more: summary };
 }
 
+/** A job's state in plain words. */
+const SAYS: Record<string, string> = {
+  ok: 'Working',
+  attention: 'Failing',
+  error: 'Failing',
+  stale: 'Stopped reporting',
+};
+
+/** What happens next for a job that is not working, and who does it: the repository that owns the job. */
+function next(row: Json): string {
+  const owner = text(row.owning_repo) || 'its owner';
+  const state = text(row.state);
+  if (state === 'attention' || state === 'error')
+    return `The ${owner} owner fixes it; what it said is beside it. It clears on its own at the next good run.`;
+  return text(row.ran_at)
+    ? `Its check stopped reporting. The ${owner} owner finds out why.`
+    : `Nothing reports on this job yet, so nobody can tell whether it works. The ${owner} owner adds its check.`;
+}
+
 /**
- * One page's components: those needing someone and those that can't be told, by name with their last result; the
- * healthy ones as a count. `names` are the product names the page covers.
+ * One page's jobs: those failing and those with no reading, by name with their last result and the next step; the
+ * working ones as a count. `names` are the product names the page covers. The block brings its own heading and a line
+ * on how to read it, so every page says the same thing the same way.
  */
-export function components(found: Record_, names: string[], now: Date): string {
-  if (problem(found, now, WHAT)) return head(found, now, WHAT);
-  const mine = found.rows.filter((row) => text(row.lifecycle) === 'in-service' && names.includes(text(row.product)));
+export function components(
+  found: Record_,
+  names: string[],
+  now: Date,
+  only: (id: string) => boolean = () => true,
+): string {
+  const title = '<h2>Jobs behind this page</h2>';
+  if (problem(found, now, WHAT)) return `${title}${head(found, now, WHAT)}`;
+  const mine = found.rows.filter(
+    (row) => text(row.lifecycle) === 'in-service' && names.includes(text(row.product)) && only(text(row.component_id)),
+  );
+  // A page with no job mapped shows no block at all, rather than an empty one.
+  if (mine.length === 0) return '';
   const ok = mine.filter((row) => text(row.state) === 'ok').length;
   const rank = (state: string): number => (state === 'error' ? 0 : state === 'attention' ? 1 : 2);
   const rest = mine
@@ -122,29 +152,31 @@ export function components(found: Record_, names: string[], now: Date): string {
     .sort(
       (a, b) => rank(text(a.state)) - rank(text(b.state)) || text(a.component_id).localeCompare(text(b.component_id)),
     );
-  // Components judged by one shared check carry its one result: they share a row, so its sentence is not repeated as
-  // if each part had everything wrong with the whole.
+  // Jobs judged by one shared check carry its one result: they share a row, so its sentence is not repeated as if
+  // each part had everything wrong with the whole.
   const groups = new Map<string, Json[]>();
   for (const row of rest) {
-    const key = `${text(row.check_id) || text(row.component_id)}\u0000${text(row.state)}\u0000${text(row.summary)}`;
+    const key = `${text(row.check_id) || text(row.component_id)}\u0000${text(row.state)}\u0000${text(row.summary)}\u0000${text(row.ran_at) ? 1 : 0}`;
     groups.set(key, [...(groups.get(key) ?? []), row]);
   }
   const rows = [...groups.values()]
     .map((group) => {
       const row = group[0] as Json;
-      const state = text(row.state) || 'unknown';
-      const colour = state === 'error' || state === 'attention' ? '#fdd8d8' : '#fde9c8';
-      const ran = text(row.ran_at) ? clock(new Date(text(row.ran_at))) : '';
+      const failing = ['error', 'attention'].includes(text(row.state));
+      const colour = failing ? '#fdd8d8' : '#fde9c8';
+      const ran = text(row.ran_at) ? clock(new Date(text(row.ran_at))) : 'never';
       const names = group.map((one) => text(one.component_id)).join(', ');
       const shared = group.length > 1 ? ` (one check: ${text(row.check_id)})` : '';
-      return `<tr><td style="background:${colour}">${html(names + shared)}</td><td>${html(state)}</td><td>${html(ran || 'never')}</td><td>${cell(firstLine(text(row.summary)))}</td></tr>`;
+      const said = text(row.summary) ? cell(firstLine(text(row.summary))) : 'Nothing yet.';
+      return `<tr><td style="background:${colour}">${html(names + shared)}</td><td>${html(SAYS[text(row.state)] ?? 'No reading')}</td><td>${html(ran)}</td><td>${said}</td><td>${html(next(row))}</td></tr>`;
     })
     .join('');
   const table = rows
-    ? `<table><thead><tr><th>Component</th><th>State</th><th>Last result</th><th>What it said</th></tr></thead><tbody>${rows}</tbody></table>`
+    ? `<table><thead><tr><th>Job</th><th>State</th><th>Last reported</th><th>What it said</th><th>Next step</th></tr></thead><tbody>${rows}</tbody></table>`
     : '';
-  // A page with no component mapped shows no block at all, rather than an empty one.
-  if (mine.length === 0) return '';
-  const said = `${ok} of ${mine.length} components are ok.`;
-  return `${head(found, now, WHAT)}<p>${html(said)}</p>${table}`;
+  const failing = rest.filter((row) => SAYS[text(row.state)] === 'Failing').length;
+  const said = `${ok} of ${mine.length} jobs are working; ${failing} failing; ${rest.length - failing} with no reading yet.`;
+  const how =
+    'A job is one thing that runs on its own for this page: a timer, a scheduled function or a workflow. Working means its last check passed; failing means it failed; no reading means nothing has reported on it, so it is not known to work. Only the ones that are not working are listed.';
+  return `${title}<p class="note">${html(how)}</p>${head(found, now, WHAT)}<p>${html(said)}</p>${table}`;
 }

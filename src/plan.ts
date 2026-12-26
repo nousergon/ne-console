@@ -216,6 +216,7 @@ export function page(found: Read, now: Date): string {
 
   return [
     top(said, tone, numbers, { problems: [plan.problem, ledger.problem, unbalanced] }),
+    '<p class="note">The plan: each track (one goal, an issue in the plan repository) with its items done, in progress and next. Tracks are listed problems first, then by due date; there is no priority rank yet.</p>',
     wrongRows.length ? `${heading('What is wrong')}${table(['What', 'Why', 'Who', 'Until'], wrongRows, '')}` : '',
     `${heading('Tracks')}${table(
       ['Track', 'Due', 'Done', 'Now', 'Next'],

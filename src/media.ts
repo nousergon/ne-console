@@ -1,6 +1,6 @@
 /**
- * Media: the week's five readings. The reading-list job writes one index a week; this
- * page only reads it. It is the one page about the reader's own learning, not a running system.
+ * Media: the week's five readings and five videos or podcasts. The reading-list job writes one index a week for
+ * each; this page only reads them. It is the one page about the reader's own learning, not a running system.
  */
 import { type Cell, cell, type Tile, type Tone, top, verdict } from './blocks.ts';
 import { html } from './page.ts';
@@ -9,17 +9,23 @@ import type { S3 } from './s3.ts';
 
 /** The reading list's weekly index. */
 export const INDEX = 'ops/reading-list/index.json';
+/** The watch list's state: every candidate video, talk, podcast or course, and each week's picks by id. */
+export const WATCH = 'ops/reading-list/watch/state.json';
 /** The index is written each Sunday; past this many days it is a week late. */
 const LATE_DAYS = 8;
 /** The list picks this many readings a week. */
 const PICKS = 5;
 
-export type Read = { index?: Json; problem?: string };
+export type Read = { index?: Json; watch?: Json; problem?: string };
 
 export async function read(s3: S3 | undefined): Promise<Read> {
   if (s3 === undefined) return { problem: 'No records bucket is set, so the reading list cannot be read.' };
+  const watch = await s3
+    .get(WATCH)
+    .then((body) => object(JSON.parse(body)))
+    .catch(() => undefined);
   try {
-    return { index: object(JSON.parse(await s3.get(INDEX))) };
+    return { index: object(JSON.parse(await s3.get(INDEX))), ...(watch ? { watch } : {}) };
   } catch {
     return { problem: 'The reading list could not be read.' };
   }
@@ -84,5 +90,31 @@ export function page(found: Read, now: Date): string {
   const broken = failed.length
     ? `<p>Sources that failed this week: ${failed.map((source) => html(text(source.name) || text(source.source))).join(', ')}.</p>`
     : '';
-  return [top(said, tone, numbers), `<h2>This week's five</h2>${current}`, broken].join('');
+  return [
+    top(said, tone, numbers),
+    '<p class="note">Your own learning, not a running system: each Sunday a job picks five readings and five videos or podcasts on AI engineering from the sources it follows. A pick you have not marked done comes back the next week.</p>',
+    `<h2>This week's five readings</h2>${current}`,
+    broken,
+    `<h2>This week's five to watch or listen to</h2>${watching(found.watch, now)}`,
+  ].join('');
+}
+
+/** The watch list's newest week: its picks by id from the candidates, or why they are not known. */
+function watching(watch: Json | undefined, now: Date): string {
+  if (watch === undefined) return '<p>The watch list could not be read.</p>';
+  const week = list(watch.weeks).at(-1);
+  const published = new Date(text(week?.published_at));
+  if (week === undefined || Number.isNaN(published.getTime())) return '<p>The watch list names no week.</p>';
+  if ((now.getTime() - published.getTime()) / 86_400_000 > LATE_DAYS)
+    return `<p>The watch list is late: its newest week is ${html(text(week.week))}.</p>`;
+  const items = object(watch.items);
+  const picks = (Array.isArray(week.picks) ? week.picks : []).map((id) => object(items[text(id)]));
+  if (!picks.length) return '<p>The watch list names no picks this week.</p>';
+  return `<ol class="picks">${picks
+    .map((row) => {
+      const by = [text(row.kind), text(row.source_name) || text(row.authors)].filter(Boolean).join(' · ');
+      const about = text(row.summary);
+      return `<li>${cell(title(row))}${by ? ` <small>${html(by)}</small>` : ''}${about ? `<p>${html(about.length > 240 ? `${about.slice(0, 239)}…` : about)}</p>` : ''}</li>`;
+    })
+    .join('')}</ol><p class="note">Week of ${html(text(week.week))}.</p>`;
 }

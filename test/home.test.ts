@@ -15,13 +15,13 @@ test('home never says nothing waits or nothing is broken when its records could 
       costs: { ledger: {}, minutes: {}, problem: 'unread' },
       praxis: { praxis: {}, shipru: {}, problem: 'unread' },
       usage: [],
-      overnight: { merged: {}, faults: {} },
+      overnight: { merged: {}, faults: {}, actions: {} },
     },
     now,
   );
-  assert.doesNotMatch(html, /nothing waits for you|no component needs someone|inside budget/);
+  assert.doesNotMatch(html, /nothing waits for you|no job is failing|inside budget/);
   assert.match(html, /the asks could not be read/);
-  assert.match(html, /the components could not be read/);
+  assert.match(html, /the table of jobs could not be read/);
   assert.match(html, /spend is not known/);
 });
 
@@ -41,12 +41,12 @@ test('home does not say no component needs someone while one cannot be told', ()
       costs: { ledger: {}, minutes: {}, problem: 'unread' },
       praxis: { praxis: {}, shipru: {}, problem: 'unread' },
       usage: [],
-      overnight: { merged: {}, faults: {} },
+      overnight: { merged: {}, faults: {}, actions: {} },
     },
     now,
   );
-  assert.doesNotMatch(html, /no component needs someone/);
-  assert.match(html, /1 can&#39;t be told/);
+  assert.doesNotMatch(html, /no job is failing/);
+  assert.match(html, /1 have no reading yet/);
 });
 
 test('a stalled Praxis leads the first line of Home and of the Praxis page', async () => {
@@ -77,7 +77,7 @@ test('a stalled Praxis leads the first line of Home and of the Praxis page', asy
       costs: { ledger: {}, minutes: {}, problem: 'unread' },
       praxis: builder,
       usage: [],
-      overnight: { merged: {}, faults: {} },
+      overnight: { merged: {}, faults: {}, actions: {} },
     },
     now,
   );
@@ -137,7 +137,7 @@ test("Home's Shipru landed count is never taken from an old record, nor counts a
           shipru,
         },
         usage: [],
-        overnight: { merged: {}, faults: {} },
+        overnight: { merged: {}, faults: {}, actions: {} },
       },
       now,
     );
@@ -171,15 +171,15 @@ test('components judged by one check count as one fault on Home, not one per com
       costs: { ledger: {}, minutes: {}, problem: 'unread' },
       praxis: { praxis: {}, shipru: {}, problem: 'unread' },
       usage: [],
-      overnight: { merged: {}, faults: {} },
+      overnight: { merged: {}, faults: {}, actions: {} },
     },
     now,
   );
-  assert.match(html, /2 faults need someone across 3 components/);
-  assert.match(html, /<b>2<\/b><span>Faults needing someone<\/span><small>3 components; /);
+  assert.match(html, /2 faults need someone across 3 jobs/);
+  assert.match(html, /<b>2<\/b><span>Faults needing someone<\/span><small>3 jobs; /);
 });
 
-test("the overnight block never reads 'nothing happened' from a missing or old file, and never counts before 7 PM PT", async () => {
+test("the overnight block never reads 'nothing happened' or zero minutes from a missing or old file, and never counts before 7 PM PT", async () => {
   const { block, since } = await import('../src/overnight.ts');
   // 18:00Z on 12-24 is 10 AM PT, so the night began at 7 PM PT on 12-23 (03:00Z on 12-24).
   assert.equal(new Date(since(now)).toISOString(), '2026-12-24T03:00:00.000Z');
@@ -200,15 +200,18 @@ test("the overnight block never reads 'nothing happened' from a missing or old f
           { component: 'y', condition: 'd', opened_at: '2026-12-24T07:00:00Z', closed_at: '' },
         ],
       },
+      actions: {},
     },
     now,
   );
   assert.deepEqual(night.problems, []);
+  // Minutes that could not be read are not known, never zero or free.
+  assert.match(night.html, /<td>o\/a<\/td><td>1<\/td><td>not known<\/td>/);
   assert.match(night.html, /1 pull request merged/);
   assert.match(night.html, /2 faults opened since .*; 1 still open/);
   const old = new Date(now.getTime() - 4 * 3_600_000).toISOString();
   for (const file of [{}, { generated_utc: old, rows: [] }, { generated_utc: fresh }]) {
-    const one = block({ merged: file, faults: file }, now);
+    const one = block({ merged: file, faults: file, actions: file }, now);
     assert.equal(one.problems.length, 2);
     assert.doesNotMatch(one.html, /No fault opened|None merged/);
   }

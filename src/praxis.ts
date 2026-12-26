@@ -136,9 +136,7 @@ export function page(found: Read, components: string, now: Date): string {
   if (found.problem) return verdict(found.problem, 'unknown');
   const state = builderState(found, now);
   const praxisRead = { problem: state.problem };
-  const shipruRead = fresh(found.shipru, now, PRAXIS_MAX_MS, 'Shipru record', { rows: 'list' });
   const builder = state.record;
-  const other = shipruRead.value;
   const { days, today, landed, alerts, running } = state;
   const weekAgo = days.at(-8);
   const week = days.slice(-7).reduce((sum, row) => sum + (num(row.landed) ?? 0), 0);
@@ -243,28 +241,13 @@ export function page(found: Read, components: string, now: Date): string {
     })),
     praxisRead.problem ? 'Not known: the Praxis record is not current.' : 'No run recorded.',
   );
-  const feed = rows(other, 'feed')[0] ?? {};
-  const shipruModels = rows(other, 'model');
-  const shipru = `<p>${html(text(other.summary) || 'Shipru’s record could not be read.')}</p>${table(
-    ['Model', 'Role', 'Sessions', 'Landed', 'Cost'],
-    shipruModels.map((row) => ({
-      cells: [
-        text(row.model),
-        text(row.role),
-        String(num(row.sessions) ?? 0),
-        String(num(row.landed) ?? 0),
-        usd(num(row.usd)),
-      ],
-    })),
-    shipruRead.problem ? 'Not known: the Shipru record is not current.' : 'No Shipru model ran today.',
-  )}<p class="note">Landed in the last day: ${num(feed.landed_last_day) ?? '–'}; worker ${html(text(feed.worker) || 'unknown')}.</p>`;
   return [
-    top(said, tone, numbers, { problems: [praxisRead.problem, shipruRead.problem] }),
+    top(said, tone, numbers, { problems: [praxisRead.problem] }),
+    '<p class="note">Praxis, the first runner: what it landed each day, at what cost, and what stops more landing. It is frozen to repairs while Shipru takes over, and this page goes when Praxis retires.</p>',
     `<div class="charts">${chart}</div>`,
     `<h2>Open alerts</h2>${open}`,
     `<h2>By model family</h2>${families}${meterLine}`,
     `<h2>Latest ${RUNS} runs, by issue</h2>${runs}`,
-    `<h2>Shipru</h2><p>Its models and today's work. How it compares with Praxis on the same issues is on the Compare page.</p>${shipru}`,
-    components ? `<h2>Components</h2>${components}` : '',
+    components,
   ].join('');
 }

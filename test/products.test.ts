@@ -14,7 +14,7 @@ const row = (product: string, component_id: string, state: string, lifecycle = '
 test('a product whose components have no result reads as not known, never as fine', () => {
   const shown = products({ ...fresh, rows: [row('Gen', 'gen-a', 'unknown'), row('Gen', 'gen-b', 'stale')] }, now);
   assert.match(shown, /<td>0<\/td><td>0<\/td><td>2<\/td>/);
-  assert.match(shown, /gen-a \(unknown\), gen-b \(stale\)/);
+  assert.match(shown, /gen-a \(no reading\), gen-b \(stopped reporting\)/);
 });
 
 test('a failing component is named, even when its product is on no page', () => {
@@ -31,7 +31,7 @@ test('a failing component is named, even when its product is on no page', () => 
     now,
   );
   assert.match(shown, /Not on a page yet/);
-  assert.match(shown, /z1 \(attention\)/);
+  assert.match(shown, /z1 \(failing\)/);
   assert.doesNotMatch(shown, /z3/);
 });
 
@@ -77,5 +77,5 @@ test("a red judged hours ago shows its age and when it is judged next, so a reco
     },
     now,
   );
-  assert.match(shown, /z1 \(error, judged 12 h ago, next in 12 h\)/);
+  assert.match(shown, /z1 \(failing, judged 12 h ago, next in 12 h\)/);
 });

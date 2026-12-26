@@ -20,6 +20,18 @@ const TREATMENTS: [string, string][] = [
   ['fix-alert', 'Alert being fixed'],
   ['waiting', 'Waiting until a date'],
 ];
+/** What happens next for a fault of each treatment, and who does it; Home's overnight block says the same. */
+const NEXT: Record<string, string> = {
+  unrouted: 'Nobody owns it yet: the alert sorter must give it an owner.',
+  incident: 'Incident: the owning thread works on it now.',
+  person: 'A person acts: the owning thread, or you if it is an ask.',
+  fix: 'The owning thread fixes the cause; it clears at the next good run.',
+  'fix-alert': 'The alert itself is wrong: the owning thread fixes the check.',
+  waiting: 'Nobody yet: it is watched until its date, as most clear on their own.',
+};
+/** The next step for a treatment; one this console does not know is named, never guessed. */
+export const nextStep = (treatment: string): string =>
+  NEXT[treatment] ?? `Not known: the alert sorter gave it "${treatment || 'nothing'}".`;
 const BANDS: [string, (hours: number) => boolean][] = [
   ['Under 1 day', (h) => h < 24],
   ['1 to 7 days', (h) => h >= 24 && h < 168],
@@ -94,7 +106,7 @@ export function block(found: Faults, now: Date): { html: string; tone: Tone; sai
   );
   const name = new Map(kinds);
   const oldest = table(
-    ['Component', 'What is wrong', 'Treatment', 'Open for', 'Issue'],
+    ['Job', 'What is wrong', 'Treatment', 'Open for', 'Next step', 'Issue'],
     [...rows]
       .sort((a, b) => hours(b) - hours(a))
       .slice(0, OLDEST)
@@ -104,6 +116,7 @@ export function block(found: Faults, now: Date): { html: string; tone: Tone; sai
           text(row.condition),
           `${name.get(text(row.treatment)) ?? text(row.treatment)}${text(row.wait_until) ? ` (until ${text(row.wait_until)})` : ''}`,
           days(hours(row)),
+          nextStep(text(row.treatment)),
           text(row.work_link) ? { text: 'issue', href: text(row.work_link) } : '–',
         ],
       })),

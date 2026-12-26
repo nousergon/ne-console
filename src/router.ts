@@ -209,12 +209,13 @@ export function page(found: Read, components: string, now: Date): string {
     top(said, tone, numbers, {
       problems: [usageStale, routesKnown ? undefined : 'The routes check is missing or out of date.'],
     }),
+    '<p class="note">The model router, which every program sends its model calls through: calls by program and model, how fast they answer, what they cost, and routes that cannot be used now.</p>',
     `<div class="charts">${chart}${spend}</div>`,
     heading(`By program, ${day || 'no current day'}`),
     byProgram,
     heading(`By model, ${day || 'no current day'}`),
     byModel,
     `<h2>Routes that cannot be used</h2>${routes}`,
-    components ? `<h2>Components</h2>${components}` : '',
+    components,
   ].join('');
 }

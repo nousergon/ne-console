@@ -496,6 +496,7 @@ export function page(
   const sign = `${link(links.signoff, "The test owner's agreement and verdict")}${link(links.checklist, 'What Praxis does and whether Shipru has it, line by line')}`;
   return [
     top(said, 'plain', numbers, { problems: [found.problem, s.problem, historyProblem, splitProblem] }),
+    '<p class="note">Shipru against Praxis on one pool of issues split at random between them, by day and by week, and Shipru\'s count toward the 50 finished issues after which it takes over.</p>',
     sign,
     heading(`Toward taking over: Shipru's issues since the count started, pool or not`),
     table(['Condition', 'Now', 'Needs'], ahead?.conditions ?? [], "Shipru's record could not be read."),

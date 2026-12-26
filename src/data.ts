@@ -156,20 +156,27 @@ export function page(found: Read, components: string, now: Date): string {
           .join('')}</tr>`,
     )
     .join('');
-  const grid = `<table class="grid">${head}${body}</table><p class="note">A green square is a day the feed recorded a run; a red square is the due run the board found no record of. A weekly feed fills one square a week.</p>`;
+  const key =
+    '<p class="note">How to read it: each row is one data feed and each square one day, oldest on the left. Green: the feed ran that day. Red: it was due that day and no run was recorded. Grey: no run that day, which is normal on a day it is not due (a weekly feed, a weekend or a market holiday). The name on the left is green when the feed\'s latest due run happened and red when it missed one.</p>';
+  const grid = `${key}<table class="grid">${head}${body}</table>`;
   const missed = table(
-    ['Feed', 'What the board found'],
+    ['Feed', 'What the board found', 'Next step'],
     late.map((feed) => ({
-      cells: [`${feed.id} ${feed.name}`, feed.detail.split(/ — |\. (?=[A-Z])/)[0] ?? ''],
+      cells: [
+        `${feed.id} ${feed.name}`,
+        feed.detail.split(/ — |\. (?=[A-Z])/)[0] ?? '',
+        'The data collector owner reruns it or finds why it did not run; the square turns green once a run is recorded.',
+      ],
       tone: 'bad' as const,
     })),
     known ? 'Every feed ran when due.' : 'Which feeds ran is not known.',
   );
   return [
     top(said, tone, numbers, { problems: [boardStale ?? (known ? undefined : 'The board lists no feeds.')] }),
+    '<p class="note">Whether the market data the trading models need arrived on time: each feed that was due, whether it ran, and the progress of the data board\'s checks.</p>',
     `<div class="charts">${chart}</div>`,
     `<h2>Feeds that missed a run</h2>${missed}`,
     `<h2>The last ${GRID_DAYS} days, feed by feed</h2>${grid}`,
-    components ? `<h2>Components</h2>${components}` : '',
+    components,
   ].join('');
 }

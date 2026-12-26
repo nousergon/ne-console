@@ -118,11 +118,17 @@ export const ago = (iso: string, now: Date): string => {
 };
 
 const TONE_OF = { ok: 'good', bad: 'bad', unknown: 'unknown' } as const;
+/** What happens next for a check in each state, and who does it. */
+const NEXT_STEP = {
+  ok: '–',
+  bad: "The check's owner fixes what it found; it turns green at its next good run.",
+  unknown: "Its record is missing or late: the check's owner finds out why it stopped writing.",
+} as const;
 /** A row per check verdict (`latest.json`): its state, when it ran and what it found. */
 export const checks = (found: { id: string; found: Record<string, unknown> }[], now: Date): string => {
   const said = (value: unknown): string => (typeof value === 'string' ? value : '');
   return table(
-    ['Check', 'State', 'Ran', 'What it found'],
+    ['Check', 'State', 'Ran', 'What it found', 'Next step'],
     found.map((check) => ({
       cells: [
         said(check.found.label) || check.id,
@@ -133,6 +139,7 @@ export const checks = (found: { id: string; found: Record<string, unknown> }[], 
           : said(check.found.status),
         said(check.found.ran_at) ? ago(said(check.found.ran_at), now) : '–',
         said(check.found.summary),
+        NEXT_STEP[verdictOf(check.found, now)],
       ],
       tone: TONE_OF[verdictOf(check.found, now)],
     })),

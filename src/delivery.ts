@@ -145,6 +145,7 @@ export function page(found: Read, now: Date): string {
   );
   return [
     top(said, tone, numbers, { problems: [plan.problem, praxisProblem] }),
+    '<p class="note">What the fleet delivers: plan items open and landed over time, and how many lines of code each repository holds.</p>',
     `<div class="charts">${landed}${lines}</div>`,
     `<h2>Largest repositories</h2>${repos}`,
   ].join('');
