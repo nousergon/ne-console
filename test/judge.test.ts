@@ -402,7 +402,7 @@ test("a box size record past its valid-until leaves the disk's use unknown, neve
       '',
       now,
     );
-  assert.match(page(size(later)), /disk 40\.0% full/);
+  assert.match(page(size(later)), /disk 40\.0% full on 2026-12-24/);
   const old = page(size(earlier));
   assert.match(old, /disk use is not known/);
   assert.notEqual(tone(old), GOOD);
@@ -414,7 +414,7 @@ test('the disk tile keeps no limit of its own, so it never disagrees with the bo
     [ok('box-units'), ok('alert-delivery')],
     85.1,
   );
-  assert.match(html, /disk 85\.1% full/);
+  assert.match(html, /disk 85\.1% full on 2026-12-24/);
   assert.doesNotMatch(html, /limit 85%/);
   assert.notEqual(tone(html), BAD);
 });

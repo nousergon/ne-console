@@ -73,10 +73,10 @@ export function page(found: Read, components: string, now: Date): string {
   const memory = total('memory_current_bytes');
   // The size check's newest row: the root disk's use, judged by the record's own valid-until.
   const size = found.checks.find((check) => check.id === 'box-size')?.found ?? {};
-  const diskPct = num(
-    object(list(fresh(size, now, DAILY_MAX_MS, 'box size check', { rows: 'list' }).value.rows).at(-1))
-      .disk_used_percent,
-  );
+  // Written once a day, so the figure says its day: the alarms read the disk every few minutes and may be ahead of it.
+  const sizeRow = object(list(fresh(size, now, DAILY_MAX_MS, 'box size check', { rows: 'list' }).value.rows).at(-1));
+  const diskPct = num(sizeRow.disk_used_percent);
+  const diskDay = text(sizeRow.day) || 'an unknown day';
   const badChecks = found.checks.filter((check) => verdictOf(check.found, now) !== 'ok');
   const delivery = verdictOf(found.checks.find((check) => check.id === 'alert-delivery')?.found ?? {}, now);
   const delivered = delivery === 'ok';
@@ -108,7 +108,7 @@ export function page(found: Read, components: string, now: Date): string {
       : failed.length
         ? `${failed.length} of ${found.units.length} units are in a failed state`
         : 'no unit failed',
-    diskPct === undefined ? 'disk use is not known' : `disk ${diskPct.toFixed(1)}% full`,
+    diskPct === undefined ? 'disk use is not known' : `disk ${diskPct.toFixed(1)}% full on ${diskDay}`,
     delivered
       ? 'a test alert reached the log'
       : delivery === 'unknown'
@@ -129,7 +129,7 @@ export function page(found: Read, components: string, now: Date): string {
       value: diskPct === undefined ? '–' : `${diskPct.toFixed(1)}%`,
       // The box's own disk alarms judge the disk, and a firing one is an open fault on this page: a limit kept here
       // too would be a second home that can disagree with them.
-      note: 'judged by the box disk alarms; a firing one is listed under open faults',
+      note: `on ${diskDay}; judged by the box disk alarms, and a firing one is listed under open faults`,
       tone: diskPct === undefined ? 'unknown' : 'plain',
     },
     {
