@@ -140,7 +140,11 @@ const OWN: Record<string, (records: Records, at: Date, log: Log) => Promise<stri
     });
     return compare(
       found,
-      { signoff: process.env.CONSOLE_COMPARE_SIGNOFF_URL, checklist: process.env.CONSOLE_COMPARE_CHECKLIST_URL },
+      {
+        signoff: process.env.CONSOLE_COMPARE_SIGNOFF_URL,
+        checklist: process.env.CONSOLE_COMPARE_CHECKLIST_URL,
+        start: process.env.CONSOLE_COMPARE_START,
+      },
       at,
       past,
     );

@@ -466,3 +466,34 @@ test('step minutes compare the tools per issue, never as totals over different n
   assert.match(steps, /writing 10,/);
   assert.match(steps, /over 3 issues/);
 });
+
+test('the side-by-side week never counts work either tool began or ended before the week started', async () => {
+  const { page: compare } = await import('../src/compare.ts');
+  const before = new Date(now.getTime() - 3 * 3_600_000).toISOString();
+  const start = new Date(now.getTime() - 3_600_000).toISOString();
+  const html = compare(
+    {
+      praxis: {
+        generated_utc: recent,
+        cadence_minutes: 30,
+        rows: [
+          { table: 'run', item: 'krepis#1', outcome: 'landed', started_at: before },
+          { table: 'run', item: 'krepis#2', outcome: 'landed', started_at: recent },
+        ],
+      },
+      shipru: {
+        generated_utc: recent,
+        cadence_minutes: 5,
+        rows: [
+          { table: 'issue', item: 'o/r#1', stage: 'landed', unaided: true, taken: before, ended: before },
+          { table: 'issue', item: 'o/r#2', stage: 'landed', unaided: true, taken: before, ended: recent },
+        ],
+      },
+    } as never,
+    { start },
+    now,
+  );
+  assert.match(html, /Shipru since [\d-]+ [\d:]+ UTC: 1 issues ended/);
+  assert.match(html, /Praxis: 1 runs ended/);
+  assert.doesNotMatch(html, /krepis\/issues\/1"/);
+});

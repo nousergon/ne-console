@@ -120,14 +120,19 @@ const median = (values: number[]): number | undefined => {
  * still in a step, or begun before the week, would add only part of its time and read as quicker. Not known
  * when the history is missing, old, or holds a line this page cannot read.
  */
-export function praxisSteps(found: History, now: Date): { steps?: string; failures?: string; problem?: string } {
+export function praxisSteps(
+  found: History,
+  now: Date,
+  start?: number,
+): { steps?: string; failures?: string; problem?: string } {
   if (found.problem) return { problem: found.problem };
   if (!found.written || now.getTime() - found.written.getTime() > HISTORY_MAX_MS)
     return {
       problem: `Praxis's issue history is out of date: it was written ${found.written ? clock(found.written) : 'at an unknown time'}.`,
     };
   if (found.bad) return { problem: `Praxis's issue history has ${found.bad} lines that are not JSON.` };
-  const since = now.getTime() - WINDOW_MS;
+  // The trial week counts from its own start, never from before it.
+  const since = Math.max(now.getTime() - WINDOW_MS, start ?? 0);
   const minutes = new Map<string, number[]>();
   const failed = new Map<string, number>();
   let whole = 0;
@@ -271,18 +276,24 @@ function praxis(found: Json): Side {
  */
 export function page(
   found: Read,
-  links: { signoff?: string | undefined; checklist?: string | undefined },
+  links: { signoff?: string | undefined; checklist?: string | undefined; start?: string | undefined },
   now: Date,
   past: History = { rows: [], bad: 0, problem: "Praxis's issue history was not read." },
 ): string {
-  const told = praxisSteps(past, now);
+  // The side-by-side week starts at an operator-set moment; work begun or ended before it belongs to neither tool's week.
+  const parsed = Date.parse(links.start ?? '');
+  const start = Number.isNaN(parsed) ? undefined : parsed;
+  const inWeek = (rows: Json[], fields: string[]): Json[] =>
+    start === undefined ? rows : rows.filter((row) => fields.some((field) => Date.parse(text(row[field])) >= start));
+  const told = praxisSteps(past, now, start);
   const p = fresh(found.praxis, now, PRAXIS_MAX_MS, 'Praxis record', { rows: 'list' });
   const s = fresh(found.shipru, now, PRAXIS_MAX_MS, 'Shipru record', { rows: 'list' });
-  const a = s.problem ? undefined : shipru(s.value);
-  const b = p.problem ? undefined : praxis(p.value);
+  const a = s.problem ? undefined : shipru({ rows: inWeek(list(s.value.rows), ['taken', 'ended']) });
+  const b = p.problem ? undefined : praxis({ rows: inWeek(list(p.value.rows), ['started_at']) });
+  const since = start === undefined ? '' : ` since ${new Date(start).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
   const ofTool = (side: Side | undefined, word: string): string =>
     side === undefined ? 'not known' : `${share(side.alone, side.ended)} ${word} (${side.alone} of ${side.ended})`;
-  const said = `Shipru: ${a ? `${a.ended} issues ended, ${ofTool(a, 'without help')}` : 'not known'}. Praxis: ${b ? `${b.ended} runs ended, ${ofTool(b, 'landed')} in its newest ${PRAXIS_KEPT} runs` : 'not known'}.`;
+  const said = `Shipru${since}: ${a ? `${a.ended} issues ended, ${ofTool(a, 'without help')}` : 'not known'}. Praxis: ${b ? `${b.ended} runs ended, ${ofTool(b, 'landed')} in its newest ${PRAXIS_KEPT} runs` : 'not known'}.`;
   const numbers = [
     { label: 'Shipru: issues ended', value: a ? String(a.ended) : '–' },
     {
