@@ -130,7 +130,8 @@ export function page(found: Read, components: string, now: Date): string {
   ]);
   const tests = table(
     ['Test', 'Where', 'Passed', 'Seconds', 'Why it failed'],
-    [...failing, ...cases.filter((one) => one.passed === true)].map((one) => ({
+    // Passing tests are counted in the tile; only a failing one needs its row.
+    failing.map((one) => ({
       cells: [
         text(one.case),
         text(one.audience) === 'dm' ? 'direct message' : 'channel mention',
@@ -147,7 +148,7 @@ export function page(found: Read, components: string, now: Date): string {
       ],
       tone: one.passed === true ? ('good' as const) : ('bad' as const),
     })),
-    testRecord.problem ?? 'No conversation tests on the newest build.',
+    testRecord.problem ?? (cases.length ? `All ${cases.length} passed.` : 'No conversation tests on the newest build.'),
   );
   return [
     top(`${said}.`, tone, numbers, {
@@ -157,7 +158,7 @@ export function page(found: Read, components: string, now: Date): string {
       }),
     }),
     `<div class="charts">${chart}</div>`,
-    `<h2>Conversation tests on the newest build</h2>${tests}`,
+    `<h2>Conversation tests that failed on the newest build</h2>${tests}`,
     `<h2>Gen's checks</h2>${checks(found.checks, now)}`,
     components ? `<h2>Components</h2>${components}` : '',
   ].join('');

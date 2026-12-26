@@ -10,7 +10,7 @@ import { dayBehind, fresh, type Json, list, num, object, text } from './record.t
 import type { S3 } from './s3.ts';
 
 export const LINES = 'ops/checks/repo-lines/rows.json';
-const REPOS = 12;
+const REPOS = 5;
 
 export type Read = { plan: Json; praxis: Json; lines: Json[]; problem?: string };
 

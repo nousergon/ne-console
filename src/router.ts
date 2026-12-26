@@ -185,7 +185,15 @@ export function page(found: Read, components: string, now: Date): string {
   );
   const byModel = table(
     ['Model', 'Calls', 'Spend', 'Slowest 5%'],
-    models.slice(0, 12).map((row) => ({ cells: [row.key, String(row.calls), dollars(row.spend), seconds(row.p95)] })),
+    models.slice(0, 12).map((row) => ({
+      // Calls a tracer recorded without a model name sum under "unknown"; the row says so, never reads as a model.
+      cells: [
+        row.key === 'unknown' ? 'no model name recorded' : row.key,
+        String(row.calls),
+        dollars(row.spend),
+        seconds(row.p95),
+      ],
+    })),
     'No calls on that day.',
   );
   const routes = table(

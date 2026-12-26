@@ -93,3 +93,14 @@ test('an open track with no items, or with every item done, is not counted as mo
   assert.match(html, /0 moving, 1 with every item done but still open, 1 with no items/);
   assert.match(html, /0\/2/);
 });
+
+test('a target date is shown with the pace it needs, so an unreachable date never reads as on course', () => {
+  // 10 items left, due 2027-01-03, read 2026-12-28: 6 days, so 2 a day; 1 done in the last 7 days.
+  const rows = [
+    track('plans#1', '2027-01-03'),
+    item('a#1', 'plans#1', 'done', 1),
+    ...Array.from({ length: 10 }, (_, n) => item(`b#${n}`, 'plans#1', 'in progress', n + 2)),
+  ];
+  const html = page({ ledger, plan: { generated_utc: at, rows } }, now);
+  assert.match(html, /needs 2 a day, made 0 a day in the last 7/);
+});

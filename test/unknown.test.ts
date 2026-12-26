@@ -255,3 +255,21 @@ test("a units scan that missed a unit never says no unit failed, even beside the
   assert.notEqual(verdictTone(html), GOOD);
   assert.doesNotMatch(html, /no unit failed|No unit failed/);
 });
+
+test('calls recorded without a model name never read as a model called unknown', () => {
+  const html = router(
+    {
+      rows: [
+        { model: 'ALL', source: 'ALL', category: 'ALL', state: 'complete', day: '2026-12-23', calls: 4 },
+        { model: 'unknown', source: 'trace', category: 'praxis', state: 'complete', day: '2026-12-23', calls: 4 },
+      ],
+      written: recent,
+      daily: { status: 'ok', ran_at: recent, cadence_minutes: 60, findings: [] },
+      funded: {},
+    },
+    '',
+    now,
+  );
+  assert.match(html, /<td>no model name recorded<\/td>/);
+  assert.doesNotMatch(html, /<td>unknown<\/td>/);
+});

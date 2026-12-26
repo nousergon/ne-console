@@ -100,6 +100,13 @@ export function page(found: Read, now: Date): string {
     .sort()
     .at(-1);
 
+  // The pace the target needs, beside the pace of the last 7 days, so "100% by the date" reads as reachable or not.
+  const daysLeft = lastDue ? Math.ceil((Date.parse(`${lastDue}T23:59:59Z`) - now.getTime()) / 86_400_000) : undefined;
+  const pace =
+    daysLeft !== undefined && daysLeft > 0 && planned > done
+      ? `; needs ${Math.ceil((planned - done) / daysLeft)} a day, made ${Math.round(recent.length / 7)} a day in the last 7`
+      : '';
+
   let said: string;
   let tone: Tone;
   if (plan.problem) {
@@ -124,7 +131,7 @@ export function page(found: Read, now: Date): string {
     {
       label: 'Items done',
       value: known ? `${done}/${planned}` : '–',
-      note: `${share === undefined ? '–' : `${share}%`}; target 100%${lastDue ? ` by ${lastDue}` : ''}`,
+      note: `${share === undefined ? '–' : `${share}%`}; target 100%${lastDue ? ` by ${lastDue}` : ''}${pace}`,
     },
     {
       label: 'Tracks moving',
