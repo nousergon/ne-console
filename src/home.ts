@@ -9,6 +9,7 @@ import { type Read as Costs, LEDGER_MAX_MS } from './costs.ts';
 import { lastDay, type Read as Trading, todayBook } from './crucible.ts';
 import type { Line } from './now.ts';
 import { table as running } from './now.ts';
+import { type Read as Overnight, block as overnightBlock } from './overnight.ts';
 import { html } from './page.ts';
 import { builderState, PRAXIS_MAX_MS, type Read as Praxis } from './praxis.ts';
 import { count, products } from './products.ts';
@@ -28,6 +29,7 @@ export type Parts = {
   costs: Costs;
   praxis: Praxis;
   usage: Meters;
+  overnight: Overnight;
 };
 
 /** The page as HTML. */
@@ -105,6 +107,7 @@ export function page(parts: Parts, now: Date): string {
           now.getTime() - Date.parse(text(row.ended)) <= 86_400_000,
       ).length;
   const usage = usageTile(parts.usage, now);
+  const night = overnightBlock(parts.overnight, now);
   const numbers: Tile[] = [
     {
       label: 'Last trading day',
@@ -149,8 +152,9 @@ export function page(parts: Parts, now: Date): string {
   ];
   const part = (title: string, body: string): string => `<h2>${html(title)}</h2>${body}`;
   return [
-    top(`${said.join('; ')}.`, tone, numbers, { problems: [...usage.problems, shipru.problem] }),
+    top(`${said.join('; ')}.`, tone, numbers, { problems: [...usage.problems, shipru.problem, ...night.problems] }),
     part('Waiting on you', asks(parts.waiting, now) + (now < OLD_ASKS_MOVE ? OLD_ASKS_NOTE : '')),
+    part('Overnight', night.html),
     part('Working now', running(parts.lines, now)),
     part('Each page', products(parts.components, now)),
   ].join('');
