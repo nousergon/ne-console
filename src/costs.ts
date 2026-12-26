@@ -90,7 +90,7 @@ export function page(found: Read, now: Date): string {
   // A line that spends with no budget cannot be judged, so it leaves the month not known; at $0 there is nothing to judge.
   // Lines with no budget that have spent nothing are named, so a reader sees why they are not judged.
   const idle = rows
-    .filter((row) => row.line_id !== 'total' && text(row.verdict) === 'No budget' && (num(row.mtd_usd) ?? 0) <= 0)
+    .filter((row) => row.line_id !== 'total' && text(row.verdict) === 'No budget' && num(row.mtd_usd) === 0)
     .map((row) => text(row.service) || text(row.line_id));
   const unbudgeted = rows.filter(
     (row) => row.line_id !== 'total' && text(row.verdict) === 'No budget' && (num(row.mtd_usd) ?? 0) > 0,

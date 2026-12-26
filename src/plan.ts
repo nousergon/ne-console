@@ -132,8 +132,10 @@ export function page(found: Read, now: Date): string {
       label: 'Items done',
       value: known ? `${done}/${planned}` : '–',
       note: `${share === undefined ? '–' : `${share}%`}; target 100%${lastDue ? ` by ${lastDue}` : ''}${pace}`,
-      // Slower than the target needs means the target date is missed at this pace.
-      ...(known && needed !== undefined ? { tone: made < needed ? ('bad' as const) : ('good' as const) } : {}),
+      // Slower than the target needs means the target date is missed at this pace; compared unrounded.
+      ...(known && needed !== undefined
+        ? { tone: recent.length / 7 < (planned - done) / (daysLeft ?? 1) ? ('bad' as const) : ('good' as const) }
+        : {}),
     },
     {
       label: 'Tracks moving',
