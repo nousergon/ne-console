@@ -132,6 +132,7 @@ const OWN: Record<string, (records: Records, at: Date, log: Log) => Promise<stri
       recent(records, 'praxis', at, () => builder(records.s3, records.sources.shipru)),
       recent(records, 'praxis-history', at, () => history(records.s3)),
     ]);
+    const poolStart = Date.parse(process.env.CONSOLE_COMPARE_POOL_START ?? '');
     log('compare', {
       read: found.problem === undefined,
       shipru: Object.keys(found.shipru).length > 0,
@@ -147,6 +148,13 @@ const OWN: Record<string, (records: Records, at: Date, log: Log) => Promise<stri
       },
       at,
       past,
+      {
+        ...(Number.isNaN(poolStart) ? {} : { start: poolStart }),
+        ...(process.env.CONSOLE_COMPARE_TRACKER ? { tracker: process.env.CONSOLE_COMPARE_TRACKER } : {}),
+        exclude: new Set(
+          (process.env.CONSOLE_COMPARE_POOL_EXCLUDE ?? '').split(',').map(Number).filter(Number.isInteger),
+        ),
+      },
     );
   },
   platform: async (records, at, log) => {

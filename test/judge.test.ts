@@ -271,82 +271,8 @@ test("no page gets a current Praxis record's old days, with or without an open s
   }
 });
 
-test('the Shipru and Praxis comparison never counts a withdrawn issue or an unfinished run as ended', async () => {
-  const { page: compare } = await import('../src/compare.ts');
-  const html = compare(
-    {
-      praxis: {
-        generated_utc: recent,
-        cadence_minutes: 30,
-        rows: [
-          { table: 'run', item: 'krepis#1', outcome: 'landed', started_at: recent },
-          { table: 'run', item: 'krepis#2', outcome: 'pending_merge', started_at: recent },
-        ],
-      },
-      shipru: {
-        generated_utc: recent,
-        cadence_minutes: 5,
-        rows: [
-          { table: 'issue', item: 'nousergon/agens#1', stage: 'landed', unaided: true, ended: recent, taken: recent },
-          { table: 'issue', item: 'nousergon/agens#2', stage: 'withdrawn', ended: recent, taken: recent },
-          { table: 'issue', item: 'nousergon/agens#3', stage: 'reviewing', taken: recent, writing_minutes: 9 },
-        ],
-      },
-    } as never,
-    { signoff: 'https://example.com/signoff' },
-    now,
-  );
-  assert.match(html, /Shipru: 1 issues ended, 100% without help \(1 of 1\)/);
-  assert.match(html, /Praxis: 1 runs ended, 100% landed \(1 of 1\)/);
-  assert.match(html, /href="https:\/\/github.com\/nousergon\/krepis\/issues\/1"/);
-  // Minutes or failures that only some ended issues record are not summed into a smaller number.
-  assert.doesNotMatch(html, /writing 9/);
-  assert.match(html, /Failures, and whose<\/td><td[^>]*>not recorded yet/);
-});
-
 test('a page that only shows figures is never green', () => {
   assert.notEqual(tone(top('Two figures.', 'plain', [{ label: 'A', value: '3', tone: 'plain' }])), GOOD);
-});
-
-test("the comparison never shows Praxis's steps from an old or unreadable issue history, or a partial sum", async () => {
-  const { praxisSteps } = await import('../src/compare.ts');
-  const at = (minutes: number) => new Date(now.getTime() - minutes * 60_000).toISOString();
-  const rows = [
-    {
-      repo: 'krepis',
-      issue: 1,
-      history: [
-        { stage: 'ready', at: at(100) },
-        { stage: 'claimed', at: at(90) },
-        { stage: 'needs_fix', at: at(80), reason_code: 'setup_failed' },
-        { stage: 'claimed', at: at(70) },
-        { stage: 'needs_fix', at: at(60), reason_code: 'something_new' },
-      ],
-    },
-    // Still in a step: its writing time has no end yet, so none of it is summed.
-    { repo: 'krepis', issue: 2, history: [{ stage: 'claimed', at: at(500) }] },
-    // Begun before the week: its earlier steps are outside the window, so none of it is summed.
-    {
-      repo: 'krepis',
-      issue: 3,
-      history: [
-        { stage: 'claimed', at: at(8 * 1440) },
-        { stage: 'landed', at: at(30) },
-      ],
-    },
-  ];
-  // Praxis writes its history once a sweep day, so one written 20 hours ago is current.
-  const good = praxisSteps({ rows, bad: 0, written: new Date(now.getTime() - 20 * 3_600_000) }, now);
-  assert.match(good.failures ?? '', /2 failures; naming ours 1, the model 0, the issue 0, not sorted 1/);
-  assert.match(good.steps ?? '', /median per issue: waiting 10, writing 20, reviewing 0, merging 0 min, over 1 issues/);
-  assert.match(good.steps ?? '', /2 still in a step or begun earlier are left out/);
-  const old = new Date(now.getTime() - 30 * 3_600_000);
-  for (const found of [
-    { rows, bad: 0, written: old },
-    { rows, bad: 1, written: now },
-    { rows: [], bad: 0, problem: 'x' },
-  ])
-    assert.equal(praxisSteps(found, now).steps, undefined);
 });
 
 test("Gen's failed test names the check that failed before the wording notes", async () => {
@@ -450,50 +376,89 @@ test('a cost line that spends with no budget leaves the month not known, never o
   assert.match(spending, /Not known: newly used \(spends with no budget\)/);
 });
 
-test('step minutes compare the tools per issue, never as totals over different numbers of issues', async () => {
-  const { praxisSteps } = await import('../src/compare.ts');
-  const at = (minutes: number) => new Date(now.getTime() - minutes * 60_000).toISOString();
-  // Three issues each spend 10 minutes writing: the step reads 10, not the 30 a total would show.
-  const rows = [1, 2, 3].map((issue) => ({
-    repo: 'krepis',
+test('a pool issue that failed before it landed counts as a failure, and a withdrawal before any draft counts nowhere', async () => {
+  const { pool } = await import('../src/compare.ts');
+  const ago = (hours: number) => new Date(now.getTime() - hours * 3_600_000).toISOString();
+  const row = (n: number, repo: string, stage: string, ended: string, more = {}) => ({
+    table: 'issue',
+    item: `o/tracker#${n}:o/${repo}`,
+    pool: true,
+    taken: ago(9),
+    stage,
+    ended,
+    ...more,
+  });
+  const shipru = [
+    row(1, 'krepis', 'stopped', ago(8), { drafts: 1 }),
+    row(1, 'krepis', 'landed', ago(6), { unaided: true }),
+    row(2, 'krepis', 'withdrawn', ago(7), { drafts: 0 }),
+    row(3, 'agens', 'landed', ago(5), { unaided: false }),
+    { ...row(9, 'krepis', 'landed', ago(5), { unaided: true }), pool: false },
+  ];
+  const praxis = (issue: number, claimed: string, ...stages: string[]) => ({
+    repo: 'tracker',
     issue,
     history: [
-      { stage: 'claimed', at: at(100) },
-      { stage: 'landed', at: at(90) },
+      { stage: 'claimed', at: claimed },
+      ...stages.map((stage, index) => ({ stage, at: ago(7 - index * 0.5), reason_code: 'checks_red' })),
     ],
-  }));
-  const steps = praxisSteps({ rows, bad: 0, written: new Date(now.getTime() - 3_600_000) }, now).steps ?? '';
-  assert.match(steps, /writing 10,/);
-  assert.match(steps, /over 3 issues/);
+  });
+  const history = [
+    praxis(4, ago(8), 'drafted', 'needs_fix', 'drafted', 'landed'),
+    praxis(5, ago(8), 'drafted', 'withdrawn'),
+    // Claimed before the split, or held before the first draw: neither is in the pool.
+    praxis(6, ago(12), 'drafted', 'landed'),
+    praxis(7, ago(8), 'drafted', 'landed'),
+  ];
+  const how = pool(shipru, history, {
+    tracker: 'tracker',
+    start: now.getTime() - 10 * 3_600_000,
+    exclude: new Set([7]),
+  }).map((one) => `${one.item.replace(/:.*/, '')} ${one.how}${one.alone ? ' alone' : ''}`);
+  // A later landing never wipes out the failure; agens's person-merge is no help; a retry inside Praxis is no failure.
+  assert.deepEqual(how, [
+    'o/tracker#1 failed',
+    'o/tracker#2 open',
+    'o/tracker#3 finished alone',
+    'tracker#4 finished alone',
+    'tracker#5 failed',
+  ]);
 });
 
-test('the side-by-side week never counts work either tool began or ended before the week started', async () => {
-  const { page: compare } = await import('../src/compare.ts');
-  const before = new Date(now.getTime() - 3 * 3_600_000).toISOString();
-  const start = new Date(now.getTime() - 3_600_000).toISOString();
-  const html = compare(
-    {
-      praxis: {
-        generated_utc: recent,
-        cadence_minutes: 30,
-        rows: [
-          { table: 'run', item: 'krepis#1', outcome: 'landed', started_at: before },
-          { table: 'run', item: 'krepis#2', outcome: 'landed', started_at: recent },
-        ],
-      },
-      shipru: {
-        generated_utc: recent,
-        cadence_minutes: 5,
-        rows: [
-          { table: 'issue', item: 'o/r#1', stage: 'landed', unaided: true, taken: before, ended: before },
-          { table: 'issue', item: 'o/r#2', stage: 'landed', unaided: true, taken: before, ended: recent },
-        ],
-      },
-    } as never,
-    { start },
+test("Shipru's count toward taking over counts only issues it landed since the count started, at the recent pace", async () => {
+  const { takeover } = await import('../src/compare.ts');
+  const ago = (days: number) => new Date(now.getTime() - days * 86_400_000).toISOString();
+  const found = takeover(
+    [
+      { table: 'issue', item: 'o/a#1', stage: 'landed', unaided: true, ended: ago(0.5) },
+      { table: 'issue', item: 'o/b#2', stage: 'landed', unaided: true, ended: ago(1.5) },
+      { table: 'issue', item: 'o/c#3', stage: 'already_done', ended: ago(0.5) },
+      { table: 'issue', item: 'o/d#4', stage: 'landed', unaided: true, ended: ago(9) },
+    ],
     now,
+    now.getTime() - 4 * 86_400_000,
   );
-  assert.match(html, /Shipru since [\d-]+ [\d:]+ UTC: 1 issues ended/);
-  assert.match(html, /Praxis: 1 runs ended/);
-  assert.doesNotMatch(html, /krepis\/issues\/1"/);
+  assert.equal(found.finished, 2);
+  // 2 landed in the last 3 days is 2/3 a day, so the 48 left take 72 days.
+  assert.equal(found.reach, new Date(now.getTime() + 72 * 86_400_000).toISOString().slice(0, 10));
+  assert.equal(takeover([], now, now.getTime()).reach, 'not at this pace');
+});
+
+test("the pool comparison is not known when its start is not set or Praxis's issue history cannot be trusted", async () => {
+  const { page: compare } = await import('../src/compare.ts');
+  const shipru = { generated_utc: recent, cadence_minutes: 5, rows: [] };
+  const written = new Date(now.getTime() - 3_600_000);
+  const html = compare(
+    { praxis: {}, shipru } as never,
+    {},
+    now,
+    { rows: [], bad: 2, written },
+    { tracker: 'tracker', start: now.getTime(), exclude: new Set() },
+  );
+  assert.match(html, /In the pool: not known/);
+  assert.match(html, /history has 2 lines this page cannot read/);
+  assert.match(
+    compare({ praxis: {}, shipru } as never, {}, now, { rows: [], bad: 0, written }),
+    /pool split starts, or its tracker, is not set/,
+  );
 });
