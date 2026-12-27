@@ -13,8 +13,8 @@ export const COSTS = 'ops/checks/cost_ledger/table.json';
 /** The Actions meter: today's paid minutes by repository, projected against the record's own daily cap. */
 export const MINUTES = 'ops/checks/actions-workflows/today.json';
 /**
- * The new cost ledger, live from 12-31: it splits each line's gross use from what a prepaid credit paid. Until the
- * switch, the page reads only that split from it, to say how much of a gross figure was cash.
+ * The new cost ledger's shadow table: until the live ledger's rows carry the credit split, the page reads only that
+ * split from it, to say how much of a gross figure was cash.
  */
 export const SHADOW = 'ops/checks/cost_ledger/shadow/table.json';
 /** The meter's check: its findings say which day or repository is past its own cap, in its own words. */
@@ -57,14 +57,18 @@ const daysIn = (period: string): number => {
 };
 
 /**
- * The lines whose spend above is gross, part of it paid by a prepaid credit: what the credit paid and the cash, from
- * the new ledger. An old or unread new ledger says that the cash spent is not known, never nothing.
+ * The lines whose spend above is gross, part of it paid by a prepaid credit: what the credit paid and the cash. The
+ * live ledger's rows carry that split after the switch; until then it comes from the new ledger's shadow table, and
+ * an old or unread one says that the cash spent is not known, never nothing.
  */
-function credits(shadow: Json, now: Date): string {
-  const read = fresh(shadow, now, LEDGER_MAX_MS, 'new cost ledger', { rows: 'list' });
-  if (read.problem)
+function credits(live: Json[], shadow: Json, now: Date): string {
+  const liveSplit = live.some((row) => num(row.credit_usd) !== undefined);
+  const read = liveSplit ? undefined : fresh(shadow, now, LEDGER_MAX_MS, 'new cost ledger', { rows: 'list' });
+  if (read?.problem)
     return `<p class="note">${html(`The figures below are before any prepaid credit; what a credit paid, and so the cash spent, is not known: ${read.problem}`)}</p>`;
-  const paid = list(read.value.rows).filter((row) => row.line_id !== 'total' && (num(row.credit_usd) ?? 0) >= 1);
+  const paid = (liveSplit ? live : list(read?.value.rows)).filter(
+    (row) => row.line_id !== 'total' && (num(row.credit_usd) ?? 0) >= 1,
+  );
   if (!paid.length) return '';
   const said = paid
     .map(
@@ -72,7 +76,10 @@ function credits(shadow: Json, now: Date): string {
         `${text(row.service) || text(row.line_id)}: ${usd(num(row.gross_mtd_usd))} is use before credit; ${usd(num(row.credit_usd))} of it was paid by a prepaid credit, so the cash spent is ${usd(num(row.mtd_usd))}`,
     )
     .join('. ');
-  return `<p class="note">${html(`${said}. The table shows the figure before credit until the new cost ledger takes over on 12-31.`)}</p>`;
+  const until = liveSplit
+    ? ''
+    : ' The table shows the figure before credit until the new cost ledger takes over on 12-31.';
+  return `<p class="note">${html(`${said}.${until}`)}</p>`;
 }
 
 export function page(found: Read, now: Date): string {
@@ -242,7 +249,7 @@ export function page(found: Read, now: Date): string {
     '<p class="note">What the month costs against its budget, line by line, and how many paid GitHub Actions minutes today will take. A red line is over or heading over its budget; the owner of that line cuts it or asks for a bigger budget.</p>',
     `<div class="charts">${chart}</div>`,
     `<h2>Lines with a dollar or more this month</h2>${lines}`,
-    credits(found.shadow ?? {}, now),
+    credits(rows, found.shadow ?? {}, now),
     idle.length
       ? `<p>Not judged, with no budget and nothing spent this month: ${html(idle.join(', '))}. A line that spends with no budget makes the month not known.</p>`
       : '',

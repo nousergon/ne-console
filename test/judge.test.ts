@@ -378,6 +378,78 @@ test('a cost line that spends with no budget leaves the month not known, never o
   assert.match(spending, /the cash spent, is not known/);
 });
 
+test('a live cost ledger that carries the credit split gives the gross, credit and cash note without a shadow file', () => {
+  const html = costs(
+    {
+      ledger: {
+        generated_utc: recent,
+        rows: [
+          {
+            line_id: 'total',
+            mtd_usd: 40,
+            budget_usd: 100,
+            forecast_usd: 60,
+            billing_period: '2026-12',
+            gross_mtd_usd: 100,
+            credit_usd: 60,
+          },
+          {
+            line_id: 'gpu',
+            service: 'GPU',
+            verdict: 'On track',
+            gross_mtd_usd: 100,
+            credit_usd: 60,
+            mtd_usd: 40,
+          },
+        ],
+      },
+      minutes: {
+        generated_utc: recent,
+        window: { start: '2026-12-24T00:00:00Z' },
+        total_minutes: 1,
+        projected_minutes: 2,
+        daily_cap: 100,
+        complete: true,
+        repositories: [],
+      },
+      minutesCheck: { status: 'ok', ran_at: recent, cadence_minutes: 120, findings: [] },
+    },
+    now,
+  );
+  assert.match(
+    html,
+    /GPU: \$100 is use before credit; \$60 of it was paid by a prepaid credit, so the cash spent is \$40/,
+  );
+  assert.doesNotMatch(html, /total: \$100/);
+  assert.doesNotMatch(html, /until the new cost ledger takes over on 12-31/);
+});
+
+test('a live cost ledger without credit_usd and no shadow file says the cash spent is not known', () => {
+  const html = costs(
+    {
+      ledger: {
+        generated_utc: recent,
+        rows: [
+          { line_id: 'total', mtd_usd: 10, budget_usd: 100, forecast_usd: 20, billing_period: '2026-12' },
+          { line_id: 'gpu', service: 'GPU', verdict: 'On track', mtd_usd: 10 },
+        ],
+      },
+      minutes: {
+        generated_utc: recent,
+        window: { start: '2026-12-24T00:00:00Z' },
+        total_minutes: 1,
+        projected_minutes: 2,
+        daily_cap: 100,
+        complete: true,
+        repositories: [],
+      },
+      minutesCheck: { status: 'ok', ran_at: recent, cadence_minutes: 120, findings: [] },
+    },
+    now,
+  );
+  assert.match(html, /the cash spent, is not known/);
+});
+
 test('a pool issue that failed before it landed counts as a failure, a withdrawal before any draft counts nowhere, and found done is already done', async () => {
   const { pool } = await import('../src/compare.ts');
   const ago = (hours: number) => new Date(now.getTime() - hours * 3_600_000).toISOString();
