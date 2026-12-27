@@ -57,6 +57,35 @@ test('a stale Shipru record makes the tile say Shipru is not known, never Praxis
   assert.match(shown.note, /Shipru is not known/);
 });
 
+test("a landing in Praxis's running day counts even before its first finished day", () => {
+  const running = { ...praxis, rows: [{ table: 'day', day: '2027-01-09', landed: 1 }] };
+  const shipru = { generated_utc: recent, rows: [] };
+  const html = page({ plan, praxis: running, shipru, lines: [] }, now);
+  assert.equal(tile(html).value, '1');
+  assert.match(tile(html).note, /^\+1 on the 7 days before; Praxis 1, Shipru 0; Praxis counted up to 2027-01-10/);
+  assert.match(html, /Praxis: 2027-01-10 1/);
+});
+
+test('a running day cannot make old Praxis figures current', () => {
+  const rows = [
+    { table: 'day', day: '2027-01-07', landed: 2 },
+    { table: 'day', day: '2027-01-09', landed: 1 },
+  ];
+  const shipru = { generated_utc: recent, rows: [] };
+  const html = page({ plan, praxis: { ...praxis, rows }, shipru, lines: [] }, now);
+  assert.equal(tile(html).value, '–');
+  assert.match(tile(html).note, /Praxis is not known/);
+  assert.doesNotMatch(html, /Praxis: 2027-01-10 1/);
+});
+
+test('a running Praxis day without a count leaves the cutoff at the last finished day', () => {
+  const rows = [...praxis.rows, { table: 'day', day: '2027-01-09' }];
+  const shipru = { generated_utc: recent, rows: [] };
+  const shown = tile(page({ plan, praxis: { ...praxis, rows }, shipru, lines: [] }, now));
+  assert.equal(shown.value, '1');
+  assert.match(shown.note, /Praxis counted up to 2027-01-09/);
+});
+
 test('a finished Praxis day without a count leaves the combined total unknown', () => {
   const incomplete = { ...praxis, rows: [{ table: 'day', day: '2027-01-08' }] };
   const shipru = { generated_utc: recent, rows: [{ table: 'issue', stage: 'landed', ended: recent }] };

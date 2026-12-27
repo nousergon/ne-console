@@ -103,7 +103,7 @@ export function builderState(found: Read, now: Date) {
     day: text(today.day),
     landed,
     behind,
-    running: running === undefined ? undefined : { day: text(running.day), landed: num(running.landed) },
+    running: old || running === undefined ? undefined : { day: text(running.day), landed: num(running.landed) },
     alerts,
     stalled,
   };

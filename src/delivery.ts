@@ -70,9 +70,8 @@ const signed = (value: number): string => `${value > 0 ? '+' : ''}${value.toLoca
 export function page(found: Read, now: Date): string {
   // An old plan or Praxis record is shown as not known, never as the last good numbers.
   const plan = fresh(found.plan, now, PLAN_MAX_MS, 'plan', { rows: 'list' });
-  // Praxis's days as Praxis judges them (one home): finished, current days only, none when they are old or unknown.
   const state = builderState({ praxis: found.praxis, shipru: found.shipru ?? {} }, now);
-  const days = state.days;
+  const days = state.running?.landed === undefined ? state.days : [...state.days, state.running];
   const shipruRead = fresh(found.shipru, now, PRAXIS_MAX_MS, 'Shipru record', { rows: 'list' });
   const shipru = shipruDays(shipruRead.value, now.getTime());
   // A Praxis day D runs from 03:00 UTC on D+1, so count it under D+1, the UTC date on which it begins.
@@ -92,8 +91,8 @@ export function page(found: Read, now: Date): string {
     return total;
   }
   const tomorrow = utcDay(now.getTime() + DAY_MS);
-  const landedWeek = state.landed === undefined ? undefined : week(praxis, start, tomorrow);
-  const landedBefore = state.landed === undefined ? undefined : week(praxis, before, start);
+  const landedWeek = praxis.length ? week(praxis, start, tomorrow) : undefined;
+  const landedBefore = week(praxis, before, start);
   const shipruWeek = week(shipru.counts, start, tomorrow) ?? 0;
   const shipruBefore = week(shipru.counts, before, start) ?? 0;
   const praxisLast = praxis.at(-1)?.[0];
@@ -107,7 +106,7 @@ export function page(found: Read, now: Date): string {
   const bothKnown = praxisKnown && shipruKnown;
   const landedTotal = bothKnown ? landedWeek + shipruWeek : undefined;
   const beforeTotal = bothKnown && landedBefore !== undefined ? landedBefore + shipruBefore : undefined;
-  const firstTry = num(days.at(-1)?.last20_first_attempt_pct);
+  const firstTry = num(state.today.last20_first_attempt_pct);
   // The open tracks' own counts, as the ledger writes them; a track without them leaves the total not known.
   const tracks = list(plan.value.rows).filter((row) => row.table === 'track' && text(row.state) === 'open');
   const sum = (field: string): number | undefined =>
