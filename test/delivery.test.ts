@@ -38,7 +38,7 @@ test("Shipru's latest try counts once on its UTC landed day, and already_done ne
   };
   const html = page({ plan, praxis, shipru, lines: [] }, now);
   assert.equal(tile(html).value, '4');
-  assert.match(html, /Praxis: 2027-01-08 1/);
+  assert.match(html, /Praxis: 2027-01-09 1/);
   assert.match(html, /Shipru: 2027-01-07 0, 2027-01-08 1, 2027-01-09 2/);
   assert.doesNotMatch(html, /2027-01-06/);
   assert.match(html, /by Praxis and Shipru/);
@@ -95,7 +95,7 @@ test('future endings cannot raise the total or extend the chart', () => {
   assert.doesNotMatch(html, /2027-01-11/);
 });
 
-test('a Praxis record one or two days behind still counts its last seven finished days', () => {
+test('a Praxis record one or two days behind counts its last finished days in the shared week and says up to when', () => {
   const rows = Array.from({ length: 14 }, (_, index) => ({
     table: 'day',
     day: new Date(Date.UTC(2026, 11, 26 + index)).toISOString().slice(0, 10),
@@ -103,8 +103,29 @@ test('a Praxis record one or two days behind still counts its last seven finishe
   }));
   const shipru = { generated_utc: recent, cadence_minutes: 30, rows: [] };
   const shown = tile(page({ plan, praxis: { ...praxis, rows }, shipru, lines: [] }, now));
-  assert.equal(shown.value, '70');
-  assert.match(shown.note, /^0 on the 7 days before; Praxis 70, Shipru 0/);
+  assert.equal(shown.value, '60');
+  assert.match(shown.note, /^-10 on the 7 days before; Praxis 60, Shipru 0; Praxis counted up to 2027-01-09/);
+});
+
+test('a noon UTC landing from each builder falls in the same week and on the same chart day', () => {
+  const shipru = {
+    generated_utc: recent,
+    cadence_minutes: 30,
+    rows: [
+      {
+        table: 'issue',
+        item: 'a#1',
+        stage: 'landed',
+        taken: '2027-01-09T11:00:00Z',
+        ended: '2027-01-09T12:00:00Z',
+      },
+    ],
+  };
+  const html = page({ plan, praxis, shipru, lines: [] }, now);
+  assert.equal(tile(html).value, '2');
+  assert.match(tile(html).note, /Praxis 1, Shipru 1/);
+  assert.match(html, /Praxis: 2027-01-09 1/);
+  assert.match(html, /Shipru: 2027-01-09 1/);
 });
 
 test('the Shipru chart runs through today on quiet days, with no zero days before its first try', () => {

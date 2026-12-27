@@ -83,7 +83,11 @@ export function page(found: Read, now: Date): string {
   const days = state.days;
   const shipruRead = fresh(found.shipru, now, PRAXIS_MAX_MS, 'Shipru record', { rows: 'list' });
   const shipru = shipruDays(shipruRead.value, now.getTime());
-  const praxis = days.map((row): [string, number | undefined] => [text(row.day), num(row.landed)]);
+  // A Praxis day D runs from 03:00 UTC on D+1, so count it under D+1, the UTC date on which it begins.
+  const praxis = days.map((row): [string, number | undefined] => {
+    const day = at(`${text(row.day)}T00:00:00Z`);
+    return [day === undefined ? text(row.day) : utcDay(day + DAY_MS), num(row.landed)];
+  });
   const start = utcDay(now.getTime() - 6 * DAY_MS);
   const before = utcDay(now.getTime() - 13 * DAY_MS);
   function week(rows: Iterable<[string, number | undefined]>, from: string, until: string) {
@@ -96,15 +100,11 @@ export function page(found: Read, now: Date): string {
     return total;
   }
   const tomorrow = utcDay(now.getTime() + DAY_MS);
-  // Praxis only has finished days, one or two dates behind today: anchor its two windows at its newest finished day.
-  const praxisEnd = Date.parse(`${text(days.at(-1)?.day)}T00:00:00Z`);
-  const praxisFrom = Number.isNaN(praxisEnd) ? start : utcDay(praxisEnd - 6 * DAY_MS);
-  const praxisUntil = Number.isNaN(praxisEnd) ? tomorrow : utcDay(praxisEnd + DAY_MS);
-  const praxisBefore = Number.isNaN(praxisEnd) ? before : utcDay(praxisEnd - 13 * DAY_MS);
-  const landedWeek = state.landed === undefined ? undefined : week(praxis, praxisFrom, praxisUntil);
-  const landedBefore = state.landed === undefined ? undefined : week(praxis, praxisBefore, praxisFrom);
+  const landedWeek = state.landed === undefined ? undefined : week(praxis, start, tomorrow);
+  const landedBefore = state.landed === undefined ? undefined : week(praxis, before, start);
   const shipruWeek = week(shipru.counts, start, tomorrow) ?? 0;
   const shipruBefore = week(shipru.counts, before, start) ?? 0;
+  const praxisLast = praxis.at(-1)?.[0];
   const praxisKnown = landedWeek !== undefined;
   const praxisProblem = praxisKnown
     ? undefined
@@ -172,8 +172,8 @@ export function page(found: Read, now: Date): string {
   const change =
     landedTotal === undefined || beforeTotal === undefined ? 'change not known' : signed(landedTotal - beforeTotal);
   const landedNote = bothKnown
-    ? `${change} on the 7 days before; Praxis ${landedWeek}, Shipru ${shipruWeek}`
-    : `${unknownBuilders.join('; ')}${praxisKnown ? `; Praxis ${landedWeek} in the last 7 days` : ''}${shipruKnown ? `; Shipru ${shipruWeek} in the last 7 days` : ''}`;
+    ? `${change} on the 7 days before; Praxis ${landedWeek}, Shipru ${shipruWeek}; Praxis counted up to ${praxisLast}`
+    : `${unknownBuilders.join('; ')}${praxisKnown ? `; Praxis ${landedWeek} in the last 7 days, counted up to ${praxisLast}` : ''}${shipruKnown ? `; Shipru ${shipruWeek} in the last 7 days` : ''}`;
   const numbers: Tile[] = [
     {
       label: 'Plan items open',
