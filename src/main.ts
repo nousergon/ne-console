@@ -102,9 +102,12 @@ const OWN: Record<string, (records: Records, at: Date, log: Log, query: URLSearc
     return board(found, at, who);
   },
   delivery: async (records, at, log) => {
-    const found = await recent(records, 'delivery', at, () => work(records.s3));
+    const [found, praxis] = await Promise.all([
+      recent(records, 'delivery', at, () => work(records.s3)),
+      recent(records, 'praxis', at, () => builder(records.s3, records.sources.shipru)),
+    ]);
     log('delivery', { repos: found.lines.length });
-    return delivery(found, at);
+    return delivery({ ...found, shipru: praxis.shipru }, at);
   },
   gen: async (records, at, log) => {
     const [found, parts] = await Promise.all([
