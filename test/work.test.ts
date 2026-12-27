@@ -82,11 +82,22 @@ test("runners' work outside every track comes first, so the board never looks as
           { table: 'track', track: 'plans#1', title: 'First', rank: 1 },
           { table: 'item', item: 'a#1', state: 'in progress', moved_at: at, track: 'plans#2' },
           { table: 'item', item: 'a#2', state: 'in progress', moved_at: at, track: 'plans#1' },
+          { table: 'item', item: 'tracker#6', state: 'done', moved_at: at, track: '' },
         ],
       },
       shipru: {
         generated_utc: at,
-        rows: [{ table: 'issue', item: 'o/tracker#5:o/b', stage: 'drafting', taken: at }],
+        rows: [
+          { table: 'issue', item: 'o/tracker#5:o/b', stage: 'drafting', taken: at },
+          // Closed by the ledger after Shipru last moved it, outside every track: still in the same first row.
+          {
+            table: 'issue',
+            item: 'o/tracker#6:o/b',
+            stage: 'drafting',
+            taken: '2026-12-26T18:00:00Z',
+            stage_minutes: 100,
+          },
+        ],
       },
       praxis: {},
       gen: {

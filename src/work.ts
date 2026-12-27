@@ -98,9 +98,11 @@ const issue = (item: string): { key: string; url?: string } => {
       }
     : { key: item };
 };
-/** A work row without the fields its source left empty. */
+/** A work row without the optional fields its source left empty; `track` stays, since '' means "not in a track". */
 const work = (row: { [K in keyof Work]?: Work[K] | undefined | '' }): Work =>
-  Object.fromEntries(Object.entries(row).filter(([, one]) => one !== undefined && one !== '')) as Work;
+  Object.fromEntries(
+    Object.entries(row).filter(([name, one]) => name === 'track' || (one !== undefined && one !== '')),
+  ) as Work;
 
 /** The ledger's item states as steps; it has no review state. */
 const LEDGER_STEPS: Record<string, Step> = {
