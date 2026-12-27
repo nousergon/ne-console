@@ -114,3 +114,10 @@ test("runners' work outside every track comes first, so the board never looks as
   assert.match(first, /Shipru/);
   assert.match(first, /Gen/);
 });
+
+test('a board with no record read says its counts are not known, never that nothing is in progress', () => {
+  const html = page({ ledger: {}, shipru: {}, praxis: {}, gen: {} }, now);
+  assert.match(html, /Not known: no record of work could be read/);
+  assert.doesNotMatch(html, /<b>0<\/b><span>In progress or in review/);
+  assert.doesNotMatch(html, /The the /);
+});

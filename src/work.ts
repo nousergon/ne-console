@@ -19,6 +19,8 @@ const MAX_MS = { ledger: 2 * 3_600_000, praxis: 2 * 3_600_000, runner: 3_600_000
 const DAY_MS = 86_400_000;
 /** Stopped work stays on the board this long: it needs a decision or a new start. */
 const STOPPED_MS = 7 * DAY_MS;
+/** The records the board reads: the ledger, Shipru, Praxis and Gen. */
+const SOURCES = 4;
 /** Waiting shows its count and only the next few. */
 const NEXT = 3;
 /** Time colours stay off until each step has this many measured times. */
@@ -136,7 +138,7 @@ type Source = { work: Work[]; problem?: string; samples?: Record<Timed, number[]
 const ENDED: Step[] = ['landed', 'stopped'];
 
 function ledger(found: Json, now: Date): Source {
-  const read = fresh(found, now, MAX_MS.ledger, "the issue ledger's plan", { rows: 'list' });
+  const read = fresh(found, now, MAX_MS.ledger, "issue ledger's plan", { rows: 'list' });
   if (read.problem) return { work: [], problem: read.problem };
   return {
     work: list(read.value.rows)
@@ -460,21 +462,26 @@ export function page(found: Read, now: Date, who?: Who): string {
   // Stuck is work someone has started that is blocked or far over its usual time; a blocked item not yet started is waiting.
   const stuck = open.filter((one) => one.blocked !== undefined || late(one, now, rules[one.step]) === 'very slow');
   const timed = Object.keys(rules).length > 0;
+  // With no record read, a zero would claim that nothing happened: every count is then not known.
+  const none = problems.length === SOURCES;
+  const count = (value: number): string => (none ? 'not known' : String(value));
   const numbers: Tile[] = [
-    { label: 'Landed, last 24 hours', value: String(landed.length), note: who ?? 'every holder' },
+    { label: 'Landed, last 24 hours', value: count(landed.length), note: who ?? 'every holder' },
     {
       label: 'Usual time from start to landing',
       value: leads.length ? span(quantile(leads, 0.5)) : 'not known',
       note: `middle of ${leads.length} in the last 7 days; plan items have no start time`,
     },
-    { label: 'In progress or in review', value: String(open.length), note: 'now' },
+    { label: 'In progress or in review', value: count(open.length), note: 'now' },
     {
       label: 'Stuck',
-      value: String(stuck.length),
+      value: count(stuck.length),
       note: timed ? 'started, and blocked or red for time' : 'started and blocked; time colours are off',
     },
   ];
-  const said = `${who ? `${who}: ` : ''}${open.length} pieces of work in progress or in review; ${landed.length} landed in the last 24 hours.`;
+  const said = none
+    ? 'Not known: no record of work could be read.'
+    : `${who ? `${who}: ` : ''}${open.length} pieces of work in progress or in review; ${landed.length} landed in the last 24 hours.${problems.length ? ` ${problems.length} of ${SOURCES} records could not be read, so these counts leave out their work.` : ''}`;
   const measured = STEPS.flatMap((step) => {
     const rule = rules[step];
     return rule
