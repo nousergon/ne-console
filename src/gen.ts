@@ -3,9 +3,9 @@
  * is its memory backed up, and how much it costs to run. Reads Gen's own checks, its test record and the model
  * usage table.
  */
-import { ago, checks, dayAge, type Signal, type Tile, type Tone, table, top, worst } from './blocks.ts';
+import { ago, checks, type Signal, type Tile, type Tone, table, top, usageDay, usageEnd, worst } from './blocks.ts';
 import { line } from './chart.ts';
-import { dayBehind, fresh, type Json, json, list, num, text, verdictOf } from './record.ts';
+import { fresh, type Json, json, list, num, text, verdictOf } from './record.ts';
 import { USAGE } from './router.ts';
 import type { S3 } from './s3.ts';
 
@@ -85,6 +85,7 @@ export function page(found: Read, components: string, now: Date, work = ''): str
     const rows = found.usage.filter((row) => row.day === day);
     return {
       day,
+      row: rows[0] ?? {},
       calls: rows.reduce((sum, row) => sum + (num(row.calls) ?? 0), 0),
       spend: rows.reduce((sum, row) => sum + (num(row.spend_usd) ?? 0), 0),
     };
@@ -112,13 +113,13 @@ export function page(found: Read, components: string, now: Date, work = ''): str
     {
       label: 'Calls a day',
       value: last ? String(last.calls) : '–',
-      note: last ? `$${last.spend.toFixed(2)}; figures for ${dayAge(last.day, now)}` : 'no usage recorded',
-      // An old newest day is not a figure for now.
-      tone: last === undefined || dayBehind(last.day, now) ? 'unknown' : 'plain',
+      note: last ? `$${last.spend.toFixed(2)}; figures for ${usageDay(last.row, now).said}` : 'no usage recorded',
+      // A late newest day is not a figure for now.
+      tone: last === undefined || usageDay(last.row, now).late ? 'unknown' : 'plain',
     },
   ];
-  const chart = line('Gen’s model calls by day', [
-    { name: 'Calls', points: perDay.map((row) => [row.day, row.calls]) },
+  const chart = line('Gen’s model calls by day (days end at 7 PM PT)', [
+    { name: 'Calls', points: perDay.map((row) => [usageEnd(row.row), row.calls]) },
   ]);
   const tests = table(
     ['Test', 'Where', 'Passed', 'Seconds', 'Why it failed'],

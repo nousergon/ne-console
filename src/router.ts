@@ -3,7 +3,7 @@
  * routes cannot be used. Reads the daily usage table (the router's own log and Praxis's traces), its daily verdict
  * and the funded-routes check.
  */
-import { dayAge, heading, type Tile, type Tone, table, top, verdict } from './blocks.ts';
+import { heading, type Tile, type Tone, table, top, usageDay, usageEnd, verdict } from './blocks.ts';
 import { line } from './chart.ts';
 import { DAILY_MAX_MS, type Json, json, list, num, object, stale, text, verdictOf } from './record.ts';
 import type { S3 } from './s3.ts';
@@ -118,7 +118,7 @@ export function page(found: Read, components: string, now: Date): string {
     now === undefined || then === undefined || then === 0
       ? 'no week-ago day'
       : `${now >= then ? '+' : ''}${Math.round((100 * (now - then)) / then)}% on a week ago`;
-  const said = `${day ? `Figures for ${dayAge(day, now)}: ${calls ?? '–'} model calls cost ${dollars(num(latest.spend_usd))}; ${unattributedPct === undefined ? '–' : Math.round(unattributedPct)}% belong to no program` : 'No current complete day of model calls'}; ${num(coverage.ok) ?? '–'} of ${num(coverage.owed) ?? '–'} routes can be used${dailyOk ? '' : `; the daily count is behind: ${text(found.daily.summary)}`}.`;
+  const said = `${day ? `Figures for ${usageDay(latest, now).said}: ${calls ?? '–'} model calls cost ${dollars(num(latest.spend_usd))}; ${unattributedPct === undefined ? '–' : Math.round(unattributedPct)}% belong to no program` : 'No current complete day of model calls'}; ${num(coverage.ok) ?? '–'} of ${num(coverage.owed) ?? '–'} routes can be used${dailyOk ? '' : `; the daily count is behind: ${text(found.daily.summary)}`}.`;
   const numbers: Tile[] = [
     {
       label: 'Model calls',
@@ -167,18 +167,18 @@ export function page(found: Read, components: string, now: Date): string {
             : 'good',
     },
   ];
-  const chart = line('Model calls by day', [
-    { name: 'All calls', points: totals.map((row) => [text(row.day), num(row.calls) ?? 0]) },
+  const chart = line('Model calls by day (days end at 7 PM PT)', [
+    { name: 'All calls', points: totals.map((row) => [usageEnd(row), num(row.calls) ?? 0]) },
     {
       name: 'Through the router',
       points: rows
         .filter((row) => row.model === 'ALL' && row.source === 'router' && row.category === 'ALL')
         .sort((a, b) => text(a.day).localeCompare(text(b.day)))
-        .map((row) => [text(row.day), num(row.calls) ?? 0]),
+        .map((row) => [usageEnd(row), num(row.calls) ?? 0]),
     },
   ]);
-  const spend = line('Spend by day, in dollars', [
-    { name: 'Spend', points: totals.map((row) => [text(row.day), num(row.spend_usd) ?? 0]) },
+  const spend = line('Spend by day, in dollars (days end at 7 PM PT)', [
+    { name: 'Spend', points: totals.map((row) => [usageEnd(row), num(row.spend_usd) ?? 0]) },
   ]);
   const byProgram = table(
     ['Program', 'Calls', 'Spend', 'Unpriced calls', 'Slowest 5%'],

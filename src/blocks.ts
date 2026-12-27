@@ -174,12 +174,25 @@ export const plain = (code: string): string => {
   return words && words !== code ? `${words[0]?.toUpperCase()}${words.slice(1)} (${code})` : code;
 };
 
-/** How old a day's figures are, said first so a reader never takes them for today's: "2026-12-22, 2 days ago". */
-export const dayAge = (value: string, now: Date): string => {
-  // "Today" is the reader's day, in Pacific time; both dates are counted as calendar days.
-  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' }).format(now);
-  const days = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${value}T00:00:00Z`)) / 86_400_000);
-  return Number.isNaN(days)
-    ? value
-    : `${value}, ${days <= 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`}`;
+/** A usage day's Pacific date at its end: a day runs 7 PM to 7 PM PT and its row is named by its start, so a reader goes by its end. */
+export const usageEnd = (row: { day_end?: unknown; day?: unknown }): string => {
+  const at = Date.parse(String(row.day_end ?? ''));
+  return Number.isNaN(at) ? String(row.day ?? '') : PT_DATE.format(new Date(at));
 };
+/** Past this, the newest full usage day is late: the next one is due 70 minutes after each day ends. */
+const USAGE_LATE_MS = 26 * 3_600_000;
+/** The newest full usage day, said by its end, with "late" when no newer day arrived on time. */
+export const usageDay = (row: { day_end?: unknown; day?: unknown }, now: Date): { said: string; late: boolean } => {
+  const at = Date.parse(String(row.day_end ?? ''));
+  if (Number.isNaN(at)) return { said: `the day of ${String(row.day ?? '-')}, end not recorded`, late: true };
+  const when = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Los_Angeles',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    timeZoneName: 'short',
+  }).format(new Date(at));
+  const late = now.getTime() - at > USAGE_LATE_MS;
+  return { said: `the day ending ${when}${late ? ' (late)' : ''}`, late };
+};
+const PT_DATE = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' });
