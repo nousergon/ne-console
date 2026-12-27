@@ -106,6 +106,14 @@ export function page(found: Read, components: string, now: Date): string {
     num(coverage.owed) !== undefined &&
     (num(coverage.ok) ?? 0) < (num(coverage.owed) ?? 0);
   const dailyOk = verdictOf(found.daily, now) === 'ok';
+  const todayUtc = now.toISOString().slice(0, 10);
+  const yesterdayUtc = new Date(Date.parse(`${todayUtc}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+  const windowStart = new Date(Date.parse(`${yesterdayUtc}T00:00:00Z`) - 13 * 86_400_000).toISOString().slice(0, 10);
+  const completeDays = new Set(
+    totals
+      .filter((row) => row.state === 'complete' && text(row.day) >= windowStart && text(row.day) <= yesterdayUtc)
+      .map((row) => text(row.day)),
+  ).size;
   // A routes check that says bad is bad, with or without the findings that name the routes.
   const routesBad = verdictOf(found.funded, now) === 'bad';
   const tone: Tone =
@@ -135,6 +143,11 @@ export function page(found: Read, components: string, now: Date): string {
       label: 'Slowest 5% take over',
       value: seconds(num(latest.latency_ms_p95)),
       note: `half take under ${seconds(num(latest.latency_ms_p50))}`,
+    },
+    {
+      label: 'Complete days, last 14',
+      value: usageStale ? '–' : `${completeDays} of 14`,
+      tone: !usageStale && completeDays === 14 ? 'plain' : 'unknown',
     },
     {
       label: 'Calls that belong to no program',

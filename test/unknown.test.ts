@@ -256,6 +256,34 @@ test("a units scan that missed a unit never says no unit failed, even beside the
   assert.doesNotMatch(html, /no unit failed|No unit failed/);
 });
 
+test('router counts a partial day as complete', () => {
+  const days = Array.from({ length: 14 }, (_, at) =>
+    new Date(Date.parse('2026-12-10T00:00:00Z') + at * 86_400_000).toISOString().slice(0, 10),
+  );
+  const rows = days.map((day, at) => ({
+    model: 'ALL',
+    source: 'ALL',
+    category: 'ALL',
+    state: at < 12 ? 'complete' : 'partial',
+    day,
+    calls: 4,
+  }));
+  const html = router(
+    {
+      rows,
+      written: recent,
+      daily: { status: 'ok', ran_at: recent, cadence_minutes: 60, findings: [] },
+      funded: {},
+    },
+    '',
+    now,
+  );
+  const tile =
+    /<div class="tile" style="background:([^"]+)"[^>]*><b>([^<]+)<\/b><span>Complete days, last 14<\/span>/.exec(html);
+  assert.equal(tile?.[2], '12 of 14');
+  assert.equal(tile?.[1], '#fde9c8');
+});
+
 test('calls recorded without a model name never read as a model called unknown', () => {
   const html = router(
     {
