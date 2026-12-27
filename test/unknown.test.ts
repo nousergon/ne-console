@@ -338,3 +338,37 @@ test('calls recorded without a model name never read as a model called unknown',
   assert.match(html, /<td>no model name recorded<\/td>/);
   assert.doesNotMatch(html, /<td>unknown<\/td>/);
 });
+
+test('router never names a usage day by its start anywhere on the page', () => {
+  const html = router(
+    {
+      rows: [
+        {
+          model: 'ALL',
+          source: 'ALL',
+          category: 'ALL',
+          state: 'complete',
+          day: '2026-12-25',
+          day_end: '2026-12-27T03:00:00+00:00',
+          calls: 4,
+        },
+        {
+          model: 'm',
+          source: 'trace',
+          category: 'praxis',
+          state: 'complete',
+          day: '2026-12-25',
+          day_end: '2026-12-27T03:00:00+00:00',
+          calls: 4,
+        },
+      ],
+      written: '2026-12-27T20:50:00Z',
+      daily: { status: 'ok', ran_at: '2026-12-27T20:50:00Z', cadence_minutes: 60, findings: [] },
+      funded: {},
+    },
+    '',
+    new Date('2026-12-27T21:00:00Z'),
+  );
+  assert.equal(html.match(/the day ending Dec 26, 7 PM PST/g)?.length, 3);
+  assert.doesNotMatch(html, /2026-12-25|Dec 25/);
+});
