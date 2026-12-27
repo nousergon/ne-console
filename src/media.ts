@@ -37,6 +37,22 @@ const title = (row: Json): Cell => {
   return href ? { text: name, href } : name;
 };
 
+/** The first sentence of a note: a full stop before a lower-case letter or digit is not an end. */
+const firstSentence = (value: string): string => {
+  for (let at = 0; at < value.length; at++) {
+    const mark = value[at];
+    if (mark !== '.' && mark !== '!' && mark !== '?') continue;
+    const next = value[at + 1];
+    if (next !== undefined && next !== ' ') continue;
+    if (mark === '.') {
+      const after = value.slice(at + 1).trimStart()[0];
+      if (after !== undefined && /[a-z0-9]/.test(after)) continue;
+    }
+    return value.slice(0, at + 1);
+  }
+  return value;
+};
+
 export function page(found: Read, now: Date): string {
   const watched = `<h2>This week's five to watch or listen to</h2>${watching(found.watch, now)}`;
   if (found.index === undefined)
@@ -83,7 +99,7 @@ export function page(found: Read, now: Date): string {
         .map((row) => {
           const link = cell(title(row));
           const by = [text(row.kind), text(row.authors)].filter(Boolean).join(' · ');
-          return `<li>${link}${by ? ` <small>${html(by)}</small>` : ''}<p>${html(text(row.note) || text(row.why))}</p></li>`;
+          return `<li>${link}${by ? ` <small>${html(by)}</small>` : ''}<p>${html(firstSentence(text(row.note) || text(row.why)))}</p></li>`;
         })
         .join('')}</ol>`
     : late

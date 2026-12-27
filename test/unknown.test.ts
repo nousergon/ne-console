@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 import { page as crucible, read as crucibleRead } from '../src/crucible.ts';
 import { serve } from '../src/main.ts';
+import { page as media } from '../src/media.ts';
 import { MENU } from '../src/menu.ts';
 import { page as platform } from '../src/platform.ts';
 import { page as router } from '../src/router.ts';
@@ -254,6 +255,42 @@ test("a units scan that missed a unit never says no unit failed, even beside the
   );
   assert.notEqual(verdictTone(html), GOOD);
   assert.doesNotMatch(html, /no unit failed|No unit failed/);
+});
+
+test('media shows a whole note instead of its first sentence', () => {
+  const html = media(
+    {
+      index: {
+        week: '2026-12-20',
+        generated_at: recent,
+        sources: [{ name: 'a', ok: true }],
+        summary: { still_unread: 0 },
+        current: [
+          {
+            title: 'Three',
+            url: 'https://example.com/three',
+            note: 'First sentence here. Second sentence follows. Third one too.',
+          },
+          {
+            title: 'Abbreviation',
+            url: 'https://example.com/abbreviation',
+            note: 'Teams cut cost, e.g. 2.5% of spend. Next sentence. Last one.',
+          },
+          {
+            title: 'No stop',
+            url: 'https://example.com/none',
+            why: 'A note with no full stop at all',
+          },
+        ],
+      },
+    },
+    now,
+  );
+  assert.match(html, /<p>First sentence here\.<\/p>/);
+  assert.doesNotMatch(html, /Second sentence follows/);
+  assert.match(html, /<p>Teams cut cost, e\.g\. 2\.5% of spend\.<\/p>/);
+  assert.doesNotMatch(html, /Next sentence/);
+  assert.match(html, /<p>A note with no full stop at all<\/p>/);
 });
 
 test('router counts a partial day as complete', () => {
