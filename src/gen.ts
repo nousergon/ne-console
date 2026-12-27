@@ -5,7 +5,7 @@
  */
 import { ago, checks, dayAge, type Signal, type Tile, type Tone, table, top, worst } from './blocks.ts';
 import { line } from './chart.ts';
-import { dayBehind, fresh, type Json, list, num, object, text, verdictOf } from './record.ts';
+import { dayBehind, fresh, type Json, json, list, num, text, verdictOf } from './record.ts';
 import { USAGE } from './router.ts';
 import type { S3 } from './s3.ts';
 
@@ -19,14 +19,6 @@ const PROGRAM = 'gen';
 const TESTS_MAX_MS = 2 * 86_400_000;
 
 export type Read = { checks: { id: string; found: Json }[]; tests: Json; usage: Json[] };
-
-const json = async (s3: S3, key: string): Promise<Json> => {
-  try {
-    return object(JSON.parse(await s3.get(key)));
-  } catch {
-    return {};
-  }
-};
 
 export async function read(s3: S3 | undefined): Promise<Read> {
   if (s3 === undefined) return { checks: [], tests: {}, usage: [] };

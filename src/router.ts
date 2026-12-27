@@ -5,7 +5,7 @@
  */
 import { dayAge, heading, type Tile, type Tone, table, top, verdict } from './blocks.ts';
 import { line } from './chart.ts';
-import { DAILY_MAX_MS, type Json, list, num, object, stale, text, verdictOf } from './record.ts';
+import { DAILY_MAX_MS, type Json, json, list, num, object, stale, text, verdictOf } from './record.ts';
 import type { S3 } from './s3.ts';
 
 export const USAGE = 'ops/checks/llm_usage/table.json';
@@ -16,14 +16,6 @@ export const UNATTRIBUTED_LIMIT_PCT = 10;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 export type Read = { rows: Json[]; written?: string; daily: Json; funded: Json; problem?: string };
-
-const json = async (s3: S3, key: string): Promise<Json> => {
-  try {
-    return object(JSON.parse(await s3.get(key)));
-  } catch {
-    return {};
-  }
-};
 
 export async function read(s3: S3 | undefined): Promise<Read> {
   if (s3 === undefined) return { rows: [], daily: {}, funded: {}, problem: 'No records bucket is set.' };

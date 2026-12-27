@@ -6,21 +6,13 @@ import { type Tile, type Tone, table, top } from './blocks.ts';
 import { line } from './chart.ts';
 import { PLAN, PLAN_MAX_MS } from './plan.ts';
 import { builderState, PRAXIS } from './praxis.ts';
-import { dayBehind, fresh, type Json, list, num, object, text } from './record.ts';
+import { dayBehind, fresh, type Json, json, list, num, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 export const LINES = 'ops/checks/repo-lines/rows.json';
 const REPOS = 5;
 
 export type Read = { plan: Json; praxis: Json; lines: Json[]; problem?: string };
-
-const json = async (s3: S3, key: string): Promise<Json> => {
-  try {
-    return object(JSON.parse(await s3.get(key)));
-  } catch {
-    return {};
-  }
-};
 
 export async function read(s3: S3 | undefined): Promise<Read> {
   if (s3 === undefined) return { plan: {}, praxis: {}, lines: [], problem: 'No records bucket is set.' };

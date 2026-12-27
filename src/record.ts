@@ -23,15 +23,24 @@ export const object = (value: unknown): Json => (typeof value === 'object' && va
 export const list = (value: unknown): Json[] => (Array.isArray(value) ? value.map(object) : []);
 export const num = (value: unknown): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) ? value : undefined;
-const time = (value: unknown): Date | undefined => {
+export const time = (value: unknown): Date | undefined => {
   const parsed = typeof value === 'string' ? new Date(value) : undefined;
   return parsed && !Number.isNaN(parsed.getTime()) ? parsed : undefined;
 };
-const json = (found: PromiseSettledResult<string>): unknown => {
+const settled = (found: PromiseSettledResult<string>): unknown => {
   try {
     return found.status === 'fulfilled' ? JSON.parse(found.value) : undefined;
   } catch {
     return undefined;
+  }
+};
+/** One JSON record from S3: an empty object when there is no store or key, or the file can't be read or isn't JSON. */
+export const json = async (s3: S3 | undefined, key: string | undefined): Promise<Json> => {
+  if (s3 === undefined || !key) return {};
+  try {
+    return object(JSON.parse(await s3.get(key)));
+  } catch {
+    return {};
   }
 };
 
@@ -116,13 +125,13 @@ export const sameRun = (rowsAt: unknown, ranAt: unknown): boolean => {
 export async function record(s3: S3 | undefined, prefix: string | undefined, what: string): Promise<Record_> {
   if (s3 === undefined || !prefix) return { rows: [], unread: 'The page has no record store configured.' };
   const [verdict, listed] = await Promise.allSettled([s3.get(`${prefix}latest.json`), s3.get(`${prefix}rows.json`)]);
-  const table = json(listed) as { rows?: unknown; generated_utc?: unknown } | undefined;
+  const table = settled(listed) as { rows?: unknown; generated_utc?: unknown } | undefined;
   const rows = table?.rows;
   if (!Array.isArray(rows)) return { rows: [], unread: `The ${what} could not be read.` };
   const found: Record_ = {
     rows: rows.filter((row): row is Record<string, unknown> => typeof row === 'object' && row !== null),
   };
-  const head = json(verdict);
+  const head = settled(verdict);
   const fields = typeof head === 'object' && head !== null ? (head as Record<string, unknown>) : {};
   // A verdict from another run says nothing about these rows: they are treated as not judged.
   found.status = sameRun(table?.generated_utc, fields.ran_at) ? text(fields.status) : 'from another run';

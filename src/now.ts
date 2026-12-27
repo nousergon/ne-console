@@ -4,7 +4,7 @@
  * missing, unreadable or late reads Unknown or Not responding, never Idle. Nothing here touches the database.
  */
 import { html } from './page.ts';
-import { clock } from './record.ts';
+import { clock, time } from './record.ts';
 import type { S3 } from './s3.ts';
 
 export type State = 'Working' | 'Stuck' | 'Idle' | 'Not responding' | 'Unknown';
@@ -43,10 +43,6 @@ type Run = {
   at?: unknown;
 };
 const text = (value: unknown): string | undefined => (typeof value === 'string' && value ? value : undefined);
-const time = (value: unknown): Date | undefined => {
-  const parsed = typeof value === 'string' ? new Date(value) : undefined;
-  return parsed && !Number.isNaN(parsed.getTime()) ? parsed : undefined;
-};
 
 async function readAll(s3: S3, keys: string[]): Promise<{ found: { key: string; value: unknown }[]; failed: number }> {
   const found: { key: string; value: unknown }[] = [];

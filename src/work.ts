@@ -5,7 +5,7 @@
  */
 import { cell, heading, type Tile, top } from './blocks.ts';
 import { html } from './page.ts';
-import { fresh, type Json, list, num, object, text } from './record.ts';
+import { fresh, type Json, json, list, num, object, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 /** The issue ledger's tracks and their items, written hourly. */
@@ -63,15 +63,6 @@ export type Work = {
 };
 
 export type Read = { ledger: Json; shipru: Json; praxis: Json; gen: Json };
-
-const json = async (s3: S3, key: string | undefined): Promise<Json> => {
-  if (!key) return {};
-  try {
-    return object(JSON.parse(await s3.get(key)));
-  } catch {
-    return {};
-  }
-};
 
 export async function read(s3: S3 | undefined, shipru: string | undefined): Promise<Read> {
   if (s3 === undefined) return { ledger: {}, shipru: {}, praxis: {}, gen: {} };
