@@ -4,7 +4,7 @@
  */
 import { ago, checks as checkTable, type Tile, type Tone, table, top, worst } from './blocks.ts';
 import { ROWS as FAULTS, CHECK as FAULTS_CHECK, type Faults, block as faultBlock } from './faults.ts';
-import { DAILY_MAX_MS, fresh, type Json, list, num, object, sameRun, stale, text, verdictOf } from './record.ts';
+import { DAILY_MAX_MS, fresh, type Json, json, list, num, object, sameRun, stale, text, verdictOf } from './record.ts';
 import type { S3 } from './s3.ts';
 
 export const UNITS = 'ops/checks/box-units/units.json';
@@ -19,14 +19,6 @@ export type Read = {
   checks: { id: string; found: Json }[];
   faults: Faults;
 };
-
-async function json(s3: S3, key: string): Promise<Json> {
-  try {
-    return object(JSON.parse(await s3.get(key)));
-  } catch {
-    return {};
-  }
-}
 
 export async function read(s3: S3 | undefined): Promise<Read> {
   if (s3 === undefined) return { units: [], checks: [], faults: { rows: {}, check: {} } };

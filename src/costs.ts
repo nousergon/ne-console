@@ -5,7 +5,7 @@
 import { plain, type Signal, type Tile, type Tone, table, top, usd, verdict, worst } from './blocks.ts';
 import { line } from './chart.ts';
 import { html } from './page.ts';
-import { fresh, type Json, list, num, object, text } from './record.ts';
+import { fresh, type Json, json, list, num, object, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 /** The cost ledger's table: one row per line, `total` first. */
@@ -29,14 +29,6 @@ export const LEDGER_MAX_MS = 6 * 3_600_000;
 const MINUTES_MAX_MS = 6 * 3_600_000;
 
 export type Read = { ledger: Json; minutes: Json; minutesCheck?: Json; shadow?: Json; problem?: string };
-
-const json = async (s3: S3, key: string): Promise<Json> => {
-  try {
-    return object(JSON.parse(await s3.get(key)));
-  } catch {
-    return {};
-  }
-};
 
 export async function read(s3: S3 | undefined): Promise<Read> {
   if (s3 === undefined) return { ledger: {}, minutes: {}, problem: 'No records bucket is set.' };

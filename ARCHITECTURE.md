@@ -30,7 +30,7 @@ One row per module. A new module adds its row.
 | `src/platform.ts`  | Platform: failed units, disk, CPU and memory by service, alert delivery and the box's checks                                           |
 | `src/faults.ts`    | Open faults by treatment and age, from the alert catalog load and its verdict; shown on Platform                                       |
 | `src/media.ts`     | Media: the week's five readings and five videos or podcasts                                                                            |
-| `src/record.ts`    | Read one check's record in S3 (verdict and rows), say when it can't be trusted, and read JSON loosely                                  |
+| `src/record.ts`    | Read one check's record in S3 (verdict and rows), read a JSON file or record, say when it can't be trusted, and read JSON loosely      |
 | `src/s3.ts`        | Read S3 with the instance's own credentials: signed list, folder list and get, nothing else                                            |
 | `grafana/`         | Grafana's settings, data source and dashboards over the Postgres console views; no page links to it any more                           |
 | `ne_console/`      | The release wheel: the compiled shell in `shell/` and the `grafana/` folder, no Python code                                            |

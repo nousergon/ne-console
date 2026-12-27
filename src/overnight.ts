@@ -7,7 +7,7 @@ import { type Cell, table } from './blocks.ts';
 import { nextStep } from './faults.ts';
 import { html } from './page.ts';
 import { closes } from './praxis.ts';
-import { clock, type Json, list, object, text } from './record.ts';
+import { clock, type Json, json, list, object, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 export const MERGED = 'ops/checks/issue-ledger/merged.json';
@@ -22,14 +22,7 @@ const SHOWN = 12;
 export type Read = { merged: Json; faults: Json; actions: Json };
 
 export async function read(s3: S3 | undefined): Promise<Read> {
-  const one = async (key: string): Promise<Json> => {
-    try {
-      return s3 ? object(JSON.parse(await s3.get(key))) : {};
-    } catch {
-      return {};
-    }
-  };
-  const [merged, faults, actions] = await Promise.all([one(MERGED), one(FAULTS), one(ACTIONS)]);
+  const [merged, faults, actions] = await Promise.all([json(s3, MERGED), json(s3, FAULTS), json(s3, ACTIONS)]);
   return { merged, faults, actions };
 }
 

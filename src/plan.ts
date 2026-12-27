@@ -4,7 +4,7 @@
  * the ledger's done: closed with proof.
  */
 import { type Cell, day, heading, type Tile, type Tone, table, top, verdict, worst } from './blocks.ts';
-import { fresh, type Json, list, num, object, text } from './record.ts';
+import { fresh, type Json, json, list, num, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 /** The ledger's verdict: whether its books balance. */
@@ -17,14 +17,6 @@ const WEEK_MS = 7 * 86_400_000;
 const NOW_SHOWN = 2;
 
 export type Read = { ledger: Json; plan: Json; problem?: string };
-
-const json = async (s3: S3, key: string): Promise<Json> => {
-  try {
-    return object(JSON.parse(await s3.get(key)));
-  } catch {
-    return {};
-  }
-};
 
 export async function read(s3: S3 | undefined): Promise<Read> {
   if (s3 === undefined) return { ledger: {}, plan: {}, problem: 'No records bucket is set.' };
