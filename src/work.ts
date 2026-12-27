@@ -319,6 +319,14 @@ export function limits(samples: Record<Timed, number[]>): Limits {
 export function gather(found: Read, now: Date): { work: Work[]; problems: string[]; samples: Record<Timed, number[]> } {
   const runners = [gen(found.gen, now), shipru(found.shipru, now), praxis(found.praxis, now)];
   const plan = ledger(found.ledger, now);
+  // The ledger is the one home of which track an issue belongs to; a runner's own track field is used only when it
+  // names one of the plan's tracks, so runner work never makes a row of its own for an issue or a fire.
+  const tracks = new Set(
+    list(object(found.ledger).rows)
+      .filter((row) => row.table === 'track')
+      .map((row) => text(row.track)),
+  );
+  const trackOf = new Map(plan.work.map((one) => [one.key, one.track]));
   const closed = new Map(plan.work.filter((one) => ENDED.includes(one.step)).map((one) => [one.key, one]));
   const held = new Set(runners.flatMap((source) => source.work.map((one) => one.key)));
   // A runner that tried an issue more than once shows only its latest try.
@@ -329,7 +337,8 @@ export function gather(found: Read, now: Date): { work: Work[]; problems: string
     if (!seen || (one.taken ?? one.since ?? 0) >= (seen.taken ?? seen.since ?? 0)) latest.set(id, one);
   }
   // Only a closure known to be later than the runner's last move ends its row; an unknown time ends nothing.
-  const ran = [...latest.values()].map((one): Work => {
+  const ran = [...latest.values()].map((row): Work => {
+    const one = { ...row, track: trackOf.get(row.key) ?? (tracks.has(row.track) ? row.track : '') };
     const end = closed.get(one.key);
     return end?.ended !== undefined && one.since !== undefined && !ENDED.includes(one.step) && end.ended > one.since
       ? work({ ...one, step: end.step, since: end.ended, ended: end.ended, blocked: undefined })
@@ -385,7 +394,7 @@ function card(one: Work, now: Date, limit: Limit | undefined): string {
 }
 
 /** The board: one row per track, one column per step. */
-export function board(all: Work[], titles: Map<string, string>, now: Date, rules: Limits, unknown = false): string {
+export function board(all: Work[], titles: Map<string, Track>, now: Date, rules: Limits, unknown = false): string {
   const shown = all.filter(
     (one) =>
       (one.step !== 'landed' || (one.since !== undefined && now.getTime() - one.since <= DAY_MS)) &&
@@ -393,9 +402,12 @@ export function board(all: Work[], titles: Map<string, string>, now: Date, rules
   );
   if (shown.length === 0)
     return `<p>${unknown ? 'Not known: a record above could not be read, so an empty board proves nothing.' : 'No work on the board.'}</p>`;
-  const name = (track: string): string => (track ? (titles.get(track) ?? track) : 'No track');
-  const tracks = [...new Set(shown.map((one) => one.track))].sort((a, b) =>
-    a === '' ? 1 : b === '' ? -1 : name(a).localeCompare(name(b)),
+  const name = (track: string): string => (track ? (titles.get(track)?.title ?? track) : 'Not in a track');
+  // Work outside every track is what the runners take from the queue, so it comes first; then the tracks in the
+  // owner's order of priority, and a track with no rank after them by name.
+  const place = (track: string): number => (track === '' ? -1 : (titles.get(track)?.rank ?? Number.POSITIVE_INFINITY));
+  const tracks = [...new Set(shown.map((one) => one.track))].sort(
+    (a, b) => place(a) - place(b) || name(a).localeCompare(name(b)),
   );
   const rows = tracks
     .map((track) => {
@@ -415,11 +427,12 @@ export function board(all: Work[], titles: Map<string, string>, now: Date, rules
   return `<div class="board"><table><thead><tr><th>Track</th>${STEPS.map((step) => `<th>${html(COLUMN[step])}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
-const titles = (found: Read): Map<string, string> =>
+type Track = { title: string; rank: number | undefined };
+const titles = (found: Read): Map<string, Track> =>
   new Map(
     list(object(found.ledger).rows)
       .filter((row) => row.table === 'track')
-      .map((row) => [text(row.track), text(row.title) || text(row.track)]),
+      .map((row) => [text(row.track), { title: text(row.title) || text(row.track), rank: num(row.rank) }]),
   );
 
 /** The holder a page view asks for, from its `who` query value; anything else is everyone. */
@@ -489,7 +502,7 @@ export function page(found: Read, now: Date, who?: Who): string {
     '<p class="note">What every runner and person is working on, by track. Read across a row to see where each issue in a track stands; a card moves right as its work moves on.</p>',
     heading('Board'),
     `<p class="note">${html(colours)} Blocked work stays in its column and says why. Waiting shows the next ${NEXT} of each track.</p>`,
-    `<p class="note">Show: ${choices.join(' · ')}. Direct is plan work held by a person or a session, not a runner.</p>`,
+    `<p class="note">Show: ${choices.join(' · ')}. Shipru, Praxis and Gen are the runners; their work outside every track is in the first row. Direct is a plan item that no runner holds: a person or a session works it, or it waits. Tracks follow the priority order.</p>`,
     board(all, titles(found), now, rules, problems.length > 0),
   ].join('');
 }

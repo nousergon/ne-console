@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { gather, limits, MIN_SAMPLES } from '../src/work.ts';
+import { gather, limits, MIN_SAMPLES, page } from '../src/work.ts';
 
 const now = new Date('2026-12-26T20:00:00Z');
 const at = '2026-12-26T19:55:00Z';
@@ -70,4 +70,36 @@ test('a Praxis run that ends in an outcome the page does not map stays on the bo
       ['tracker#6', 'stopped'],
     ],
   );
+});
+
+test("runners' work outside every track comes first, so the board never looks as if only plan items are worked on", () => {
+  const html = page(
+    {
+      ledger: {
+        generated_utc: at,
+        rows: [
+          { table: 'track', track: 'plans#2', title: 'Second', rank: 2 },
+          { table: 'track', track: 'plans#1', title: 'First', rank: 1 },
+          { table: 'item', item: 'a#1', state: 'in progress', moved_at: at, track: 'plans#2' },
+          { table: 'item', item: 'a#2', state: 'in progress', moved_at: at, track: 'plans#1' },
+        ],
+      },
+      shipru: {
+        generated_utc: at,
+        rows: [{ table: 'issue', item: 'o/tracker#5:o/b', stage: 'drafting', taken: at }],
+      },
+      praxis: {},
+      gen: {
+        generated_utc: at,
+        rows: [{ table: 'lead_run', fire: 'f1', track: 'o/b#9', step: 'working', since: at }],
+      },
+    },
+    now,
+  );
+  const rows = [...html.matchAll(/<tr><td>([^<]*)<\/td>/g)].map((found) => found[1]);
+  // A runner's own track field that names no plan track (here an issue) makes no row of its own.
+  assert.deepEqual(rows, ['Not in a track', 'First', 'Second']);
+  const first = html.slice(html.indexOf('Not in a track'), html.indexOf('<td>First'));
+  assert.match(first, /Shipru/);
+  assert.match(first, /Gen/);
 });
