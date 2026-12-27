@@ -23,8 +23,8 @@ test("Shipru's latest try counts once on its UTC landed day, and already_done ne
     generated_utc: recent,
     cadence_minutes: 30,
     rows: [
-      { table: 'issue', item: 'a#1', stage: 'stopped', taken: '2027-01-07T08:00:00Z', ended: '2027-01-07T09:00:00Z' },
       { table: 'issue', item: 'a#1', stage: 'landed', taken: '2027-01-08T08:00:00Z', ended: '2027-01-08T10:00:00Z' },
+      { table: 'issue', item: 'a#1', stage: 'landed', taken: '2027-01-07T08:00:00Z', ended: '2027-01-07T09:00:00Z' },
       {
         table: 'issue',
         item: 'a#2',
@@ -55,4 +55,63 @@ test('a stale Shipru record makes the tile say Shipru is not known, never Praxis
   const shown = tile(page({ plan, praxis, shipru, lines: [] }, now));
   assert.equal(shown.value, '–');
   assert.match(shown.note, /Shipru is not known/);
+});
+
+test('a finished Praxis day without a count leaves the combined total unknown', () => {
+  const incomplete = { ...praxis, rows: [{ table: 'day', day: '2027-01-08' }] };
+  const shipru = { generated_utc: recent, rows: [{ table: 'issue', stage: 'landed', ended: recent }] };
+  const html = page({ plan, praxis: incomplete, shipru, lines: [] }, now);
+  assert.equal(tile(html).value, '–');
+  assert.match(tile(html).note, /Praxis is not known/);
+  assert.doesNotMatch(html, /Praxis: 2027-01-08 0/);
+});
+
+test('landings without item or taken stay distinct and appear on their UTC end dates', () => {
+  const shipru = {
+    generated_utc: recent,
+    rows: [
+      { table: 'issue', stage: 'landed', ended: '2027-01-10T01:00:00+02:00' },
+      { table: 'issue', stage: 'landed', ended: recent },
+    ],
+  };
+  const html = page({ plan, praxis, shipru, lines: [] }, now);
+  assert.equal(tile(html).value, '3');
+  assert.match(html, /Shipru: 2027-01-09 1, 2027-01-10 1/);
+});
+
+test('future endings cannot raise the total or extend the chart', () => {
+  const shipru = {
+    generated_utc: recent,
+    rows: ['2027-01-10T19:00:00Z', '2027-01-11T00:00:00Z'].map((ended, index) => ({
+      table: 'issue',
+      item: String(index),
+      stage: 'landed',
+      taken: recent,
+      ended,
+    })),
+  };
+  const html = page({ plan, praxis, shipru, lines: [] }, now);
+  assert.equal(tile(html).value, '1');
+  assert.doesNotMatch(html, /2027-01-11/);
+});
+
+test('gaps in Praxis days do not move either seven-day window', () => {
+  const sparse = {
+    ...praxis,
+    rows: [
+      { table: 'day', day: '2026-12-27', landed: 20 },
+      { table: 'day', day: '2027-01-01', landed: 5 },
+      ...praxis.rows,
+    ],
+  };
+  const shipru = {
+    generated_utc: recent,
+    rows: [
+      { table: 'issue', stage: 'landed', ended: '2027-01-03T23:59:59Z' },
+      { table: 'issue', stage: 'landed', ended: '2027-01-04T00:00:00Z' },
+    ],
+  };
+  const shown = tile(page({ plan, praxis: sparse, shipru, lines: [] }, now));
+  assert.equal(shown.value, '2');
+  assert.match(shown.note, /-4 on the 7 days before/);
 });

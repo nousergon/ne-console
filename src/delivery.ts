@@ -6,7 +6,7 @@
 import { type Tile, type Tone, table, top } from './blocks.ts';
 import { line } from './chart.ts';
 import { PLAN, PLAN_MAX_MS } from './plan.ts';
-import { builderState, PRAXIS, PRAXIS_MAX_MS } from './praxis.ts';
+import { builderState, PRAXIS_MAX_MS } from './praxis.ts';
 import { dayBehind, fresh, type Json, list, num, object, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
@@ -23,10 +23,10 @@ const json = async (s3: S3, key: string): Promise<Json> => {
   }
 };
 
-export async function read(s3: S3 | undefined): Promise<Read> {
-  if (s3 === undefined) return { plan: {}, praxis: {}, lines: [], problem: 'No records bucket is set.' };
-  const [plan, praxis, lines] = await Promise.all([json(s3, PLAN), json(s3, PRAXIS), json(s3, LINES)]);
-  return { plan, praxis, lines: list(lines.rows) };
+export async function read(s3: S3 | undefined): Promise<Pick<Read, 'plan' | 'lines' | 'problem'>> {
+  if (s3 === undefined) return { plan: {}, lines: [], problem: 'No records bucket is set.' };
+  const [plan, lines] = await Promise.all([json(s3, PLAN), json(s3, LINES)]);
+  return { plan, lines: list(lines.rows) };
 }
 
 const at = (value: unknown): number | undefined => {
@@ -34,6 +34,48 @@ const at = (value: unknown): number | undefined => {
   return Number.isNaN(moment) ? undefined : moment;
 };
 const utcDay = (moment: number): string => new Date(moment).toISOString().slice(0, 10);
+
+const DAY_MS = 86_400_000;
+
+function shipruDays(record: Json, now: number) {
+  const latest = new Map<string | Json, Json>();
+  let firstTaken = Infinity;
+  let firstEnded = Infinity;
+  let last = -Infinity;
+  for (const row of list(record.rows)) {
+    if (row.table !== 'issue') continue;
+    const taken = at(row.taken);
+    const ended = at(row.ended);
+    if (taken !== undefined && taken > now) continue;
+    if (taken !== undefined) {
+      firstTaken = Math.min(firstTaken, taken);
+      last = Math.max(last, taken);
+    }
+    if (ended !== undefined && ended <= now) {
+      firstEnded = Math.min(firstEnded, ended);
+      last = Math.max(last, ended);
+    }
+    // Without an item there is no way to join this try to another one.
+    const key = text(row.item) || row;
+    const seen = latest.get(key);
+    if (!seen || (taken ?? 0) >= (at(seen.taken) ?? 0)) latest.set(key, row);
+  }
+  const counts = new Map<string, number>();
+  for (const row of latest.values()) {
+    const ended = at(row.ended);
+    if (row.stage !== 'landed' || ended === undefined || ended > now) continue;
+    const day = utcDay(ended);
+    counts.set(day, (counts.get(day) ?? 0) + 1);
+  }
+  // Only draw zeros within the record's coverage. Older rows may have only an end time.
+  const points: [string, number][] = [];
+  const first = firstTaken === Infinity ? firstEnded : firstTaken;
+  for (let day = Math.floor(first / DAY_MS) * DAY_MS; day <= last; day += DAY_MS) {
+    const date = utcDay(day);
+    points.push([date, counts.get(date) ?? 0]);
+  }
+  return { counts, points };
+}
 
 /** Half of finished items should pass review on the first try; below that, review is doing the building. */
 const FIRST_TRY_TARGET_PCT = 50;
@@ -44,53 +86,37 @@ export function page(found: Read, now: Date): string {
   const plan = fresh(found.plan, now, PLAN_MAX_MS, 'plan', { rows: 'list' });
   // Praxis's days as Praxis judges them (one home): finished, current days only, none when they are old or unknown.
   const state = builderState({ praxis: found.praxis, shipru: found.shipru ?? {} }, now);
-  const praxisProblem = state.days.length ? undefined : (state.why ?? 'Praxis has no finished day');
-  const praxisKnown = state.days.length > 0;
-  // Shipru's record, judged by the same rule as its page and Home: an old record's landed items are not counted.
-  const shipruRead = fresh(found.shipru ?? {}, now, PRAXIS_MAX_MS, 'Shipru record', { rows: 'list' });
-  const shipruKnown = shipruRead.problem === undefined;
-  let shipruPoints: [string, number][] = [];
-  let shipruWeek = 0;
-  let shipruBefore = 0;
-  if (shipruKnown) {
-    const issues = list(shipruRead.value.rows).filter((row) => row.table === 'issue');
-    // One row per issue, its latest try: an issue tried three times is one issue, and lands once.
-    const latest = new Map<string, Json>();
-    for (const row of issues) {
-      const seen = latest.get(text(row.item));
-      if (!seen || (at(row.taken) ?? 0) >= (at(seen.taken) ?? 0)) latest.set(text(row.item), row);
+  const days = state.days;
+  const shipruRead = fresh(found.shipru, now, PRAXIS_MAX_MS, 'Shipru record', { rows: 'list' });
+  const shipru = shipruDays(shipruRead.value, now.getTime());
+  const praxis = days.map((row): [string, number | undefined] => [text(row.day), num(row.landed)]);
+  const start = utcDay(now.getTime() - 6 * DAY_MS);
+  const before = utcDay(now.getTime() - 13 * DAY_MS);
+  function week(rows: Iterable<[string, number | undefined]>, from: string, until: string) {
+    let total = 0;
+    for (const [day, count] of rows) {
+      if (day < from || day >= until) continue;
+      if (count === undefined) return undefined;
+      total += count;
     }
-    const counts = new Map<string, number>();
-    for (const row of latest.values()) {
-      if (text(row.stage) !== 'landed') continue;
-      const ended = at(row.ended);
-      if (ended === undefined) continue;
-      const day = utcDay(ended);
-      counts.set(day, (counts.get(day) ?? 0) + 1);
-    }
-    const taken = issues.map((row) => at(row.taken)).filter((moment): moment is number => moment !== undefined);
-    const moments = issues
-      .flatMap((row) => [at(row.taken), at(row.ended)])
-      .filter((moment): moment is number => moment !== undefined);
-    const first = taken.length ? Math.min(...taken) : undefined;
-    const last = moments.length ? Math.max(...moments) : undefined;
-    if (first !== undefined && last !== undefined) {
-      // Days before Shipru's earliest try are not drawn as zero: its record does not cover them.
-      const end = Date.parse(`${utcDay(last)}T00:00:00Z`);
-      const shipruDays: string[] = [];
-      for (let day = Date.parse(`${utcDay(first)}T00:00:00Z`); day <= end; day += 86_400_000)
-        shipruDays.push(utcDay(day));
-      shipruPoints = shipruDays.map((day) => [day, counts.get(day) ?? 0]);
-    }
-    const today = Date.parse(`${utcDay(now.getTime())}T00:00:00Z`);
-    const weekStart = utcDay(today - 6 * 86_400_000);
-    const beforeStart = utcDay(today - 13 * 86_400_000);
-    const beforeEnd = utcDay(today - 7 * 86_400_000);
-    for (const [day, landed] of counts) {
-      if (day >= weekStart && day <= utcDay(today)) shipruWeek += landed;
-      if (day >= beforeStart && day <= beforeEnd) shipruBefore += landed;
-    }
+    return total;
   }
+  const tomorrow = utcDay(now.getTime() + DAY_MS);
+  const landedWeek = state.landed === undefined ? undefined : week(praxis, start, tomorrow);
+  const landedBefore = week(praxis, before, start);
+  const shipruWeek = week(shipru.counts, start, tomorrow) ?? 0;
+  const shipruBefore = week(shipru.counts, before, start) ?? 0;
+  const praxisKnown = landedWeek !== undefined;
+  const praxisProblem = praxisKnown
+    ? undefined
+    : state.landed === undefined
+      ? state.why
+      : 'A Praxis day lacks a landed count';
+  const shipruKnown = shipruRead.problem === undefined;
+  const bothKnown = praxisKnown && shipruKnown;
+  const landedTotal = bothKnown ? landedWeek + shipruWeek : undefined;
+  const beforeTotal = bothKnown && landedBefore !== undefined ? landedBefore + shipruBefore : undefined;
+  const firstTry = num(days.at(-1)?.last20_first_attempt_pct);
   // The open tracks' own counts, as the ledger writes them; a track without them leaves the total not known.
   const tracks = list(plan.value.rows).filter((row) => row.table === 'track' && text(row.state) === 'open');
   const sum = (field: string): number | undefined =>
@@ -101,13 +127,6 @@ export function page(found: Read, now: Date): string {
   const opened = sum('opened_7d');
   const closed = sum('closed_7d');
   const net = opened !== undefined && closed !== undefined ? opened - closed : undefined;
-  const days = state.days;
-  const landedWeek = days.slice(-7).reduce((sum, row) => sum + (num(row.landed) ?? 0), 0);
-  const landedBefore = days.slice(-14, -7).reduce((sum, row) => sum + (num(row.landed) ?? 0), 0);
-  const firstTry = num(days.at(-1)?.last20_first_attempt_pct);
-  const bothKnown = praxisKnown && shipruKnown;
-  const landedTotal = bothKnown ? landedWeek + shipruWeek : undefined;
-  const beforeTotal = bothKnown ? landedBefore + shipruBefore : undefined;
   // A day's scan may skip repositories, so each repository counts at its last known size; a day is drawn once most
   // of today's repositories had been counted at least once.
   const scanDays = [...new Set(found.lines.map((row) => text(row.day)))].sort();
@@ -151,8 +170,10 @@ export function page(found: Read, now: Date): string {
     praxisKnown ? '' : `Praxis is not known: ${praxisProblem ?? 'the Praxis record is not current'}`,
     shipruKnown ? '' : `Shipru is not known: ${shipruRead.problem ?? 'the Shipru record is not current'}`,
   ].filter(Boolean);
+  const change =
+    landedTotal === undefined || beforeTotal === undefined ? 'change not known' : signed(landedTotal - beforeTotal);
   const landedNote = bothKnown
-    ? `${signed((landedTotal ?? 0) - (beforeTotal ?? 0))} on the 7 days before; Praxis ${landedWeek}, Shipru ${shipruWeek}`
+    ? `${change} on the 7 days before; Praxis ${landedWeek}, Shipru ${shipruWeek}`
     : `${unknownBuilders.join('; ')}${praxisKnown ? `; Praxis ${landedWeek} in the last 7 days` : ''}${shipruKnown ? `; Shipru ${shipruWeek} in the last 7 days` : ''}`;
   const numbers: Tile[] = [
     {
@@ -184,8 +205,8 @@ export function page(found: Read, now: Date): string {
     },
   ];
   const landed = line('Items landed by day', [
-    { name: 'Praxis', points: days.map((row) => [text(row.day), num(row.landed) ?? 0]) },
-    { name: 'Shipru', points: shipruPoints },
+    { name: 'Praxis', points: praxis.filter((point): point is [string, number] => point[1] !== undefined) },
+    { name: 'Shipru', points: shipru.points },
   ]);
   const lines = line('Lines of code across all repositories', [{ name: 'Code', points: codeDays }], '', [], false);
   const repos = table(
