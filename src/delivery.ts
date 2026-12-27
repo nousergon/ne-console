@@ -41,20 +41,13 @@ function shipruDays(record: Json, now: number) {
   const latest = new Map<string | Json, Json>();
   let firstTaken = Infinity;
   let firstEnded = Infinity;
-  let last = -Infinity;
   for (const row of list(record.rows)) {
     if (row.table !== 'issue') continue;
     const taken = at(row.taken);
     const ended = at(row.ended);
     if (taken !== undefined && taken > now) continue;
-    if (taken !== undefined) {
-      firstTaken = Math.min(firstTaken, taken);
-      last = Math.max(last, taken);
-    }
-    if (ended !== undefined && ended <= now) {
-      firstEnded = Math.min(firstEnded, ended);
-      last = Math.max(last, ended);
-    }
+    if (taken !== undefined) firstTaken = Math.min(firstTaken, taken);
+    if (ended !== undefined && ended <= now) firstEnded = Math.min(firstEnded, ended);
     // Without an item there is no way to join this try to another one.
     const key = text(row.item) || row;
     const seen = latest.get(key);
@@ -67,10 +60,11 @@ function shipruDays(record: Json, now: number) {
     const day = utcDay(ended);
     counts.set(day, (counts.get(day) ?? 0) + 1);
   }
-  // Only draw zeros within the record's coverage. Older rows may have only an end time.
+  // Only draw zeros within the record's coverage; a current record runs through today, even on quiet days.
   const points: [string, number][] = [];
   const first = firstTaken === Infinity ? firstEnded : firstTaken;
-  for (let day = Math.floor(first / DAY_MS) * DAY_MS; day <= last; day += DAY_MS) {
+  const end = Math.floor(now / DAY_MS) * DAY_MS;
+  for (let day = Math.floor(first / DAY_MS) * DAY_MS; day <= end; day += DAY_MS) {
     const date = utcDay(day);
     points.push([date, counts.get(date) ?? 0]);
   }
@@ -102,8 +96,13 @@ export function page(found: Read, now: Date): string {
     return total;
   }
   const tomorrow = utcDay(now.getTime() + DAY_MS);
-  const landedWeek = state.landed === undefined ? undefined : week(praxis, start, tomorrow);
-  const landedBefore = week(praxis, before, start);
+  // Praxis only has finished days, one or two dates behind today: anchor its two windows at its newest finished day.
+  const praxisEnd = Date.parse(`${text(days.at(-1)?.day)}T00:00:00Z`);
+  const praxisFrom = Number.isNaN(praxisEnd) ? start : utcDay(praxisEnd - 6 * DAY_MS);
+  const praxisUntil = Number.isNaN(praxisEnd) ? tomorrow : utcDay(praxisEnd + DAY_MS);
+  const praxisBefore = Number.isNaN(praxisEnd) ? before : utcDay(praxisEnd - 13 * DAY_MS);
+  const landedWeek = state.landed === undefined ? undefined : week(praxis, praxisFrom, praxisUntil);
+  const landedBefore = state.landed === undefined ? undefined : week(praxis, praxisBefore, praxisFrom);
   const shipruWeek = week(shipru.counts, start, tomorrow) ?? 0;
   const shipruBefore = week(shipru.counts, before, start) ?? 0;
   const praxisKnown = landedWeek !== undefined;

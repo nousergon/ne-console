@@ -95,7 +95,38 @@ test('future endings cannot raise the total or extend the chart', () => {
   assert.doesNotMatch(html, /2027-01-11/);
 });
 
-test('gaps in Praxis days do not move either seven-day window', () => {
+test('a Praxis record one or two days behind still counts its last seven finished days', () => {
+  const rows = Array.from({ length: 14 }, (_, index) => ({
+    table: 'day',
+    day: new Date(Date.UTC(2026, 11, 26 + index)).toISOString().slice(0, 10),
+    landed: 10,
+  }));
+  const shipru = { generated_utc: recent, cadence_minutes: 30, rows: [] };
+  const shown = tile(page({ plan, praxis: { ...praxis, rows }, shipru, lines: [] }, now));
+  assert.equal(shown.value, '70');
+  assert.match(shown.note, /^0 on the 7 days before; Praxis 70, Shipru 0/);
+});
+
+test('the Shipru chart runs through today on quiet days, with no zero days before its first try', () => {
+  const shipru = {
+    generated_utc: recent,
+    rows: [
+      {
+        table: 'issue',
+        item: 'a#1',
+        stage: 'landed',
+        taken: '2027-01-01T08:00:00Z',
+        ended: '2027-01-02T10:00:00Z',
+      },
+    ],
+  };
+  const html = page({ plan, praxis, shipru, lines: [] }, now);
+  assert.match(html, /<div class="legend">.*Shipru 0<\/span>/);
+  assert.match(html, />2027-01-10<\/text>/);
+  assert.doesNotMatch(html, />2026-12-31<\/text>/);
+});
+
+test('gaps in Praxis days do not stretch its seven-day window', () => {
   const sparse = {
     ...praxis,
     rows: [
@@ -113,5 +144,5 @@ test('gaps in Praxis days do not move either seven-day window', () => {
   };
   const shown = tile(page({ plan, praxis: sparse, shipru, lines: [] }, now));
   assert.equal(shown.value, '2');
-  assert.match(shown.note, /-4 on the 7 days before/);
+  assert.match(shown.note, /-24 on the 7 days before/);
 });
