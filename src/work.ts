@@ -5,7 +5,7 @@
  */
 import { cell, heading, type Tile, top } from './blocks.ts';
 import { html } from './page.ts';
-import { fresh, type Json, json, list, num, object, text } from './record.ts';
+import { fresh, type Json, json, list, num, object, standing, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 /** The issue ledger's tracks and their items, written hourly. */
@@ -143,6 +143,7 @@ function ledger(found: Json, now: Date): Source {
   return {
     work: list(read.value.rows)
       .filter((row) => row.table === 'item')
+      .map(standing)
       .flatMap((row): Work[] => {
         const step = LEDGER_STEPS[text(row.state)];
         if (!step) return [];
@@ -158,7 +159,11 @@ function ledger(found: Json, now: Date): Source {
             step,
             since: at(row.moved_at),
             ended: ENDED.includes(step) ? at(row.moved_at) : undefined,
-            blocked: text(row.waits_for) ? `waits for ${text(row.waits_for)}` : undefined,
+            blocked: row.blocker
+              ? text(row.waits_for)
+              : text(row.waits_for)
+                ? `waits for ${text(row.waits_for)}`
+                : undefined,
             order: num(row.order),
           }),
         ];

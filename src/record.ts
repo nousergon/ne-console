@@ -171,3 +171,29 @@ export function head(found: Record_, now: Date, what: string): string {
     ? `<p class="problem">${html(wrong)}</p>`
     : `<p class="as-of">Checked ${html(clock(found.ranAt))}, read ${html(clock(now))}</p>`;
 }
+
+/**
+ * A plan item as it stands once GitHub's blockers are read: the issue ledger lists each item's `blocked_by` with each
+ * blocker's live state. An open blocker makes an item that is not being worked on wait for it; when every blocker has
+ * closed, an item that waited (for anything but proof of its own close) is ready again, so it no longer reads as
+ * waiting. Done and dropped items are left as they are.
+ */
+export function standing(row: Json): Json {
+  const blockers = list(row.blocked_by);
+  const state = text(row.state);
+  if (blockers.length === 0 || state === 'done' || state === 'dropped') return row;
+  const open = blockers.filter((one) => one.open === true);
+  if (open.length) {
+    const named = open.map((one) => `${text(one.item)} (open)`).join(', ');
+    return {
+      ...row,
+      state: state === 'in progress' ? state : 'waiting',
+      waits_for: `blocked by ${named}`,
+      blocker: open[0],
+    };
+  }
+  if (state === 'waiting' && !text(row.waits_for).startsWith('proof')) {
+    return { ...row, state: 'not started', waits_for: null, cleared: blockers.map((one) => text(one.item)).join(', ') };
+  }
+  return row;
+}

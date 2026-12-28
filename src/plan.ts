@@ -5,7 +5,7 @@
  */
 import { type Cell, day, heading, type Tile, type Tone, table, top, verdict, worst } from './blocks.ts';
 import { html } from './page.ts';
-import { fresh, type Json, json, list, num, text } from './record.ts';
+import { fresh, type Json, json, list, num, standing, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 /** The ledger's verdict: whether its books balance. */
@@ -136,7 +136,8 @@ export function page(found: Read, now: Date): string {
   // An old or partial record is not used: the plan reads as not known, with the reason shown.
   const ledger = fresh(found.ledger, now, PLAN_MAX_MS, 'issue ledger', { status: 'string' });
   const plan = fresh(found.plan, now, PLAN_MAX_MS, 'plan record', { rows: 'list' });
-  const rows = list(plan.value.rows);
+  // Each item as it stands once its GitHub blockers are read.
+  const rows = list(plan.value.rows).map((row) => (row.table === 'item' ? standing(row) : row));
   const open = tracks(rows, now);
   const balances = ledger.problem === undefined && text(ledger.value.status) === 'ok';
   const unbalanced =
@@ -254,7 +255,9 @@ export function page(found: Read, now: Date): string {
     ...waiting.map((row) => ({
       cells: [
         link(row, named(row)),
-        `waits for ${text(row.waits_for) || 'something not named'}`,
+        row.blocker
+          ? link(row.blocker as Json, text(row.waits_for))
+          : `waits for ${text(row.waits_for) || 'something not named'}`,
         text(row.owner) || '–',
         text(row.until) || '–',
       ] as Cell[],
