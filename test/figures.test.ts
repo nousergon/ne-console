@@ -1,0 +1,91 @@
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { test } from 'node:test';
+
+/** One tile's label as the source writes it: fixed text, or a template's fixed head and tail. */
+type Label = { head: string; tail: string; exact: boolean };
+type Entry = {
+  page: string;
+  label?: string;
+  label_prefix?: string;
+  label_suffix?: string;
+  unit: string;
+  check: string;
+  why?: string;
+  sources?: Record<string, string>;
+  sql?: string;
+};
+
+/** The page each module's tiles show on, where it is not the module's own name. */
+const PAGE: Record<string, string> = { usage: 'home' };
+/** A tile is an object whose `label` is followed by its `value`; its label must be literal text or a template. */
+const TILE = /label:\s*((?:'[^']*'|"[^"]*"|`[^`]*`|[^,'"`\n])+?),\s*value:/g;
+const LITERAL = /'([^']*)'|"([^"]*)"|`([^`]*)`/g;
+
+function tiles(): { page: string; labels: Label[]; at: string }[] {
+  const found: { page: string; labels: Label[]; at: string }[] = [];
+  for (const file of readdirSync('src').filter((name) => name.endsWith('.ts'))) {
+    const module = file.slice(0, -3);
+    const source = readFileSync(`src/${file}`, 'utf8');
+    for (const match of source.matchAll(TILE)) {
+      const labels = [...(match[1] ?? '').matchAll(LITERAL)].map((one): Label => {
+        if (one[3] === undefined) return { head: one[1] ?? one[2] ?? '', tail: '', exact: true };
+        const parts = one[3].split(/\$\{[^}]*\}/);
+        return parts.length === 1
+          ? { head: one[3], tail: '', exact: true }
+          : { head: parts[0] ?? '', tail: parts.at(-1) ?? '', exact: false };
+      });
+      found.push({ page: PAGE[module] ?? module, labels, at: `src/${file}: ${match[1]}` });
+    }
+  }
+  return found;
+}
+
+const matches = (entry: Entry, label: Label): boolean =>
+  entry.label !== undefined
+    ? label.exact && label.head === entry.label
+    : entry.label_prefix !== undefined
+      ? label.head.startsWith(entry.label_prefix)
+      : entry.label_suffix !== undefined && !label.exact && label.tail.endsWith(entry.label_suffix);
+
+const entries = (): Entry[] => JSON.parse(readFileSync('ne_console/figures.json', 'utf8')).figures;
+
+test('a tile with no stated source of truth in figures.json fails, so a new tile cannot ship unchecked', () => {
+  const all = entries();
+  const missing = tiles().flatMap((tile) =>
+    tile.labels.length === 0
+      ? [`${tile.at}: its label is not literal text, so no entry can name it`]
+      : tile.labels
+          .filter((label) => !all.some((entry) => entry.page === tile.page && matches(entry, label)))
+          .map((label) => `${tile.page}: "${label.head}${label.exact ? '' : '…'}${label.tail}" has no entry`),
+  );
+  assert.deepEqual(missing, []);
+});
+
+test('an entry that names no tile, or a prefix that names two tiles on its page, fails', () => {
+  const all = tiles();
+  const wrong = entries().flatMap((entry) => {
+    const named = all.filter((tile) => tile.page === entry.page && tile.labels.some((label) => matches(entry, label)));
+    const name = entry.label ?? entry.label_prefix ?? entry.label_suffix;
+    return named.length === 0
+      ? [`${entry.page}: "${name}" names no tile`]
+      : named.length > 1 && entry.label === undefined
+        ? [`${entry.page}: "${name}" names ${named.length} tiles`]
+        : [];
+  });
+  assert.deepEqual(wrong, []);
+});
+
+test('a scripted figure gives one query that reads every source it names, and a judged one says why', () => {
+  const wrong = entries().flatMap((entry) => {
+    const name = `${entry.page}: ${entry.label ?? entry.label_prefix ?? entry.label_suffix}`;
+    if (!['usd', 'pct', 'count', 'fraction', 'text'].includes(entry.unit)) return [`${name}: unit ${entry.unit}`];
+    if (entry.check === 'judged') return entry.why ? [] : [`${name}: judged with no why`];
+    if (entry.check !== 'script') return [`${name}: check ${entry.check}`];
+    if (!entry.sql || !entry.sources || Object.keys(entry.sources).length === 0) return [`${name}: no sql or sources`];
+    return Object.keys(entry.sources)
+      .filter((source) => !new RegExp(`\\b${source}(_doc)?\\b`).test(entry.sql ?? ''))
+      .map((source) => `${name}: source ${source} is never read`);
+  });
+  assert.deepEqual(wrong, []);
+});

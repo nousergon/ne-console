@@ -1,0 +1,603 @@
+{
+  "about": "Each console tile's source of truth, for the daily check of the console's figures. A script entry's sql reads each source as <name>(j), one row per element of its rows, and <name>_doc(j), the whole document; copy is the hourly console copy. ne-console's figures test fails when a tile has no entry.",
+  "figures": [
+    {
+      "page": "home",
+      "label": "Last trading day",
+      "unit": "text",
+      "check": "judged",
+      "why": "the trading records and the broker's fills need a judgement of which session counts"
+    },
+    {
+      "page": "home",
+      "label": "Spent this month, of the budget",
+      "unit": "pct",
+      "check": "script",
+      "sources": {
+        "ledger": "ops/checks/cost_ledger/table.json"
+      },
+      "sql": "select 100.0*json_extract(j,'$.mtd_usd')/json_extract(j,'$.budget_usd') from ledger where json_extract(j,'$.line_id')='total'"
+    },
+    {
+      "page": "home",
+      "label_prefix": "Landed since ",
+      "unit": "count",
+      "check": "judged",
+      "why": "counted from 7 PM Pacific the evening before, across Shipru and Praxis records; the window needs the page's clock"
+    },
+    {
+      "page": "home",
+      "label": "Faults needing someone",
+      "unit": "count",
+      "check": "script",
+      "sources": {
+        "metrics": "ops/checks/console-metrics/rows.json"
+      },
+      "sql": "select count(distinct coalesce(json_extract(j,'$.check_id'),json_extract(j,'$.component_id'))) from metrics where json_extract(j,'$.lifecycle')='in-service' and json_extract(j,'$.state') in ('attention','error')"
+    },
+    {
+      "page": "home",
+      "label": "Weekly model limits used",
+      "unit": "text",
+      "check": "script",
+      "sources": {
+        "claude": "ops/checks/claude-plan/current.json",
+        "codex": "ops/checks/codex-plan/current.json"
+      },
+      "sql": "select 'Claude '||cast(round(json_extract(claude_doc.j,'$.weekly.used_percent')) as integer)||'%, Codex '||cast(round(json_extract(codex_doc.j,'$.weekly.used_percent')) as integer)||'%' from claude_doc, codex_doc"
+    },
+    {
+      "page": "costs",
+      "label": "Spent this month",
+      "unit": "usd",
+      "check": "script",
+      "sources": {
+        "ledger": "ops/checks/cost_ledger/table.json"
+      },
+      "sql": "select json_extract(j,'$.mtd_usd') from ledger where json_extract(j,'$.line_id')='total'"
+    },
+    {
+      "page": "costs",
+      "label": "Month heading for",
+      "unit": "usd",
+      "check": "script",
+      "sources": {
+        "ledger": "ops/checks/cost_ledger/table.json"
+      },
+      "sql": "select json_extract(j,'$.forecast_usd') from ledger where json_extract(j,'$.line_id')='total'"
+    },
+    {
+      "page": "costs",
+      "label": "Lines over or going over",
+      "unit": "count",
+      "check": "script",
+      "sources": {
+        "ledger": "ops/checks/cost_ledger/table.json"
+      },
+      "sql": "select count(*) from ledger where json_extract(j,'$.line_id')<>'total' and json_extract(j,'$.verdict') in ('Over budget now','Going over')"
+    },
+    {
+      "page": "costs",
+      "label": "Paid GitHub Actions minutes today, whole organisation",
+      "unit": "text",
+      "check": "script",
+      "sources": {
+        "minutes": "ops/checks/actions-workflows/today.json"
+      },
+      "sql": "select case when json_extract(j,'$.complete') then '' else 'at least ' end || json_extract(j,'$.total_minutes') from minutes_doc"
+    },
+    {
+      "page": "costs",
+      "label_suffix": " week used",
+      "unit": "pct",
+      "check": "judged",
+      "why": "one tile per plan meter, each read against its own ops/checks/<plan>-plan/current.json weekly.used_percent; the plan's name is in the label"
+    },
+    {
+      "page": "crucible",
+      "label": "Since inception, against the S&P 500",
+      "unit": "pct",
+      "check": "judged",
+      "why": "performance and reconciliation records; a window and a benchmark need a judgement"
+    },
+    {
+      "page": "crucible",
+      "label": "This month, against the S&P 500",
+      "unit": "pct",
+      "check": "judged",
+      "why": "performance and reconciliation records; a window and a benchmark need a judgement"
+    },
+    {
+      "page": "crucible",
+      "label": "Deepest drop from a peak",
+      "unit": "pct",
+      "check": "judged",
+      "why": "performance and reconciliation records; a window and a benchmark need a judgement"
+    },
+    {
+      "page": "crucible",
+      "label": "Clean days against the broker in a row",
+      "unit": "text",
+      "check": "judged",
+      "why": "performance and reconciliation records; a window and a benchmark need a judgement"
+    },
+    {
+      "page": "crucible",
+      "label": "Cost of trading, last session",
+      "unit": "text",
+      "check": "judged",
+      "why": "performance and reconciliation records; a window and a benchmark need a judgement"
+    },
+    {
+      "page": "crucible",
+      "label_prefix": "Largest holding",
+      "unit": "pct",
+      "check": "judged",
+      "why": "the positions record; the limit in the label comes from the trading settings"
+    },
+    {
+      "page": "compare",
+      "label_prefix": "Shipru: finished of ",
+      "unit": "text",
+      "check": "judged",
+      "why": "the pool comparison's own rules (the takeover test)"
+    },
+    {
+      "page": "compare",
+      "label_prefix": "Shipru: reaches ",
+      "unit": "text",
+      "check": "judged",
+      "why": "a forecast from the recent pace, not a recorded figure"
+    },
+    {
+      "page": "compare",
+      "label": "Pool: Shipru without help",
+      "unit": "pct",
+      "check": "judged",
+      "why": "the pool comparison's own rules (the takeover test)"
+    },
+    {
+      "page": "compare",
+      "label": "Pool: Praxis without help",
+      "unit": "pct",
+      "check": "judged",
+      "why": "the pool comparison's own rules (the takeover test)"
+    },
+    {
+      "page": "data",
+      "label": "Feeds that ran when due",
+      "unit": "fraction",
+      "check": "judged",
+      "why": "each feed's own run records under data_collection/runs/, judged against its schedule; no one record holds it"
+    },
+    {
+      "page": "data",
+      "label": "Board checks met",
+      "unit": "pct",
+      "check": "script",
+      "sources": {
+        "board": "data_collection/gates/board/latest.json"
+      },
+      "sql": "select 100.0*json_extract(j,'$.clauses_met')/json_extract(j,'$.clauses_total') from board_doc"
+    },
+    {
+      "page": "data",
+      "label": "Feeds connected",
+      "unit": "fraction",
+      "check": "script",
+      "sources": {
+        "board": "data_collection/gates/board/latest.json"
+      },
+      "sql": "select json_extract(j,'$.connection_counts.connected'), json_extract(j,'$.connection_counts.units_total') from board_doc"
+    },
+    {
+      "page": "data",
+      "label": "Checks not yet wired",
+      "unit": "count",
+      "check": "script",
+      "sources": {
+        "board": "data_collection/gates/board/latest.json"
+      },
+      "sql": "select json_extract(j,'$.clauses_unconnected') from board_doc"
+    },
+    {
+      "page": "delivery",
+      "label": "Plan items open",
+      "unit": "count",
+      "check": "script",
+      "sources": {
+        "plan": "ops/checks/issue-ledger/rows.json"
+      },
+      "sql": "select sum(json_extract(j,'$.open')) from plan where json_extract(j,'$.table')='track' and json_extract(j,'$.state')='open'"
+    },
+    {
+      "page": "delivery",
+      "label": "Items landed in 7 days",
+      "unit": "count",
+      "check": "judged",
+      "why": "Praxis's last seven finished days plus Shipru's landings in seven days; two records and a window"
+    },
+    {
+      "page": "delivery",
+      "label": "Passed review on the first try",
+      "unit": "pct",
+      "check": "script",
+      "sources": {
+        "praxis": "ops/checks/praxis-metrics/latest.json"
+      },
+      "sql": "select json_extract(j,'$.last20_first_attempt_pct') from praxis where json_extract(j,'$.day')=(select max(json_extract(j,'$.day')) from praxis)"
+    },
+    {
+      "page": "delivery",
+      "label": "Lines of code",
+      "unit": "count",
+      "check": "script",
+      "sources": {
+        "lines": "ops/checks/repo-lines/rows.json"
+      },
+      "sql": "select sum(code) from (select json_extract(j,'$.code') as code, max(json_extract(j,'$.day')) from lines group by json_extract(j,'$.repo'))"
+    },
+    {
+      "page": "gen",
+      "label": "Answering",
+      "unit": "text",
+      "check": "judged",
+      "why": "a health state from Gen's own checks, read with its next step"
+    },
+    {
+      "page": "gen",
+      "label": "Conversation tests passed",
+      "unit": "fraction",
+      "check": "judged",
+      "why": "the test record's newest run; which run counts needs a judgement"
+    },
+    {
+      "page": "gen",
+      "label": "Newest build live",
+      "unit": "text",
+      "check": "judged",
+      "why": "the deploy and release records together"
+    },
+    {
+      "page": "gen",
+      "label": "Calls a day",
+      "unit": "count",
+      "check": "script",
+      "sources": {
+        "usage": "ops/checks/llm_usage/table.json"
+      },
+      "sql": "select sum(json_extract(j,'$.calls')) from usage where json_extract(j,'$.category')='gen' and json_extract(j,'$.model')<>'ALL' and json_extract(j,'$.source')<>'ALL' and json_extract(j,'$.day')=(select max(json_extract(j,'$.day')) from usage where json_extract(j,'$.category')='gen')"
+    },
+    {
+      "page": "media",
+      "label": "New candidates this week",
+      "unit": "count",
+      "check": "script",
+      "sources": {
+        "index": "ops/reading-list/index.json"
+      },
+      "sql": "select json_extract(j,'$.summary.new_this_week') from index_doc"
+    },
+    {
+      "page": "media",
+      "label": "Marked done",
+      "unit": "count",
+      "check": "script",
+      "sources": {
+        "index": "ops/reading-list/index.json"
+      },
+      "sql": "select json_extract(j,'$.summary.marked_done') from index_doc"
+    },
+    {
+      "page": "media",
+      "label": "Carried over unread",
+      "unit": "count",
+      "check": "script",
+      "sources": {
+        "index": "ops/reading-list/index.json"
+      },
+      "sql": "select json_extract(j,'$.summary.still_unread') from index_doc"
+    },
+    {
+      "page": "media",
+      "label": "Backlog",
+      "unit": "count",
+      "check": "script",
+      "sources": {
+        "index": "ops/reading-list/index.json"
+      },
+      "sql": "select json_extract(j,'$.summary.backlog_size') from index_doc"
+    },
+    {
+      "page": "plan",
+      "label": "Week's plan score",
+      "unit": "pct",
+      "check": "script",
+      "sources": {
+        "week": "ops/checks/issue-ledger/cycle.json"
+      },
+      "sql": "select 100.0*sum(json_extract(j,'$.state')='finished')/count(*) from week where json_extract(j,'$.added')=0 and json_extract(j,'$.starts')=(select max(json_extract(j,'$.starts')) from week where json_extract(j,'$.starts')<=strftime('%Y-%m-%dT%H:%M:%S+00:00','now'))"
+    },
+    {
+      "page": "plan",
+      "label": "Items done",
+      "unit": "fraction",
+      "check": "script",
+      "sources": {
+        "plan": "ops/checks/issue-ledger/rows.json"
+      },
+      "sql": "select sum(json_extract(i.j,'$.state')='done'), sum(json_extract(i.j,'$.state')<>'dropped') from plan i join plan t on json_extract(i.j,'$.track')=json_extract(t.j,'$.track') where json_extract(i.j,'$.table')='item' and json_extract(t.j,'$.table')='track' and json_extract(t.j,'$.state')='open'"
+    },
+    {
+      "page": "plan",
+      "label": "Tracks moving",
+      "unit": "fraction",
+      "check": "script",
+      "sources": {
+        "plan": "ops/checks/issue-ledger/rows.json"
+      },
+      "sql": "select count(distinct case when exists (select 1 from plan i where json_extract(i.j,'$.table')='item' and json_extract(i.j,'$.track')=json_extract(t.j,'$.track') and json_extract(i.j,'$.state')='in progress') then json_extract(t.j,'$.track') end), count(*) from plan t where json_extract(t.j,'$.table')='track' and json_extract(t.j,'$.state')='open'"
+    },
+    {
+      "page": "plan",
+      "label": "Tracks past due",
+      "unit": "count",
+      "check": "script",
+      "sources": {
+        "plan": "ops/checks/issue-ledger/rows.json"
+      },
+      "sql": "select count(*) from plan t where json_extract(t.j,'$.table')='track' and json_extract(t.j,'$.state')='open' and coalesce(json_extract(t.j,'$.due'),'')<>'' and json_extract(t.j,'$.due')<date('now') and exists (select 1 from plan i where json_extract(i.j,'$.table')='item' and json_extract(i.j,'$.track')=json_extract(t.j,'$.track') and json_extract(i.j,'$.state') not in ('done','dropped'))"
+    },
+    {
+      "page": "plan",
+      "label": "Items waiting",
+      "unit": "count",
+      "check": "script",
+      "sources": {
+        "plan": "ops/checks/issue-ledger/rows.json"
+      },
+      "sql": "select count(*) from plan i where json_extract(i.j,'$.table')='item' and ((json_extract(i.j,'$.state')='waiting' and not (json_array_length(coalesce(json_extract(i.j,'$.blocked_by'),'[]'))>0 and not exists (select 1 from json_each(json_extract(i.j,'$.blocked_by')) b where json_extract(b.value,'$.open')) and coalesce(json_extract(i.j,'$.waits_for'),'') not like 'proof%')) or (json_extract(i.j,'$.state')='not started' and exists (select 1 from json_each(coalesce(json_extract(i.j,'$.blocked_by'),'[]')) b where json_extract(b.value,'$.open'))))"
+    },
+    {
+      "page": "plan",
+      "label": "Proven done in 7 days",
+      "unit": "count",
+      "check": "script",
+      "sources": {
+        "plan": "ops/checks/issue-ledger/rows.json"
+      },
+      "sql": "select count(*) from plan where json_extract(j,'$.table')='item' and json_extract(j,'$.state')='done' and julianday('now')-julianday(json_extract(j,'$.moved_at'))<=7"
+    },
+    {
+      "page": "platform",
+      "label": "Units failed",
+      "unit": "count",
+      "check": "script",
+      "sources": {
+        "units": "ops/checks/box-units/units.json"
+      },
+      "sql": "select count(*) from units where json_extract(j,'$.active_state')='failed'"
+    },
+    {
+      "page": "platform",
+      "label": "Disk used",
+      "unit": "pct",
+      "check": "script",
+      "sources": {
+        "size": "ops/checks/box-size/latest.json"
+      },
+      "sql": "select json_extract(j,'$.disk_used_percent') from size order by json_extract(j,'$.day') desc limit 1"
+    },
+    {
+      "page": "platform",
+      "label": "CPU used by services",
+      "unit": "pct",
+      "check": "script",
+      "sources": {
+        "units": "ops/checks/box-units/units.json"
+      },
+      "sql": "select sum(json_extract(j,'$.avg_cpu_share_pct')) from units where json_extract(j,'$.kind')='service' and json_extract(j,'$.active_state')='active'",
+      "tolerance": {
+        "abs": 0.1
+      }
+    },
+    {
+      "page": "platform",
+      "label": "Memory held by services",
+      "unit": "text",
+      "check": "script",
+      "sources": {
+        "units": "ops/checks/box-units/units.json"
+      },
+      "sql": "select sum(json_extract(j,'$.memory_current_bytes')) from units where json_extract(j,'$.kind')='service' and json_extract(j,'$.active_state')='active'",
+      "tolerance": {
+        "rel": 0.01
+      }
+    },
+    {
+      "page": "platform",
+      "label": "Alert delivery",
+      "unit": "text",
+      "check": "judged",
+      "why": "the alert-delivery check's verdict, read with its own reason"
+    },
+    {
+      "page": "praxis",
+      "label": "Items landed",
+      "unit": "count",
+      "check": "script",
+      "sources": {
+        "praxis": "ops/checks/praxis-metrics/latest.json"
+      },
+      "sql": "select json_extract(j,'$.landed') from praxis where json_extract(j,'$.day')=(select max(json_extract(j,'$.day')) from praxis)"
+    },
+    {
+      "page": "praxis",
+      "label": "Of the last 20 finished items, landed",
+      "unit": "pct",
+      "check": "script",
+      "sources": {
+        "praxis": "ops/checks/praxis-metrics/latest.json"
+      },
+      "sql": "select json_extract(j,'$.last20_final_pct') from praxis where json_extract(j,'$.day')=(select max(json_extract(j,'$.day')) from praxis)"
+    },
+    {
+      "page": "praxis",
+      "label": "Cost per landed item",
+      "unit": "usd",
+      "check": "script",
+      "sources": {
+        "praxis": "ops/checks/praxis-metrics/latest.json"
+      },
+      "sql": "select json_extract(j,'$.usd_per_landed') from praxis where json_extract(j,'$.day')=(select max(json_extract(j,'$.day')) from praxis)"
+    },
+    {
+      "page": "praxis",
+      "label": "Claim to landing, median",
+      "unit": "text",
+      "check": "script",
+      "sources": {
+        "praxis": "ops/checks/praxis-metrics/latest.json"
+      },
+      "sql": "select json_extract(j,'$.claim_to_landing_p50_s') from praxis where json_extract(j,'$.day')=(select max(json_extract(j,'$.day')) from praxis)"
+    },
+    {
+      "page": "praxis",
+      "label": "Waiting on a person",
+      "unit": "count",
+      "check": "script",
+      "sources": {
+        "praxis": "ops/checks/praxis-metrics/latest.json"
+      },
+      "sql": "select json_extract(j,'$.waiting_for_person') from praxis where json_extract(j,'$.day')=(select max(json_extract(j,'$.day')) from praxis)"
+    },
+    {
+      "page": "router",
+      "label": "Model calls",
+      "unit": "count",
+      "check": "script",
+      "sources": {
+        "usage": "ops/checks/llm_usage/table.json"
+      },
+      "sql": "select json_extract(j,'$.calls') from usage where json_extract(j,'$.model')='ALL' and json_extract(j,'$.source')='ALL' and json_extract(j,'$.category')='ALL' and json_extract(j,'$.day')=(select max(json_extract(j,'$.day')) from usage where json_extract(j,'$.model')='ALL' and json_extract(j,'$.source')='ALL' and json_extract(j,'$.category')='ALL' and json_extract(j,'$.state')='complete')"
+    },
+    {
+      "page": "router",
+      "label": "Spend",
+      "unit": "usd",
+      "check": "script",
+      "sources": {
+        "usage": "ops/checks/llm_usage/table.json"
+      },
+      "sql": "select json_extract(j,'$.spend_usd') from usage where json_extract(j,'$.model')='ALL' and json_extract(j,'$.source')='ALL' and json_extract(j,'$.category')='ALL' and json_extract(j,'$.day')=(select max(json_extract(j,'$.day')) from usage where json_extract(j,'$.model')='ALL' and json_extract(j,'$.source')='ALL' and json_extract(j,'$.category')='ALL' and json_extract(j,'$.state')='complete')"
+    },
+    {
+      "page": "router",
+      "label": "Slowest 5% take over",
+      "unit": "text",
+      "check": "script",
+      "sources": {
+        "usage": "ops/checks/llm_usage/table.json"
+      },
+      "sql": "select json_extract(j,'$.latency_ms_p95')/1000.0 from usage where json_extract(j,'$.model')='ALL' and json_extract(j,'$.source')='ALL' and json_extract(j,'$.category')='ALL' and json_extract(j,'$.day')=(select max(json_extract(j,'$.day')) from usage where json_extract(j,'$.model')='ALL' and json_extract(j,'$.source')='ALL' and json_extract(j,'$.category')='ALL' and json_extract(j,'$.state')='complete')"
+    },
+    {
+      "page": "router",
+      "label": "Complete days, last 14",
+      "unit": "fraction",
+      "check": "script",
+      "sources": {
+        "usage": "ops/checks/llm_usage/table.json"
+      },
+      "sql": "select count(distinct json_extract(j,'$.day')), 14 from usage where json_extract(j,'$.model')='ALL' and json_extract(j,'$.source')='ALL' and json_extract(j,'$.category')='ALL' and json_extract(j,'$.state')='complete' and json_extract(j,'$.day') between date('now','-14 days') and date('now','-1 day')"
+    },
+    {
+      "page": "router",
+      "label": "Calls that belong to no program",
+      "unit": "pct",
+      "check": "script",
+      "sources": {
+        "usage": "ops/checks/llm_usage/table.json"
+      },
+      "sql": "select 100.0*(select coalesce(sum(json_extract(j,'$.calls')),0) from usage where json_extract(j,'$.category')='unattributed' and json_extract(j,'$.model')<>'ALL' and json_extract(j,'$.source')<>'ALL' and json_extract(j,'$.day')=(select max(json_extract(j,'$.day')) from usage where json_extract(j,'$.model')='ALL' and json_extract(j,'$.source')='ALL' and json_extract(j,'$.category')='ALL' and json_extract(j,'$.state')='complete'))/(select json_extract(j,'$.calls') from usage where json_extract(j,'$.model')='ALL' and json_extract(j,'$.source')='ALL' and json_extract(j,'$.category')='ALL' and json_extract(j,'$.day')=(select max(json_extract(j,'$.day')) from usage where json_extract(j,'$.model')='ALL' and json_extract(j,'$.source')='ALL' and json_extract(j,'$.category')='ALL' and json_extract(j,'$.state')='complete'))"
+    },
+    {
+      "page": "router",
+      "label": "Routes that can be used",
+      "unit": "fraction",
+      "check": "script",
+      "sources": {
+        "funded": "ops/checks/router-funded-depth/latest.json"
+      },
+      "sql": "select json_extract(j,'$.coverage.ok'), json_extract(j,'$.coverage.owed') from funded_doc"
+    },
+    {
+      "page": "shipru",
+      "label": "Landed, last 24 hours",
+      "unit": "count",
+      "check": "script",
+      "sources": {
+        "shipru": "ops/checks/shipru-metrics/latest.json"
+      },
+      "sql": "select count(*) from (select json_extract(j,'$.item') as item, json_extract(j,'$.stage') as stage, json_extract(j,'$.ended') as ended, json_extract(j,'$.drafts') as drafts, max(json_extract(j,'$.taken')) from shipru where json_extract(j,'$.table')='issue' group by json_extract(j,'$.item')) where stage='landed' and julianday('now')-julianday(ended)<=1"
+    },
+    {
+      "page": "shipru",
+      "label": "Being worked on now",
+      "unit": "count",
+      "check": "script",
+      "sources": {
+        "shipru": "ops/checks/shipru-metrics/latest.json"
+      },
+      "sql": "select count(*) from (select json_extract(j,'$.item') as item, json_extract(j,'$.stage') as stage, json_extract(j,'$.ended') as ended, json_extract(j,'$.drafts') as drafts, max(json_extract(j,'$.taken')) from shipru where json_extract(j,'$.table')='issue' group by json_extract(j,'$.item')) where coalesce(ended,'')='' and stage<>'ready'"
+    },
+    {
+      "page": "shipru",
+      "label": "Waiting to be taken",
+      "unit": "count",
+      "check": "script",
+      "sources": {
+        "shipru": "ops/checks/shipru-metrics/latest.json"
+      },
+      "sql": "select count(*) from (select json_extract(j,'$.item') as item, json_extract(j,'$.stage') as stage, json_extract(j,'$.ended') as ended, json_extract(j,'$.drafts') as drafts, max(json_extract(j,'$.taken')) from shipru where json_extract(j,'$.table')='issue' group by json_extract(j,'$.item')) where coalesce(ended,'')='' and stage='ready'"
+    },
+    {
+      "page": "shipru",
+      "label": "Stopped, last 24 hours",
+      "unit": "count",
+      "check": "script",
+      "sources": {
+        "shipru": "ops/checks/shipru-metrics/latest.json"
+      },
+      "sql": "select count(*) from (select json_extract(j,'$.item') as item, json_extract(j,'$.stage') as stage, json_extract(j,'$.ended') as ended, json_extract(j,'$.drafts') as drafts, max(json_extract(j,'$.taken')) from shipru where json_extract(j,'$.table')='issue' group by json_extract(j,'$.item')) where (stage='stopped' or (stage='withdrawn' and coalesce(drafts,0)>0)) and julianday('now')-julianday(ended)<=1"
+    },
+    {
+      "page": "work",
+      "label": "Landed, last 24 hours",
+      "unit": "count",
+      "check": "judged",
+      "why": "the board joins the ledger, Shipru, Praxis and Gen records; a card counts once across them"
+    },
+    {
+      "page": "work",
+      "label": "Usual time from start to landing",
+      "unit": "text",
+      "check": "judged",
+      "why": "a median over the board's measured times, shown only past 20 samples"
+    },
+    {
+      "page": "work",
+      "label": "In progress or in review",
+      "unit": "count",
+      "check": "judged",
+      "why": "the board joins four records; a card counts once across them"
+    },
+    {
+      "page": "work",
+      "label": "Stuck",
+      "unit": "count",
+      "check": "judged",
+      "why": "started work that is blocked or far over its usual time; the limit is the board's own measure"
+    }
+  ]
+}
