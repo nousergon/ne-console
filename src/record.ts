@@ -194,7 +194,7 @@ export function standing(row: Json): Json {
   }
   // The ledger writes a wait for proof as exactly "proof", or "proof: " and the reason; other words that begin alike are
   // not one.
-  const proof = text(row.waits_for) === 'proof' || text(row.waits_for).startsWith('proof:');
+  const proof = /^proof(?:: \S.*)?$/.test(text(row.waits_for));
   if (state === 'waiting' && !proof) {
     return { ...row, state: 'not started', waits_for: null, cleared: blockers.map((one) => text(one.item)).join(', ') };
   }
