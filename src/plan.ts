@@ -33,6 +33,13 @@ const link = (row: Json, name: string): Cell => {
   const url = text(row.url);
   return url ? { text: name, href: url } : name;
 };
+// One open blocker links to its issue; several are listed by name, so no name ever links to another issue.
+const blockedBy = (row: Json): Cell => {
+  const open = list(row.blockers);
+  if (open.length === 1) return link(open[0] as Json, text(row.waits_for));
+  if (open.length > 1) return { text: `blocked by ${open.length} open issues`, more: text(row.waits_for) };
+  return `waits for ${text(row.waits_for) || 'something not named'}`;
+};
 const named = (row: Json): string => text(row.title) || text(row.item) || text(row.track);
 const time = (value: unknown): number => {
   const at = new Date(text(value)).getTime();
@@ -253,14 +260,7 @@ export function page(found: Read, now: Date): string {
       tone: 'bad' as const,
     })),
     ...waiting.map((row) => ({
-      cells: [
-        link(row, named(row)),
-        row.blocker
-          ? link(row.blocker as Json, text(row.waits_for))
-          : `waits for ${text(row.waits_for) || 'something not named'}`,
-        text(row.owner) || '–',
-        text(row.until) || '–',
-      ] as Cell[],
+      cells: [link(row, named(row)), blockedBy(row), text(row.owner) || '–', text(row.until) || '–'] as Cell[],
       tone: 'unknown' as const,
     })),
   ];

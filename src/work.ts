@@ -159,7 +159,7 @@ function ledger(found: Json, now: Date): Source {
             step,
             since: at(row.moved_at),
             ended: ENDED.includes(step) ? at(row.moved_at) : undefined,
-            blocked: row.blocker
+            blocked: list(row.blockers).length
               ? text(row.waits_for)
               : text(row.waits_for)
                 ? `waits for ${text(row.waits_for)}`
@@ -328,6 +328,10 @@ export function gather(found: Read, now: Date): { work: Work[]; problems: string
   );
   const trackOf = new Map(plan.work.map((one) => [one.key, one.track]));
   const closed = new Map(plan.work.filter((one) => ENDED.includes(one.step)).map((one) => [one.key, one]));
+  // A runner holding a plan item keeps the item's GitHub blockers when it reports none of its own.
+  const blockedOf = new Map(
+    plan.work.filter((one) => one.blocked?.startsWith('blocked by')).map((one) => [one.key, one.blocked]),
+  );
   const held = new Set(runners.flatMap((source) => source.work.map((one) => one.key)));
   // A runner that tried an issue more than once shows only its latest try.
   const latest = new Map<string, Work>();
@@ -338,7 +342,12 @@ export function gather(found: Read, now: Date): { work: Work[]; problems: string
   }
   // Only a closure known to be later than the runner's last move ends its row; an unknown time ends nothing.
   const ran = [...latest.values()].map((row): Work => {
-    const one = { ...row, track: trackOf.get(row.key) ?? (tracks.has(row.track) ? row.track : '') };
+    const one = {
+      ...row,
+      track: trackOf.get(row.key) ?? (tracks.has(row.track) ? row.track : ''),
+    };
+    const blocked = one.blocked ?? blockedOf.get(one.key);
+    if (blocked !== undefined) one.blocked = blocked;
     const end = closed.get(one.key);
     return end?.ended !== undefined && one.since !== undefined && !ENDED.includes(one.step) && end.ended > one.since
       ? work({ ...one, step: end.step, since: end.ended, ended: end.ended, blocked: undefined })

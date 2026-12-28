@@ -189,7 +189,7 @@ export function standing(row: Json): Json {
       ...row,
       state: state === 'in progress' ? state : 'waiting',
       waits_for: `blocked by ${named}`,
-      blocker: open[0],
+      blockers: open,
     };
   }
   if (state === 'waiting' && !text(row.waits_for).startsWith('proof')) {

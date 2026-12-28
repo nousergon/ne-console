@@ -121,3 +121,31 @@ test('a board with no record read says its counts are not known, never that noth
   assert.doesNotMatch(html, /<b>0<\/b><span>In progress or in review/);
   assert.doesNotMatch(html, /The the /);
 });
+
+test("a runner queued on a plan item keeps the item's open GitHub blocker, so the board never shows it free to start", () => {
+  const { work } = gather(
+    {
+      ledger: {
+        generated_utc: at,
+        rows: [
+          {
+            table: 'item',
+            item: 'a#3',
+            state: 'not started',
+            moved_at: at,
+            track: 't',
+            blocked_by: [{ item: 'b#8', url: 'https://github.com/example/b/issues/8', open: true }],
+          },
+        ],
+      },
+      shipru: { generated_utc: at, rows: [{ table: 'issue', item: 'o/a#3:o/b', stage: 'ready', taken: at }] },
+      praxis: {},
+      gen: {},
+    },
+    now,
+  );
+  assert.deepEqual(
+    work.map((one) => [one.who, one.key, one.blocked]),
+    [['Shipru', 'a#3', 'blocked by b#8 (open)']],
+  );
+});
