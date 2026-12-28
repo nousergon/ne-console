@@ -21,7 +21,7 @@ const DAY_MS = 86_400_000;
 const STOPPED_MS = 7 * DAY_MS;
 /** The records the board reads: the ledger, Shipru, Praxis and Gen. */
 const SOURCES = 4;
-/** Waiting shows its count and only the next few. */
+/** To do shows its count and only the next few. */
 const NEXT = 3;
 /** Time colours stay off until each step has this many measured times. */
 export const MIN_SAMPLES = 20;
@@ -29,7 +29,8 @@ export const MIN_SAMPLES = 20;
 export const STEPS = ['waiting', 'working', 'review', 'landed', 'stopped'] as const;
 export type Step = (typeof STEPS)[number];
 const COLUMN: Record<Step, string> = {
-  waiting: 'Waiting',
+  // Not started yet, whether ready or waiting for something; a card that waits says for what.
+  waiting: 'To do',
   working: 'In progress',
   review: 'In review',
   landed: 'Landed, last 24 hours',
@@ -515,7 +516,7 @@ export function page(found: Read, now: Date, who?: Who): string {
     top(said, 'plain', numbers, { problems }),
     '<p class="note">What every runner and person is working on, by track. Read across a row to see where each issue in a track stands; a card moves right as its work moves on.</p>',
     heading('Board'),
-    `<p class="note">${html(colours)} Blocked work stays in its column and says why. Waiting shows the next ${NEXT} of each track.</p>`,
+    `<p class="note">${html(colours)} Blocked work stays in its column and says why. To do shows the next ${NEXT} of each track.</p>`,
     `<p class="note">Show: ${choices.join(' · ')}. Shipru, Praxis and Gen are the runners; their work outside every track is in the first row. Direct is a plan item that no runner holds: a person or a session works it, or it waits. Tracks follow the priority order.</p>`,
     board(all, titles(found), now, rules, problems.length > 0),
   ].join('');

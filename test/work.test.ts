@@ -149,3 +149,32 @@ test("a runner queued on a plan item keeps the item's open GitHub blocker, so th
     [['Shipru', 'a#3', 'blocked by b#8 (open)']],
   );
 });
+
+test('a plan item whose GitHub blockers have all closed shows as to do with no blocked mark, never still waiting', () => {
+  const { work } = gather(
+    {
+      ledger: {
+        generated_utc: at,
+        rows: [
+          {
+            table: 'item',
+            item: 'a#4',
+            state: 'waiting',
+            waits_for: 'a new owner',
+            moved_at: at,
+            track: 't',
+            blocked_by: [{ item: 'b#9', url: 'https://github.com/example/b/issues/9', open: false }],
+          },
+        ],
+      },
+      shipru: {},
+      praxis: {},
+      gen: {},
+    },
+    now,
+  );
+  assert.deepEqual(
+    work.map((one) => [one.key, one.step, one.blocked]),
+    [['a#4', 'waiting', undefined]],
+  );
+});
