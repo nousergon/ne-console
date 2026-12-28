@@ -5,7 +5,7 @@
  */
 import { type Cell, day, heading, type Tile, type Tone, table, top, verdict, worst } from './blocks.ts';
 import { html } from './page.ts';
-import { fresh, type Json, json, list, num, text } from './record.ts';
+import { fresh, type Json, json, list, num, standing, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 /** The ledger's verdict: whether its books balance. */
@@ -32,6 +32,13 @@ type Track = { row: Json; items: Json[]; done: number; planned: number; moving: 
 const link = (row: Json, name: string): Cell => {
   const url = text(row.url);
   return url ? { text: name, href: url } : name;
+};
+// One open blocker links to its issue; several are listed by name, so no name ever links to another issue.
+const blockedBy = (row: Json): Cell => {
+  const open = list(row.blockers);
+  if (open.length === 1) return link(open[0] as Json, text(row.waits_for));
+  if (open.length > 1) return { text: `blocked by ${open.length} open issues`, more: text(row.waits_for) };
+  return `waits for ${text(row.waits_for) || 'something not named'}`;
 };
 const named = (row: Json): string => text(row.title) || text(row.item) || text(row.track);
 const time = (value: unknown): number => {
@@ -136,7 +143,8 @@ export function page(found: Read, now: Date): string {
   // An old or partial record is not used: the plan reads as not known, with the reason shown.
   const ledger = fresh(found.ledger, now, PLAN_MAX_MS, 'issue ledger', { status: 'string' });
   const plan = fresh(found.plan, now, PLAN_MAX_MS, 'plan record', { rows: 'list' });
-  const rows = list(plan.value.rows);
+  // Each item as it stands once its GitHub blockers are read.
+  const rows = list(plan.value.rows).map((row) => (row.table === 'item' ? standing(row) : row));
   const open = tracks(rows, now);
   const balances = ledger.problem === undefined && text(ledger.value.status) === 'ok';
   const unbalanced =
@@ -252,12 +260,7 @@ export function page(found: Read, now: Date): string {
       tone: 'bad' as const,
     })),
     ...waiting.map((row) => ({
-      cells: [
-        link(row, named(row)),
-        `waits for ${text(row.waits_for) || 'something not named'}`,
-        text(row.owner) || '–',
-        text(row.until) || '–',
-      ] as Cell[],
+      cells: [link(row, named(row)), blockedBy(row), text(row.owner) || '–', text(row.until) || '–'] as Cell[],
       tone: 'unknown' as const,
     })),
   ];

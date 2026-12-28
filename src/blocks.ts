@@ -2,7 +2,7 @@
  * The parts every page is built from, so pages look alike: the verdict line, a row of numbers, a table, and a
  * missing-data line. Every value goes through `html`.
  */
-import { html } from './page.ts';
+import { away, html } from './page.ts';
 import { verdictOf } from './record.ts';
 
 export type Tone = 'good' | 'bad' | 'unknown' | 'plain';
@@ -83,9 +83,7 @@ export const cell = (value: Cell): string =>
     ? html(value)
     : 'more' in value
       ? `<details><summary>${html(value.text)}</summary>${html(value.more)}</details>`
-      : /^https:\/\//.test(value.href)
-        ? `<a href="${html(value.href)}" rel="noreferrer">${html(value.text)}</a>`
-        : html(value.text);
+      : away(value.href, value.text);
 
 /** A table; a row's tone colours its first cell. */
 export function table(heads: string[], rows: { cells: Cell[]; tone?: Tone }[], empty: string): string {

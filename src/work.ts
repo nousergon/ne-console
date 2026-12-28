@@ -5,7 +5,7 @@
  */
 import { cell, heading, type Tile, top } from './blocks.ts';
 import { html } from './page.ts';
-import { fresh, type Json, json, list, num, object, text } from './record.ts';
+import { fresh, type Json, json, list, num, object, standing, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 /** The issue ledger's tracks and their items, written hourly. */
@@ -21,7 +21,7 @@ const DAY_MS = 86_400_000;
 const STOPPED_MS = 7 * DAY_MS;
 /** The records the board reads: the ledger, Shipru, Praxis and Gen. */
 const SOURCES = 4;
-/** Waiting shows its count and only the next few. */
+/** To do shows its count and only the next few. */
 const NEXT = 3;
 /** Time colours stay off until each step has this many measured times. */
 export const MIN_SAMPLES = 20;
@@ -29,7 +29,8 @@ export const MIN_SAMPLES = 20;
 export const STEPS = ['waiting', 'working', 'review', 'landed', 'stopped'] as const;
 export type Step = (typeof STEPS)[number];
 const COLUMN: Record<Step, string> = {
-  waiting: 'Waiting',
+  // Not started yet, whether ready or waiting for something; a card that waits says for what.
+  waiting: 'To do',
   working: 'In progress',
   review: 'In review',
   landed: 'Landed, last 24 hours',
@@ -143,6 +144,7 @@ function ledger(found: Json, now: Date): Source {
   return {
     work: list(read.value.rows)
       .filter((row) => row.table === 'item')
+      .map(standing)
       .flatMap((row): Work[] => {
         const step = LEDGER_STEPS[text(row.state)];
         if (!step) return [];
@@ -158,7 +160,11 @@ function ledger(found: Json, now: Date): Source {
             step,
             since: at(row.moved_at),
             ended: ENDED.includes(step) ? at(row.moved_at) : undefined,
-            blocked: text(row.waits_for) ? `waits for ${text(row.waits_for)}` : undefined,
+            blocked: list(row.blockers).length
+              ? text(row.waits_for)
+              : text(row.waits_for)
+                ? `waits for ${text(row.waits_for)}`
+                : undefined,
             order: num(row.order),
           }),
         ];
@@ -323,6 +329,10 @@ export function gather(found: Read, now: Date): { work: Work[]; problems: string
   );
   const trackOf = new Map(plan.work.map((one) => [one.key, one.track]));
   const closed = new Map(plan.work.filter((one) => ENDED.includes(one.step)).map((one) => [one.key, one]));
+  // A runner holding a plan item keeps the item's GitHub blockers when it reports none of its own.
+  const blockedOf = new Map(
+    plan.work.filter((one) => one.blocked?.startsWith('blocked by')).map((one) => [one.key, one.blocked]),
+  );
   const held = new Set(runners.flatMap((source) => source.work.map((one) => one.key)));
   // A runner that tried an issue more than once shows only its latest try.
   const latest = new Map<string, Work>();
@@ -333,7 +343,12 @@ export function gather(found: Read, now: Date): { work: Work[]; problems: string
   }
   // Only a closure known to be later than the runner's last move ends its row; an unknown time ends nothing.
   const ran = [...latest.values()].map((row): Work => {
-    const one = { ...row, track: trackOf.get(row.key) ?? (tracks.has(row.track) ? row.track : '') };
+    const one = {
+      ...row,
+      track: trackOf.get(row.key) ?? (tracks.has(row.track) ? row.track : ''),
+    };
+    const blocked = one.blocked ?? blockedOf.get(one.key);
+    if (blocked !== undefined) one.blocked = blocked;
     const end = closed.get(one.key);
     return end?.ended !== undefined && one.since !== undefined && !ENDED.includes(one.step) && end.ended > one.since
       ? work({ ...one, step: end.step, since: end.ended, ended: end.ended, blocked: undefined })
@@ -501,7 +516,7 @@ export function page(found: Read, now: Date, who?: Who): string {
     top(said, 'plain', numbers, { problems }),
     '<p class="note">What every runner and person is working on, by track. Read across a row to see where each issue in a track stands; a card moves right as its work moves on.</p>',
     heading('Board'),
-    `<p class="note">${html(colours)} Blocked work stays in its column and says why. Waiting shows the next ${NEXT} of each track.</p>`,
+    `<p class="note">${html(colours)} Blocked work stays in its column and says why. To do shows the next ${NEXT} of each track.</p>`,
     `<p class="note">Show: ${choices.join(' · ')}. Shipru, Praxis and Gen are the runners; their work outside every track is in the first row. Direct is a plan item that no runner holds: a person or a session works it, or it waits. Tracks follow the priority order.</p>`,
     board(all, titles(found), now, rules, problems.length > 0),
   ].join('');
