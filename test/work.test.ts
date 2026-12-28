@@ -160,7 +160,7 @@ test('a plan item whose GitHub blockers have all closed shows as to do with no b
             table: 'item',
             item: 'a#4',
             state: 'waiting',
-            waits_for: 'a new owner',
+            waits_for: 'proofreading',
             moved_at: at,
             track: 't',
             blocked_by: [{ item: 'b#9', url: 'https://github.com/example/b/issues/9', open: false }],
