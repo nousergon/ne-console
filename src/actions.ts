@@ -2,7 +2,7 @@
  * The asks waiting on the operator, read from the open-asks check's record in S3. The check lists every open ask
  * issue and measures its closing condition; this only shows that list. Nothing here touches the database or GitHub.
  */
-import { html } from './page.ts';
+import { away, html } from './page.ts';
 import { head, type Json, problem, type Record_, text } from './record.ts';
 
 const WHAT = 'list of asks';
@@ -54,7 +54,7 @@ export function asks(found: Record_, now: Date): string {
         text(row.kind) === 'pull' ? `(${text(row.reason).split(' · ')[0]})`.replace('()', '') : text(row.reason);
       const link = `https://github.com/${encodeURI(repo)}/${text(row.kind) === 'pull' ? 'pull' : 'issues'}/${number}`;
       const meaning = OUTCOME[outcome] ?? `Unknown outcome ${outcome}.`;
-      return `<tr><td><a href="${html(link)}" target="_blank" rel="noopener">${html(text(row.title) || `${repo}#${number}`)}</a></td><td>${html(`${repo}#${number}`)}</td><td>${html(meaning)}${reason ? ` ${html(reason)}` : ''}</td></tr>`;
+      return `<tr><td>${away(link, text(row.title) || `${repo}#${number}`)}</td><td>${html(`${repo}#${number}`)}</td><td>${html(meaning)}${reason ? ` ${html(reason)}` : ''}</td></tr>`;
     })
     .join('');
   return `${top}<table><thead><tr><th>Ask</th><th>Where</th><th>State</th></tr></thead><tbody>${rows}</tbody></table>${note}`;

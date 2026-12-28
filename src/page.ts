@@ -4,6 +4,12 @@ import type { Item, Menu } from './menu.ts';
 /** Escape text for HTML: every page builds its markup through this. */
 export const html = (text: string): string => text.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
 
+/** A link that leaves the console: https only, in a new tab, and the page it opens can't reach back to this one. */
+export const away = (href: string, words: string): string =>
+  /^https:\/\//.test(href)
+    ? `<a href="${html(href)}" target="_blank" rel="noopener noreferrer">${html(words)}</a>`
+    : html(words);
+
 const STYLE = `body{margin:0;font:14px system-ui,sans-serif;display:flex;height:100vh;color:#111}
 nav{width:190px;padding:12px;border-right:1px solid #ddd;overflow:auto;flex:none}
 nav a{display:block;padding:6px 8px;border-radius:6px;color:#111;text-decoration:none}
