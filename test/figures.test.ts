@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 
 /** One tile's label as the source writes it: fixed text, or a template's fixed head and tail. */
@@ -18,8 +19,11 @@ type Entry = {
 
 /** The page each module's tiles show on, where it is not the module's own name. */
 const PAGE: Record<string, string> = { usage: 'home' };
-/** A tile is an object whose `label` is followed by its `value`; its label must be literal text or a template. */
-const TILE = /label:\s*((?:'[^']*'|"[^"]*"|`[^`]*`|[^,'"`\n])+?),\s*value:/g;
+/**
+ * A tile is an object whose `label` is followed by its `value`, written out or as shorthand (`{ label, value }`). Its
+ * label must be literal text or a template: a shorthand or a variable can't be read here, so it fails.
+ */
+const TILE = /\blabel(?::\s*((?:'[^']*'|"[^"]*"|`[^`]*`|[^,'"`\n])+?))?,\s*(?:value\b|\.\.\.)/g;
 const LITERAL = /'([^']*)'|"([^"]*)"|`([^`]*)`/g;
 
 function tiles(): { page: string; labels: Label[]; at: string }[] {
@@ -35,7 +39,7 @@ function tiles(): { page: string; labels: Label[]; at: string }[] {
           ? { head: one[3], tail: '', exact: true }
           : { head: parts[0] ?? '', tail: parts.at(-1) ?? '', exact: false };
       });
-      found.push({ page: PAGE[module] ?? module, labels, at: `src/${file}: ${match[1]}` });
+      found.push({ page: PAGE[module] ?? module, labels, at: `src/${file}: ${match[1] ?? 'label (shorthand)'}` });
     }
   }
   return found;
@@ -86,6 +90,24 @@ test('a scripted figure gives one query that reads every source it names, and a 
     return Object.keys(entry.sources)
       .filter((source) => !new RegExp(`\\b${source}(_doc)?\\b`).test(entry.sql ?? ''))
       .map((source) => `${name}: source ${source} is never read`);
+  });
+  assert.deepEqual(wrong, []);
+});
+
+test('a scripted figure whose SQL does not run against its sources fails, so the daily check never meets a broken query', () => {
+  const wrong = entries().flatMap((entry) => {
+    if (entry.check !== 'script' || !entry.sql) return [];
+    const db = new DatabaseSync(':memory:');
+    for (const source of Object.keys(entry.sources ?? {}))
+      db.exec(`CREATE TABLE ${source}(j); CREATE TABLE ${source}_doc(j);`);
+    try {
+      db.prepare(entry.sql).all();
+      return [];
+    } catch (error) {
+      return [`${entry.page}: ${entry.label ?? entry.label_prefix ?? entry.label_suffix}: ${(error as Error).message}`];
+    } finally {
+      db.close();
+    }
   });
   assert.deepEqual(wrong, []);
 });

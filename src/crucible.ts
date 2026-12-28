@@ -223,26 +223,23 @@ const BOOK_DUE_HOUR = 10;
  * no session. A weekday with no book is not known rather than failed: a market holiday reads the same, and this page
  * keeps no holiday calendar.
  */
-export function todayBook(found: Read, now: Date): Tile {
+/** The Home tile's reading of the order book; Home gives it its label. */
+export function todayBook(found: Read, now: Date): Omit<Tile, 'label'> {
   const ny = newYork(now);
   const session = text(found.book?.session_date);
-  const label = "Today's order book";
   if (session === ny.day)
     return {
-      label,
       value: 'in',
       note: `for ${session}, built ${text(found.book?.built_at_et) || 'at an unknown time'}`,
       tone: 'good',
     };
   if (ny.weekday === 'Sat' || ny.weekday === 'Sun')
     return {
-      label,
       value: 'no session',
       note: `weekend; the newest book is for ${session || 'an unknown day'}`,
       tone: 'plain',
     };
   return {
-    label,
     value: ny.hour < BOOK_DUE_HOUR ? 'not yet' : 'not in',
     note: `the newest book is for ${session || 'an unknown day'}${ny.hour < BOOK_DUE_HOUR ? '; books have come about 9:35 AM ET' : '; a market holiday also reads this way'}`,
     tone: ny.hour < BOOK_DUE_HOUR ? 'plain' : 'unknown',
