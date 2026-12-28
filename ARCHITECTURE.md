@@ -23,7 +23,7 @@ One row per module. A new module adds its row.
 | `src/compare.ts`   | Temporary: Shipru against Praxis on the randomly split pool by day and week, and Shipru's count toward taking over                     |
 | `src/gen.ts`       | Gen: answering, conversation tests on the newest build, release, backup and calls                                                      |
 | `src/router.ts`    | Router: model calls by program and model, latency, spend and routes that cannot be used                                                |
-| `src/plan.ts`      | Plan: each track's items done, in progress and next, from the issue ledger's track rows                                                |
+| `src/plan.ts`      | Plan: each track's items done, in progress and next, and the week's plan score by track, from the ledger                               |
 | `src/work.ts`      | Work: a read-only board of every issue in flight by track and step, from the ledger, Shipru, Praxis and Gen; slices for Gen and Praxis |
 | `src/delivery.ts`  | Delivery: open plan items, items landed and lines of code                                                                              |
 | `src/costs.ts`     | Costs: month against budget, lines over, subscription weeks used and paid CI minutes                                                   |

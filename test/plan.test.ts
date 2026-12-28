@@ -71,6 +71,10 @@ test('a dropped item neither counts as planned nor as done', () => {
           item('a#3', 'plans#1', 'in progress', 3),
         ],
       },
+      week: {
+        generated_utc: at,
+        rows: [{ table: 'cycle', starts: '2026-12-28T16:00:00Z', track: 'plans#1', state: 'open', added: false }],
+      },
     },
     now,
   );
@@ -136,4 +140,44 @@ test('tracks follow the priority order, and an unranked track never jumps ahead 
   const tracks = html.slice(html.indexOf('>Tracks<'));
   const place = (id: string) => tracks.indexOf(`>${id}<`);
   assert.ok(place('plans#3') < place('plans#2') && place('plans#2') < place('plans#1'));
+});
+
+test("the week's score counts an issue closed as not planned as expected and leaves an added one out", () => {
+  const row = (item: string, of: string, state: string, added = false) => ({
+    table: 'cycle',
+    milestone: '7-day plan 2026-12-28',
+    starts: '2026-12-28T16:00:00Z',
+    due: '2027-01-04T07:59:59Z',
+    item,
+    title: item,
+    track: of,
+    state,
+    added,
+  });
+  const html = page(
+    {
+      ledger,
+      plan: { generated_utc: at, rows: [track('plans#1', '2027-01-03'), item('a#1', 'plans#1', 'in progress', 1)] },
+      week: {
+        generated_utc: at,
+        rows: [
+          row('a#1', 'plans#1', 'finished'),
+          row('a#2', 'plans#1', 'not planned'),
+          row('a#3', 'plans#1', 'finished', true),
+          row('a#4', '', 'open'),
+        ],
+      },
+    },
+    now,
+  );
+  assert.match(html, /1 of 3 expected finished \(33%\); 1 of 1 added finished/);
+  assert.match(html, /plans#1<\/td><td>2<\/td><td>1<\/td><td>50%<\/td><td>1<\/td><td>1<\/td>/);
+  assert.match(html, /No track: its parent is not a track/);
+});
+
+test("a missing week's plan record shows the score as not known, never as zero", () => {
+  const html = page({ ledger, plan: { generated_utc: at, rows: [] } }, now);
+  assert.match(html, /Week&#39;s plan score|Week's plan score/);
+  assert.doesNotMatch(html, /0 of 0 expected/);
+  assert.match(html, /This week(&#39;|')s plan<\/h2><p class="note">Not known/);
 });
