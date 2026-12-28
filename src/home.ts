@@ -153,7 +153,7 @@ export function page(parts: Parts, now: Date): string {
         : `${broken > faults ? `${broken} jobs; ` : ''}${unknown} more jobs with no reading yet`,
       tone: partsUnknown || (!broken && unknown) ? 'unknown' : broken ? 'bad' : 'good',
     },
-    todayBook(parts.trading, now),
+    { label: "Today's order book", ...todayBook(parts.trading, now) },
     usage,
   ];
   const part = (title: string, body: string): string => `<h2>${html(title)}</h2>${body}`;

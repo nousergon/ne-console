@@ -211,3 +211,40 @@ test("a missing week's plan record shows the score as not known, never as zero",
   assert.doesNotMatch(html, /0 of 0 expected/);
   assert.match(html, /This week(&#39;|')s plan<\/h2><p class="note">Not known/);
 });
+
+test('an item whose GitHub blockers have all closed no longer reads as waiting, and no blocker name links to another issue', () => {
+  const html = page(
+    {
+      ledger,
+      plan: {
+        generated_utc: at,
+        rows: [
+          track('plans#1', '2027-01-03'),
+          item('a#1', 'plans#1', 'in progress', 1),
+          {
+            ...item('a#2', 'plans#1', 'waiting', 2),
+            waits_for: 'a new owner',
+            blocked_by: [{ item: 'b#7', url: 'https://github.com/example/b/issues/7', open: false }],
+          },
+          {
+            ...item('a#3', 'plans#1', 'not started', 3),
+            blocked_by: [{ item: 'b#8', url: 'https://github.com/example/b/issues/8', open: true }],
+          },
+          {
+            ...item('a#4', 'plans#1', 'not started', 4),
+            blocked_by: [
+              { item: 'b#8', url: 'https://github.com/example/b/issues/8', open: true },
+              { item: 'b#9', url: 'https://github.com/example/b/issues/9', open: true },
+            ],
+          },
+        ],
+      },
+    },
+    now,
+  );
+  assert.match(html, /<b>2<\/b><span>Items waiting<\/span>/);
+  assert.match(html, /<a href="https:\/\/github.com\/example\/b\/issues\/8"[^>]*>blocked by b#8 \(open\)<\/a>/);
+  assert.match(html, /<summary>blocked by 2 open issues<\/summary>blocked by b#8 \(open\), b#9 \(open\)/);
+  assert.doesNotMatch(html, /issues\/8"[^>]*>blocked by b#8 \(open\), b#9/);
+  assert.doesNotMatch(html, /a#2<\/td><td>waits for/);
+});

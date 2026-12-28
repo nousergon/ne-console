@@ -5,7 +5,7 @@
  * "not recorded", never a number.
  */
 import { type Cell, heading, table, top } from './blocks.ts';
-import { html } from './page.ts';
+import { away, html } from './page.ts';
 import { PRAXIS_MAX_MS, type Read } from './praxis.ts';
 import { clock, fresh, type Json, list, num, object, text } from './record.ts';
 import type { S3 } from './s3.ts';
@@ -491,7 +491,7 @@ export function page(
   );
   const link = (url: string | undefined, words: string): string =>
     url && /^https:\/\//.test(url)
-      ? `<p>${html(words)}: <a href="${html(url)}">open it</a>.</p>`
+      ? `<p>${html(words)}: ${away(url, 'open it')}.</p>`
       : `<p>${html(words)}: where it is kept is not set.</p>`;
   const sign = `${link(links.signoff, "The test owner's agreement and verdict")}${link(links.checklist, 'What Praxis does and whether Shipru has it, line by line')}`;
   return [

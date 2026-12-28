@@ -2,7 +2,7 @@
  * The asks waiting on the operator, read from the open-asks check's record in S3. The check lists every open ask
  * issue and measures its closing condition; this only shows that list. Nothing here touches the database or GitHub.
  */
-import { html } from './page.ts';
+import { away, html } from './page.ts';
 import { head, type Json, problem, type Record_, text } from './record.ts';
 
 const WHAT = 'list of asks';
@@ -13,7 +13,6 @@ const OUTCOME: Record<string, string> = {
   UNMEASURABLE: 'Its closing condition could not be read.',
   NO_LINE: 'It has no closing condition.',
   BAD_LINE: 'Its closing condition cannot be parsed.',
-  APPROVAL: 'A pull request on a red line: it waits for your approval.',
 };
 
 /**
@@ -34,7 +33,7 @@ export const waiting = (rows: Json[], now: Date): number =>
 export function asks(found: Record_, now: Date): string {
   // An unread, old or failed list shows only why: its last rows are not shown as current.
   if (problem(found, now, WHAT)) return head(found, now, WHAT);
-  const top = `${head(found, now, WHAT)}<p class="note">A job rebuilds this list from GitHub every hour, and an ask leaves it when its issue or pull request closes. If a run is missed for 90 minutes, this block turns red and says when it last ran.</p>`;
+  const top = `${head(found, now, WHAT)}<p class="note">A job rebuilds this list from GitHub every 5 minutes, and an ask leaves it when its issue closes or is answered. If the job stops, this block turns red and says when it last ran.</p>`;
   const { now: due, later } = split(found.rows, now);
   const first = later
     .map((row) => text(row.due))
@@ -49,12 +48,10 @@ export function asks(found: Record_, now: Date): string {
       const repo = text(row.repo);
       const number = typeof row.number === 'number' ? row.number : 0;
       const outcome = text(row.outcome);
-      // A pull request's reason is its Merge: line; only the part before its first " · " names the red line.
-      const reason =
-        text(row.kind) === 'pull' ? `(${text(row.reason).split(' · ')[0]})`.replace('()', '') : text(row.reason);
-      const link = `https://github.com/${encodeURI(repo)}/${text(row.kind) === 'pull' ? 'pull' : 'issues'}/${number}`;
+      const reason = text(row.reason);
+      const link = `https://github.com/${encodeURI(repo)}/issues/${number}`;
       const meaning = OUTCOME[outcome] ?? `Unknown outcome ${outcome}.`;
-      return `<tr><td><a href="${html(link)}" target="_blank" rel="noopener">${html(text(row.title) || `${repo}#${number}`)}</a></td><td>${html(`${repo}#${number}`)}</td><td>${html(meaning)}${reason ? ` ${html(reason)}` : ''}</td></tr>`;
+      return `<tr><td>${away(link, text(row.title) || `${repo}#${number}`)}</td><td>${html(`${repo}#${number}`)}</td><td>${html(meaning)}${reason ? ` ${html(reason)}` : ''}</td></tr>`;
     })
     .join('');
   return `${top}<table><thead><tr><th>Ask</th><th>Where</th><th>State</th></tr></thead><tbody>${rows}</tbody></table>${note}`;
