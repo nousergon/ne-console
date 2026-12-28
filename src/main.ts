@@ -14,6 +14,7 @@ import { MENU } from './menu.ts';
 import { judge, read, type Sources } from './now.ts';
 import { read as nightly } from './overnight.ts';
 import { render } from './page.ts';
+import { itemKey, read as moves, page as path } from './path.ts';
 import { page as plan, read as tracks } from './plan.ts';
 import { read as box, page as platform } from './platform.ts';
 import { read as builder, page as praxis } from './praxis.ts';
@@ -97,6 +98,13 @@ const OWN: Record<string, (records: Records, at: Date, log: Log, query: URLSearc
   },
   work: async (records, at, log, query) => {
     const found = await recent(records, 'work', at, () => inFlight(records.s3, records.sources.shipru));
+    // One card's path, opened from the board.
+    const item = itemKey(query.get('item'));
+    if (item !== undefined) {
+      const paths = await recent(records, 'paths', at, () => moves(records.s3));
+      log('path', { read: Object.keys(paths).length > 0 });
+      return path(paths, found.ledger, found.shipru, item, at);
+    }
     const who = holder(query.get('who'));
     log('work', { sources: Object.values(found).filter((one) => Object.keys(one).length > 0).length, who });
     return board(found, at, who);

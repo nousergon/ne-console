@@ -371,10 +371,15 @@ const placed = (step: Step, all: Work[]): Work[] =>
       ? [...all].sort((a, b) => (b.since ?? 0) - (a.since ?? 0))
       : [...all].sort((a, b) => (a.since ?? Number.POSITIVE_INFINITY) - (b.since ?? Number.POSITIVE_INFINITY));
 
-/** A card: its name links to the pull request when in review, else the issue; slowness and blocks are said in words. */
+/** A card: its name opens its path (each move and run, with the issue and pull request linked there); slowness and
+ * blocks are said in words. A card with no issue key links to its issue or pull request. */
 function card(one: Work, now: Date, limit: Limit | undefined): string {
   const slow = late(one, now, limit);
-  const link = one.step === 'review' && one.pull ? one.pull : one.url;
+  const link = /#\d+$/.test(one.key)
+    ? `?${new URLSearchParams({ item: one.key })}`
+    : one.step === 'review' && one.pull
+      ? one.pull
+      : one.url;
   const name = one.label.length > 70 ? `${one.label.slice(0, 69)}…` : one.label;
   const facts = [
     one.holder && one.holder !== one.who ? `${one.who}, ${one.holder}` : one.who,
@@ -385,7 +390,7 @@ function card(one: Work, now: Date, limit: Limit | undefined): string {
     one.blocked ? `blocked: ${one.blocked}` : undefined,
   ].filter(Boolean);
   const style = slow ? ` style="background:${SHADE[slow]}"` : '';
-  return `<div class="card${one.blocked ? ' blocked' : ''}"${style}>${cell(link ? { text: name, href: link } : name)}<small>${html(facts.join(' · '))}</small></div>`;
+  return `<div class="card${one.blocked ? ' blocked' : ''}"${style}>${link?.startsWith('?') ? `<a href="${html(link)}">${html(name)}</a>` : cell(link ? { text: name, href: link } : name)}<small>${html(facts.join(' · '))}</small></div>`;
 }
 
 /** The board: one row per track, one column per step. */

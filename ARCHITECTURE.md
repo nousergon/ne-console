@@ -25,6 +25,7 @@ One row per module. A new module adds its row.
 | `src/router.ts`    | Router: model calls by program and model, latency, spend and routes that cannot be used                                                |
 | `src/plan.ts`      | Plan: each track's items done, in progress and next, and the week's plan score by track, from the ledger                               |
 | `src/work.ts`      | Work: a read-only board of every issue in flight by track and step, from the ledger, Shipru, Praxis and Gen; slices for Gen and Praxis |
+| `src/path.ts`      | One item's path from its Work card: its ledger moves and Shipru runs, from the ledger's paths and Shipru's record                      |
 | `src/delivery.ts`  | Delivery: open plan items, items landed and lines of code                                                                              |
 | `src/costs.ts`     | Costs: month against budget, lines over, subscription weeks used and paid CI minutes                                                   |
 | `src/platform.ts`  | Platform: failed units, disk, CPU and memory by service, alert delivery and the box's checks                                           |
