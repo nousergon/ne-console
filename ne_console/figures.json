@@ -228,12 +228,8 @@
       "page": "delivery",
       "label": "Passed review on the first try",
       "unit": "pct",
-      "check": "script",
-      "sources": {
-        "praxis": "ops/checks/praxis-metrics/latest.json"
-      },
-      "sql": "select json_extract(j,'$.last20_first_attempt_pct') from praxis where json_extract(j,'$.day')=(select max(json_extract(j,'$.day')) from praxis where json_extract(j,'$.day') <= date('now','-8 hours','-19 hours','-1 day'))",
-      "note": "the newest finished Praxis day, as the page reads it: a day closes at 7 PM Pacific the next day; Pacific is taken as UTC-8, so in summer time the check may read a day one hour early"
+      "check": "judged",
+      "why": "the page shows the newest finished Praxis day, which ends at 7 PM Los Angeles time with daylight saving; SQLite has no time zone rules, so a script would read the wrong day for an hour twice a year"
     },
     {
       "page": "delivery",
@@ -360,12 +356,8 @@
       "page": "plan",
       "label": "Items waiting",
       "unit": "count",
-      "check": "script",
-      "sources": {
-        "plan": "ops/checks/issue-ledger/rows.json"
-      },
-      "sql": "select count(*) from plan i where json_extract(i.j,'$.table')='item' and ((json_extract(i.j,'$.state')='waiting' and not (json_array_length(coalesce(json_extract(i.j,'$.blocked_by'),'[]'))>0 and not exists (select 1 from json_each(json_extract(i.j,'$.blocked_by')) b where json_extract(b.value,'$.open')) and not (coalesce(json_extract(i.j,'$.waits_for'),'') = 'proof' or coalesce(json_extract(i.j,'$.waits_for'),'') glob 'proof: [^ ]*'))) or (json_extract(i.j,'$.state')='not started' and exists (select 1 from json_each(coalesce(json_extract(i.j,'$.blocked_by'),'[]')) b where json_extract(b.value,'$.open'))))",
-      "note": "counted after GitHub's blockers are read, as the page counts them (record.ts standing): an open blocker makes an item wait; when all have closed, an item waiting for anything but proof of its own close is not started"
+      "check": "judged",
+      "why": "counted by the console's own standing rule (blockers and proof reasons); a second copy of that rule in SQL drifts from it"
     },
     {
       "page": "plan",
@@ -434,56 +426,36 @@
       "page": "praxis",
       "label": "Items landed",
       "unit": "count",
-      "check": "script",
-      "sources": {
-        "praxis": "ops/checks/praxis-metrics/latest.json"
-      },
-      "sql": "select json_extract(j,'$.landed') from praxis where json_extract(j,'$.day')=(select max(json_extract(j,'$.day')) from praxis where json_extract(j,'$.day') <= date('now','-8 hours','-19 hours','-1 day'))",
-      "note": "the newest finished Praxis day, as the page reads it: a day closes at 7 PM Pacific the next day; Pacific is taken as UTC-8, so in summer time the check may read a day one hour early"
+      "check": "judged",
+      "why": "the page shows the newest finished Praxis day, which ends at 7 PM Los Angeles time with daylight saving; SQLite has no time zone rules, so a script would read the wrong day for an hour twice a year"
     },
     {
       "page": "praxis",
       "label": "Of the last 20 finished items, landed",
       "unit": "pct",
-      "check": "script",
-      "sources": {
-        "praxis": "ops/checks/praxis-metrics/latest.json"
-      },
-      "sql": "select json_extract(j,'$.last20_final_pct') from praxis where json_extract(j,'$.day')=(select max(json_extract(j,'$.day')) from praxis where json_extract(j,'$.day') <= date('now','-8 hours','-19 hours','-1 day'))",
-      "note": "the newest finished Praxis day, as the page reads it: a day closes at 7 PM Pacific the next day; Pacific is taken as UTC-8, so in summer time the check may read a day one hour early"
+      "check": "judged",
+      "why": "the page shows the newest finished Praxis day, which ends at 7 PM Los Angeles time with daylight saving; SQLite has no time zone rules, so a script would read the wrong day for an hour twice a year"
     },
     {
       "page": "praxis",
       "label": "Cost per landed item",
       "unit": "usd",
-      "check": "script",
-      "sources": {
-        "praxis": "ops/checks/praxis-metrics/latest.json"
-      },
-      "sql": "select json_extract(j,'$.usd_per_landed') from praxis where json_extract(j,'$.day')=(select max(json_extract(j,'$.day')) from praxis where json_extract(j,'$.day') <= date('now','-8 hours','-19 hours','-1 day'))",
-      "note": "the newest finished Praxis day, as the page reads it: a day closes at 7 PM Pacific the next day; Pacific is taken as UTC-8, so in summer time the check may read a day one hour early"
+      "check": "judged",
+      "why": "the page shows the newest finished Praxis day, which ends at 7 PM Los Angeles time with daylight saving; SQLite has no time zone rules, so a script would read the wrong day for an hour twice a year"
     },
     {
       "page": "praxis",
       "label": "Claim to landing, median",
       "unit": "text",
-      "check": "script",
-      "sources": {
-        "praxis": "ops/checks/praxis-metrics/latest.json"
-      },
-      "sql": "select json_extract(j,'$.claim_to_landing_p50_s') from praxis where json_extract(j,'$.day')=(select max(json_extract(j,'$.day')) from praxis where json_extract(j,'$.day') <= date('now','-8 hours','-19 hours','-1 day'))",
-      "note": "the newest finished Praxis day, as the page reads it: a day closes at 7 PM Pacific the next day; Pacific is taken as UTC-8, so in summer time the check may read a day one hour early"
+      "check": "judged",
+      "why": "the page shows the newest finished Praxis day, which ends at 7 PM Los Angeles time with daylight saving; SQLite has no time zone rules, so a script would read the wrong day for an hour twice a year"
     },
     {
       "page": "praxis",
       "label": "Waiting on a person",
       "unit": "count",
-      "check": "script",
-      "sources": {
-        "praxis": "ops/checks/praxis-metrics/latest.json"
-      },
-      "sql": "select json_extract(j,'$.waiting_for_person') from praxis where json_extract(j,'$.day')=(select max(json_extract(j,'$.day')) from praxis where json_extract(j,'$.day') <= date('now','-8 hours','-19 hours','-1 day'))",
-      "note": "the newest finished Praxis day, as the page reads it: a day closes at 7 PM Pacific the next day; Pacific is taken as UTC-8, so in summer time the check may read a day one hour early"
+      "check": "judged",
+      "why": "the page shows the newest finished Praxis day, which ends at 7 PM Los Angeles time with daylight saving; SQLite has no time zone rules, so a script would read the wrong day for an hour twice a year"
     },
     {
       "page": "router",
