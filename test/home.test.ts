@@ -113,11 +113,16 @@ test('a weekday with no order book for today is never shown as in', async () => 
   assert.equal(todayBook(found('2026-12-24'), new Date('2026-12-26T16:00:00Z')).tone, 'plain');
 });
 
-test("Home's Shipru landed count is never taken from an old record, nor counts a future or older landing", () => {
+test("Home's night tile counts Shipru's landings, idle stretch and open reviews from a current record only, and drops Praxis once its record stops", () => {
   const until = new Date(now.getTime() + 3_600_000);
   const at = (hours: number) => new Date(now.getTime() - hours * 3_600_000).toISOString();
-  const issue = (ended: string) => ({ table: 'issue', stage: 'landed', ended });
-  const home = (shipru: Record<string, unknown>) =>
+  const run = (stage: string, taken: number, ended?: number) => ({
+    table: 'issue',
+    stage,
+    taken: at(taken),
+    ...(ended === undefined ? {} : { ended: at(ended) }),
+  });
+  const home = (shipru: Record<string, unknown>, praxisAt = 0) =>
     page(
       {
         waiting: { rows: [], status: 'ok', ranAt: now, validUntil: until },
@@ -127,7 +132,7 @@ test("Home's Shipru landed count is never taken from an old record, nor counts a
         costs: { ledger: {}, minutes: {}, problem: 'unread' },
         praxis: {
           praxis: {
-            generated_utc: at(0),
+            generated_utc: at(praxisAt),
             cadence_minutes: 30,
             rows: [
               { table: 'day', day: '2026-12-22', landed: 50 },
@@ -141,10 +146,27 @@ test("Home's Shipru landed count is never taken from an old record, nor counts a
       },
       now,
     );
-  const rows = [issue(at(2)), issue(at(-2)), issue(at(30))];
-  assert.match(home({ generated_utc: at(0), cadence_minutes: 30, rows }), /Shipru 1 in the last 24 h/);
+  // The night began 15 h before `now`. Busy 1-2 h and 12-13 h into it, a review open for the last hour; a landing in
+  // the future and one before the night are not counted.
+  const rows = [
+    run('landed', 14, 13),
+    run('landed', 3, 2),
+    run('reviewing', 1),
+    run('landed', -3, -2),
+    run('landed', 31, 30),
+  ];
+  const tile = (html: string) => /<b>([^<]+)<\/b><span>Landed since [^<]+<\/span><small>([^<]+)<\/small>/.exec(html);
+  const fresh = tile(home({ generated_utc: at(0), cadence_minutes: 30, rows }));
+  assert.equal(fresh?.[1], '4');
+  assert.match(
+    fresh?.[2] ?? '',
+    /^Shipru 2; Praxis 2; Shipru idle 10 h at most, from .*; 1 in review, the oldest 1 h$/,
+  );
+  const praxisStopped = tile(home({ generated_utc: at(0), cadence_minutes: 30, rows }, 5));
+  assert.equal(praxisStopped?.[1], '2');
+  assert.doesNotMatch(praxisStopped?.[2] ?? '', /Praxis/);
   const old = home({ generated_utc: at(5), cadence_minutes: 30, rows });
-  assert.match(old, /Shipru not known/);
+  assert.equal(tile(old)?.[1], '–');
   assert.match(old, /Shipru record/);
 });
 

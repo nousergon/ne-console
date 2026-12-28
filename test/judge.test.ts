@@ -539,3 +539,16 @@ test("the pool comparison is not known when its start is not set or Praxis's iss
     /pool split starts, or its tracker, is not set/,
   );
 });
+
+test('a units scan that read every unit and found something still shows the units, so a failed unit is never hidden', () => {
+  const failed = { unit: 'a.service', kind: 'service', active_state: 'failed' };
+  const scan = (status: string) => ({
+    id: 'box-units',
+    found: { status, ran_at: recent, cadence_minutes: 15, summary: '1 units read' },
+  });
+  const seen = box([failed], [scan('attention'), ok('alert-delivery')], 40);
+  assert.match(seen, /a\.service/);
+  assert.doesNotMatch(seen, /cannot be fully seen/);
+  const errored = box([failed], [scan('error'), ok('alert-delivery')], 40);
+  assert.match(errored, /cannot be fully seen/);
+});

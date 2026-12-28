@@ -27,6 +27,55 @@ const at = (value: unknown): number | undefined => {
   return Number.isNaN(moment) ? undefined : moment;
 };
 
+/** What Shipru did since `from`: landed, its longest idle stretch, and its reviews open now with the oldest. */
+export type Night = {
+  landed: number;
+  idle?: { minutes: number; from: number; to: number };
+  reviews: number;
+  oldestMinutes?: number;
+};
+/** Shown only from this long: shorter gaps between tries are how Shipru works, not idleness. */
+const IDLE_MIN_MINUTES = 30;
+/** A run in these stages has its pull request open for review or merging, as on the Work board. */
+const IN_REVIEW = new Set(['reviewing', 'landing']);
+
+/**
+ * Shipru's night from its issue rows: an issue counts as landed when it landed inside the night, Shipru was idle while
+ * no run was open, and a review is open while a run in review has not ended. Each run is one row from taken to ended.
+ */
+export function night(record: Json, from: number, now: Date): Night {
+  const end = now.getTime();
+  const runs = list(record.rows).filter((row) => row.table === 'issue');
+  const landed = runs.filter((row) => {
+    const ended = at(row.ended);
+    return text(row.stage) === 'landed' && ended !== undefined && ended > from && ended <= end;
+  }).length;
+  // The busy spans, clipped to the night and merged in order; the idle stretches lie between them.
+  const spans = runs
+    .map((row): [number, number] => [Math.max(at(row.taken) ?? end, from), Math.min(at(row.ended) ?? end, end)])
+    .filter(([start, stop]) => start < stop)
+    .sort((a, b) => a[0] - b[0]);
+  let idle: Night['idle'];
+  let cursor = from;
+  for (const [start, stop] of [...spans, [end, end] as [number, number]]) {
+    if (
+      start > cursor &&
+      start - cursor >= IDLE_MIN_MINUTES * 60_000 &&
+      (!idle || start - cursor > idle.minutes * 60_000)
+    )
+      idle = { minutes: Math.round((start - cursor) / 60_000), from: cursor, to: start };
+    cursor = Math.max(cursor, stop);
+  }
+  const open = runs.filter((row) => IN_REVIEW.has(text(row.stage)) && at(row.ended) === undefined);
+  const oldest = Math.min(...open.map((row) => at(row.taken) ?? end));
+  return {
+    landed,
+    ...(idle ? { idle } : {}),
+    reviews: open.length,
+    ...(open.length ? { oldestMinutes: Math.round((end - oldest) / 60_000) } : {}),
+  };
+}
+
 export function page(record: Json, work: string, components: string, now: Date): string {
   const read = fresh(record, now, MAX_MS, 'Shipru record', { rows: 'list' });
   const rows = read.problem ? [] : list(read.value.rows);

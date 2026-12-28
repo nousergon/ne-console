@@ -49,8 +49,11 @@ export function page(found: Read, components: string, now: Date): string {
   const scanCheck = found.checks.find((check) => check.id === 'box-units')?.found ?? {};
   const counted = Number(/(\d+) units read/.exec(text(scanCheck.summary))?.[1]);
   const paired = sameRun(found.unitsAt, scanCheck.ran_at) && counted === found.units.length;
+  // A scan that read every unit and found something says attention: its rows are complete and used, while its finding
+  // still counts against the box below. Only a scan that is unknown, failed or out of date leaves the rows unused.
   const scan = paired ? verdictOf(scanCheck, now) : 'unknown';
-  const known = found.units.length > 0 && unitsStale === undefined && scan === 'ok';
+  const complete = scan !== 'unknown' && ['ok', 'attention'].includes(text(scanCheck.status));
+  const known = found.units.length > 0 && unitsStale === undefined && complete;
   const units = known ? found.units : [];
   const failed = units.filter((row) => row.active_state === 'failed');
   const services = units.filter((row) => row.kind === 'service' && row.active_state === 'active');
