@@ -38,9 +38,9 @@ const shipru = {
   ],
 };
 
-test("every card on Work opens its item's path, never only GitHub", () => {
+test("every card opens its item's path on Work from any page under /p/, never only GitHub or the page it sits on", () => {
   const html = board({ ledger, shipru: {}, praxis: {}, gen: {} }, now);
-  assert.match(html, /<a href="\?item=krepis%237">Fix it<\/a>/);
+  assert.match(html, /<a href="work\?item=krepis%237">Fix it<\/a>/);
 });
 
 test("an item's path lists its ledger moves in order and its Shipru runs with each stage's minutes, and no other item's", () => {
