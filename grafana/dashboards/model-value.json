@@ -1,0 +1,373 @@
+{
+  "uid": "model-value",
+  "title": "What each model yields per dollar",
+  "tags": [],
+  "schemaVersion": 41,
+  "editable": false,
+  "refresh": "",
+  "time": {
+    "from": "now-90d",
+    "to": "now"
+  },
+  "timepicker": {
+    "refresh_intervals": [],
+    "hidden": true
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "period",
+        "label": "Period",
+        "type": "custom",
+        "query": "day,week,month,all",
+        "current": {
+          "text": "week",
+          "value": "week"
+        },
+        "options": [
+          {
+            "text": "day",
+            "value": "day",
+            "selected": false
+          },
+          {
+            "text": "week",
+            "value": "week",
+            "selected": true
+          },
+          {
+            "text": "month",
+            "value": "month",
+            "selected": false
+          },
+          {
+            "text": "all",
+            "value": "all",
+            "selected": false
+          }
+        ]
+      },
+      {
+        "name": "cut",
+        "label": "By",
+        "type": "custom",
+        "query": "model,role,complexity,kind,repository,caller",
+        "current": {
+          "text": "model",
+          "value": "model"
+        },
+        "options": [
+          {
+            "text": "model",
+            "value": "model",
+            "selected": true
+          },
+          {
+            "text": "role",
+            "value": "role",
+            "selected": false
+          },
+          {
+            "text": "complexity",
+            "value": "complexity",
+            "selected": false
+          },
+          {
+            "text": "kind",
+            "value": "kind",
+            "selected": false
+          },
+          {
+            "text": "repository",
+            "value": "repository",
+            "selected": false
+          },
+          {
+            "text": "caller",
+            "value": "caller",
+            "selected": false
+          }
+        ]
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "table",
+      "title": "Merged per dollar, by ${cut} and ${period}",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT CASE ${period:sqlstring} WHEN 'day' THEN date::text WHEN 'week' THEN 'week of ' || week::text WHEN 'month' THEN to_char(month, 'YYYY-MM') ELSE 'all time' END AS period, CASE ${cut:sqlstring} WHEN 'role' THEN role WHEN 'complexity' THEN complexity WHEN 'kind' THEN kind WHEN 'repository' THEN repository WHEN 'caller' THEN caller ELSE model END AS cut, payment,\n  round((sum(merged) / nullif(sum(paid_usd), 0))::numeric, 2) AS merged_per_paid_usd,\n  round((sum(merged) / nullif(sum(api_usd), 0))::numeric, 2) AS merged_per_api_usd,\n  round(sum(api_usd)::numeric, 2) AS api_price_usd,\n  sum(merged) AS merged,\n  sum(attempts) AS attempts,\n  round((100.0 * sum(first_review_passed) / nullif(sum(merged), 0))::numeric, 0) AS first_review_passed_pct,\n  round(sum(paid_usd)::numeric, 2) AS paid_usd,\n  sum(unknown_cost_sessions) AS sessions_without_price\nFROM console.work_period\nGROUP BY 1, 2, 3\nORDER BY 1 DESC, merged_per_paid_usd DESC NULLS LAST",
+          "format": "table",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "gridPos": {
+        "h": 18,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "not known"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "period"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Period"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "cut"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "${cut}"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "payment"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Payment"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "merged_per_paid_usd"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Merged per paid USD (plan rows: at least)"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "merged_per_api_usd"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Merged per USD at API price"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "api_price_usd"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "API-price USD"
+              },
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "merged"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Merged"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "attempts"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Attempts"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "first_review_passed_pct"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "First review passed"
+              },
+              {
+                "id": "unit",
+                "value": "percent"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "paid_usd"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Paid USD"
+              },
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "sessions_without_price"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Sessions without a price"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "id": 2,
+      "type": "table",
+      "title": "Which sources have rows",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "console"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "console"
+          },
+          "rawSql": "SELECT s.source, max(w.date) AS newest_day, count(DISTINCT w.date) AS days\nFROM (VALUES ('router'), ('praxis'), ('shipru')) AS s(source)\nLEFT JOIN console.work_day AS w USING (source)\nGROUP BY 1 ORDER BY 1",
+          "format": "table",
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "gridPos": {
+        "h": 5,
+        "w": 12,
+        "x": 0,
+        "y": 18
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "no rows yet"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "source"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Source"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "newest_day"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Newest day"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "days"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Days with rows"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "text",
+      "title": "Reading these figures",
+      "gridPos": {
+        "h": 5,
+        "w": 12,
+        "x": 12,
+        "y": 18
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "Each row sums the day rows of `console.work_period` and divides after summing, so no rate is an average of rates. **Merged per paid USD** is the main figure. For plan rows paid USD is the plan's daily price split by token share, an upper bound, so their figure is a lower bound. An unknown value shows as (none); an empty cell is not known, never zero. Shipru's own rows join when its day record lands; until then the sources table shows it with no rows."
+      }
+    }
+  ]
+}
