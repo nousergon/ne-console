@@ -4,6 +4,7 @@
  * the ledger's done: closed with proof.
  */
 import { type Cell, day, heading, type Tile, type Tone, table, top, verdict, worst } from './blocks.ts';
+import { html } from './page.ts';
 import { fresh, type Json, json, list, num, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
@@ -71,16 +72,15 @@ const percent = (part: number, whole: number): string => (whole ? `${Math.round(
 export function week(found: Json | undefined, titles: Map<string, string>, now: Date): { tile: Tile; html: string } {
   const record = fresh(found, now, PLAN_MAX_MS, "week's plan record", { rows: 'list' });
   const rows = list(record.value.rows).filter((row) => row.table === 'cycle');
-  const starts = rows
-    .map((row) => text(row.starts))
-    .sort()
-    .at(-1);
-  const plan = rows.filter((row) => text(row.starts) === starts);
-  if (record.problem || plan.length === 0) {
-    const why = record.problem ?? "No issue is on a week's plan.";
+  // The plan in force is the newest that has started; next week's, made early, waits for its start.
+  const begun = rows.map((row) => time(row.starts)).filter((at) => at > 0 && at <= now.getTime());
+  const starts = begun.length ? Math.max(...begun) : undefined;
+  const plan = rows.filter((row) => time(row.starts) === starts);
+  if (record.problem || starts === undefined || plan.length === 0) {
+    const why = record.problem ?? "No week's plan has started.";
     return {
       tile: { label: "Week's plan score", value: '–', note: why, tone: 'unknown' },
-      html: `${heading("This week's plan")}<p class="note">Not known: ${why}</p>`,
+      html: `${heading("This week's plan")}<p class="note">${html(`Not known: ${why}`)}</p>`,
     };
   }
   const expected = plan.filter((row) => row.added !== true);
@@ -88,7 +88,10 @@ export function week(found: Json | undefined, titles: Map<string, string>, now: 
   const finished = (some: Json[]): number => some.filter((row) => row.state === 'finished').length;
   const dropped = (some: Json[]): number => some.filter((row) => row.state === 'not planned').length;
   const name = text(plan[0]?.milestone);
-  const due = text(plan[0]?.due).slice(0, 10);
+  // Dates are read and written again, never passed through as given.
+  const dueAt = time(plan[0]?.due);
+  const due = dueAt ? new Date(dueAt).toISOString().slice(0, 10) : '';
+  const ended = dueAt > 0 && dueAt < now.getTime();
   const groups = new Map<string, Json[]>();
   for (const row of plan) {
     const key = text(row.track);
@@ -118,9 +121,9 @@ export function week(found: Json | undefined, titles: Map<string, string>, now: 
     tile: {
       label: "Week's plan score",
       value: percent(done, expected.length),
-      note: `${done} of ${expected.length} expected finished${due ? `; ends ${due}` : ''}; ${added.length} added`,
+      note: `${done} of ${expected.length} expected finished${due ? `; ${ended ? 'ended' : 'ends'} ${due}` : ''}; ${added.length} added`,
     },
-    html: `${heading(`This week's plan: ${name}`)}<p class="note">Started ${text(starts).slice(0, 16).replace('T', ' ')} UTC${due ? `, due ${due}` : ''}. Expected: on the plan when it started. Finished: closed as completed; one closed as not planned stays expected and unfinished. Added: put on the plan after it started, counted apart and not in the score. ${done} of ${expected.length} expected finished (${percent(done, expected.length)}); ${finished(added)} of ${added.length} added finished.</p>${table(
+    html: `${heading(`${ended ? 'The last plan, ended' : "This week's plan"}: ${name}`)}<p class="note">${html(`Started ${new Date(starts).toISOString().slice(0, 16).replace('T', ' ')} UTC${due ? `, ${ended ? 'ended' : 'due'} ${due}` : ''}${ended ? ', and no later plan has started' : ''}. Expected: on the plan when it started. Finished: closed as completed; one closed as not planned stays expected and unfinished. Added: put on the plan after it started, counted apart and not in the score. ${done} of ${expected.length} expected finished (${percent(done, expected.length)}); ${finished(added)} of ${added.length} added finished.`)}</p>${table(
       ['Track', 'Expected', 'Finished', 'Score', 'Not planned', 'Added'],
       trackRows.map(({ cells, tone }) => ({ cells, tone })),
       '',

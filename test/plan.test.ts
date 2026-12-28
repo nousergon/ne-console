@@ -165,6 +165,8 @@ test("the week's score counts an issue closed as not planned as expected and lea
           row('a#2', 'plans#1', 'not planned'),
           row('a#3', 'plans#1', 'finished', true),
           row('a#4', '', 'open'),
+          // Next week's plan, made early: not in force until it starts.
+          { ...row('a#9', 'plans#1', 'finished'), milestone: 'next <b>week</b>', starts: '2027-01-04T17:00:00Z' },
         ],
       },
     },
@@ -173,6 +175,34 @@ test("the week's score counts an issue closed as not planned as expected and lea
   assert.match(html, /1 of 3 expected finished \(33%\); 1 of 1 added finished/);
   assert.match(html, /plans#1<\/td><td>2<\/td><td>1<\/td><td>50%<\/td><td>1<\/td><td>1<\/td>/);
   assert.match(html, /No track: its parent is not a track/);
+  assert.doesNotMatch(html, /next &lt;b&gt;week/);
+});
+
+test("a plan past its due date with no later one started reads as ended, and a ledger value can't add markup", () => {
+  const html = page(
+    {
+      ledger,
+      plan: { generated_utc: at, rows: [] },
+      week: {
+        generated_utc: at,
+        rows: [
+          {
+            table: 'cycle',
+            milestone: '<script>x</script>',
+            starts: '2026-12-14T17:00:00Z',
+            due: '2026-12-21T07:59:59Z',
+            track: '',
+            state: 'finished',
+            added: false,
+          },
+        ],
+      },
+    },
+    now,
+  );
+  assert.match(html, /The last plan, ended/);
+  assert.match(html, /ended 2026-12-21/);
+  assert.doesNotMatch(html, /<script>/);
 });
 
 test("a missing week's plan record shows the score as not known, never as zero", () => {
