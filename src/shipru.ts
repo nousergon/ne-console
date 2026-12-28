@@ -147,12 +147,31 @@ export function page(record: Json, work: string, components: string, now: Date):
       })),
     read.problem ? 'Not known: see the reason above.' : 'No model ran today.',
   );
+  const comparison = table(
+    ['Model', 'Solved', 'Minutes', 'Cost'],
+    rows
+      .filter((row) => row.table === 'compare')
+      .sort((a, b) => (num(b.solved) ?? 0) - (num(a.solved) ?? 0) || (num(a.minutes) ?? 0) - (num(b.minutes) ?? 0))
+      .map((row) => {
+        const cost = num(row.usd);
+        return {
+          cells: [
+            text(row.model),
+            `${num(row.solved) ?? 0} of ${num(row.of) ?? 0}`,
+            String(num(row.minutes) ?? 0),
+            (num(row.unknown_cost) ?? 0) > 0 && cost === 0 ? 'on a plan' : usd(cost),
+          ],
+        };
+      }),
+    read.problem ? 'Not known: see the reason above.' : 'No comparison yet.',
+  );
   return [
     top(said, 'plain', numbers, { problems: [read.problem] }),
     '<p class="note">Shipru takes issues marked ready, drafts the change, checks it, has it reviewed and merges it. This page shows what it landed, what it holds now and what stopped. How it compares with Praxis on the same issues is on the Shipru vs Praxis page.</p>',
     `<h2>Stopped in the last 24 hours</h2>${stops}`,
     `<h2>Work in flight</h2>${work}`,
     `<h2>Models</h2>${models}`,
+    `<h2>Which model solves most</h2><p class="note">${html('Every night each model tries issues that were solved before. A task counts as solved when the tests of the real change pass.')}</p>${comparison}`,
     read.problem ? '' : `<p class="note">${html(text(read.value.summary))}</p>`,
     components,
   ].join('');
