@@ -75,8 +75,11 @@ test("an item's path lists its ledger moves in order and its Shipru runs with ea
   assert.match(html, /krepis\/pull\/8/);
 });
 
-test('a stale paths record says the path is not known, never that the item has no moves', () => {
-  const html = page({ generated_utc: '2026-12-27T00:00:00Z', rows: [] }, ledger, shipru, 'krepis#7', now);
-  assert.match(html, /Not known in full/);
+test('a stale record is left out of the counts and its fields read not known, never none', () => {
+  const stale = { generated_utc: '2026-12-27T00:00:00Z', rows: [] };
+  const html = page(stale, stale, shipru, 'krepis#7', now);
+  assert.match(html, /krepis#7: 1 Shipru run\. Not known in full/);
+  assert.doesNotMatch(html, /moves? on the ledger|Nothing on the ledger/);
+  assert.match(html, /<td>not known<\/td><td>not known<\/td>/);
   assert.match(html, /Not known: the paths record is not current/);
 });

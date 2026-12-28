@@ -50,15 +50,23 @@ export function page(paths: Json, ledger: Json, shipru: Json, key: string, now: 
   const owner = /^([\w.-]+)\/([\w.-]+)#(\d+)/.exec(text(runs[0]?.item));
   const url = text(item?.url) || (owner ? `https://github.com/${owner[1]}/${owner[2]}/issues/${owner[3]}` : '');
   const name: Cell = url.startsWith('https://') ? { text: `${key}${title ? ` ${title}` : ''}`, href: url } : key;
-  const known = [moves.problem, runner.problem].filter((one): one is string => one !== undefined);
-  const said =
-    mine.length || runs.length
-      ? `${key}: ${mine.length} move${mine.length === 1 ? '' : 's'} on the ledger, ${runs.length} Shipru run${runs.length === 1 ? '' : 's'}.`
+  const known = [plan.problem, moves.problem, runner.problem].filter((one): one is string => one !== undefined);
+  const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`;
+  // A source with a problem is left out of the counts: an empty list there means not known, never none.
+  const counted = [
+    moves.problem ? undefined : `${plural(mine.length, 'move')} on the ledger`,
+    runner.problem ? undefined : plural(runs.length, 'Shipru run'),
+  ].filter((one): one is string => one !== undefined);
+  const said = !counted.length
+    ? `${key}:`
+    : mine.length || runs.length || known.length
+      ? `${key}: ${counted.join(', ')}.`
       : `Nothing on the ledger or in Shipru's record names ${key}.`;
+  const field = (value: unknown): string => text(value) || (plan.problem ? 'not known' : '–');
   return [
     verdict(known.length ? `${said} Not known in full: ${known.join('; ')}` : said, known.length ? 'unknown' : 'plain'),
     `<p class="note"><a href="?">Back to the board</a> · ${html(`The ledger's moves come from the issue's own history on GitHub; Shipru's runs come from its record. Times are UTC.`)}</p>`,
-    `${heading('Issue')}${table(['Issue', 'Track', 'Now'], [{ cells: [name, text(item?.track) || '–', text(item?.state) || '–'] }], '')}`,
+    `${heading('Issue')}${table(['Issue', 'Track', 'Now'], [{ cells: [name, field(item?.track), field(item?.state)] }], '')}`,
     `${heading('On the ledger')}${table(
       ['When', 'From', 'To', 'Who', 'Waits for', 'Evidence'],
       mine.map((row) => ({
