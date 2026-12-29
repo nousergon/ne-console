@@ -24,6 +24,7 @@ One row per module. A new module adds its row.
 | `src/gen.ts`              | Gen: answering, conversation tests on the newest build, release, backup and calls                                                      |
 | `src/router.ts`           | Router: model calls by program and model, latency, spend and routes that cannot be used                                                |
 | `src/plan.ts`             | Plan: each track's items done, in progress and next, and the week's plan score by track, from the ledger                               |
+| `src/cycle.ts`            | The week's plans from the ledger's cycle record, read strictly once: any row its contract does not allow makes the record not known    |
 | `src/work.ts`             | Work: a read-only board of every issue in flight by track and step, from the ledger, Shipru, Praxis and Gen; slices for Gen and Praxis |
 | `src/path.ts`             | One item's path from its Work card: its ledger moves and Shipru runs, from the ledger's paths and Shipru's record                      |
 | `src/delivery.ts`         | Delivery: open plan items, items landed and lines of code                                                                              |
