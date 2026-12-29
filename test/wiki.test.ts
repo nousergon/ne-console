@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { S3 } from '../src/s3.ts';
+import { text } from '../src/text.ts';
 import { page, read } from '../src/wiki.ts';
 
 const now = new Date('2026-12-24T18:00:00Z');
@@ -42,28 +43,16 @@ test('a script tag or javascript: link in a page is shown as text, never run or 
 });
 
 test('a relative link resolves to the right ?page= in the snapshot', () => {
-  const html = page(
-    {
-      snapshot: snapshot([
-        { path: 'index.md', body: 'See [the guide](docs/guide.md).' },
-        { path: 'docs/guide.md', body: 'Back [home](../index.md).' },
-      ]),
-    },
-    now,
-    { page: 'index.md' },
-  );
-  assert.match(html, /href="\?page=docs\/guide\.md"/);
-  const nested = page(
-    {
-      snapshot: snapshot([
-        { path: 'index.md', body: '' },
-        { path: 'docs/guide.md', body: 'Back [home](../index.md).' },
-      ]),
-    },
-    now,
-    { page: 'docs/guide.md' },
-  );
-  assert.match(nested, /href="\?page=index\.md"/);
+  const found = {
+    snapshot: snapshot([
+      { path: 'docs/a b.md', body: 'Back [home](../index.md).' },
+      { path: 'index.md', body: 'See [the guide](docs/a%20b.md#intro) and [broken](bad%.md).' },
+    ]),
+  };
+  const html = page(found, now, { page: 'index.md' });
+  assert.match(html, /href="\?page=docs\/a%20b\.md"/);
+  assert.doesNotMatch(html, /href="[^"]*bad/);
+  assert.match(page(found, now, { page: 'docs/a b.md' }), /href="\?page=index\.md"/);
 });
 
 test('a new folder under experts appears as an agent with no code change', () => {
@@ -92,7 +81,7 @@ test('an old snapshot is marked out of date with its reason', () => {
   const html = page({ snapshot: snapshot([{ path: 'index.md', body: 'Shared.' }], { generated_at: old }) }, now);
   assert.equal(verdictTone(html), '#fde9c8');
   assert.match(html, /out of date/);
-  assert.match(html, /generated/);
+  assert.match(html, /it was written/);
 });
 
 test('a missing, unreadable or newer-schema snapshot says the wiki is not known with the reason', async () => {
@@ -112,4 +101,74 @@ test('a missing, unreadable or newer-schema snapshot says the wiki is not known 
   const refused = await read(newer);
   assert.match(refused.problem ?? '', /schema 2/);
   assert.match(page(refused, now), /schema 2/);
+});
+
+test('a partial snapshot cannot hide a broken page behind a valid index', () => {
+  const good = snapshot([{ path: 'index.md', body: 'Visible index' }]);
+  for (const broken of [
+    { ...good, committed_at: undefined },
+    { ...good, generated_at: 'invalid' },
+    { ...good, pages: [...good.pages, null] },
+    snapshot([{ path: 'index.md' }]),
+    snapshot([{ path: 'index.md', body: 'Visible index', description: '' }]),
+  ]) {
+    const html = page({ snapshot: broken }, now);
+    assert.equal(verdictTone(html), '#fde9c8');
+    assert.match(html, /not known/);
+    assert.doesNotMatch(html, /Visible index/);
+  }
+});
+
+test('duplicate paths cannot give an agent two different index pages', () => {
+  const path = 'experts/x/index.md';
+  const found = {
+    snapshot: snapshot([
+      { path, body: 'First' },
+      { path, body: 'Second' },
+    ]),
+  };
+  for (const view of [{ agent: 'x' }, { page: path }]) {
+    const html = page(found, now, view);
+    assert.match(html, /duplicate/);
+    assert.doesNotMatch(html, /First|Second/);
+  }
+});
+
+test('a malformed schema cannot expose rejected data in either view', async () => {
+  const found = await read({
+    list: async () => [],
+    get: async () => JSON.stringify({ schema: { private: 'rejected' } }),
+  });
+  const html = page(found, now);
+  assert.match(html, /invalid schema/);
+  assert.doesNotMatch(html + text(html), /rejected/);
+});
+
+test('an agent without an index opens the first snapshot page and keeps same-named pages distinguishable in text', () => {
+  const found = {
+    snapshot: snapshot([
+      { path: 'experts/x/Z.md', body: 'First body' },
+      { path: 'experts/x/a.md', body: 'Second body' },
+    ]),
+  };
+  const agent = text(page(found, now, { agent: 'x' }));
+  assert.match(agent, /First body/);
+  assert.doesNotMatch(agent, /Second body/);
+  assert.match(agent, /Page \(\?page=experts\/x\/Z.md\)/);
+  assert.match(agent, /Page \(\?page=experts\/x\/a.md\)/);
+});
+
+test('emphasis cannot strip underscores from check names', () => {
+  const html = page(
+    { snapshot: snapshot([{ path: 'index.md', body: 'gen_state_backup and _gen_state_backup_' }]) },
+    now,
+  );
+  assert.match(html, /gen_state_backup and <em>gen_state_backup<\/em>/);
+  assert.match(text(html), /gen_state_backup and gen_state_backup/);
+});
+
+test('a comment cannot swallow the next command in a text code block', () => {
+  const code = '# comment\n  echo "<ok>"';
+  const found = { snapshot: snapshot([{ path: 'index.md', body: `~~~sh\n${code}\n~~~` }]) };
+  assert.ok(text(page(found, now)).includes(code));
 });

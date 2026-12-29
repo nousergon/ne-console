@@ -3,9 +3,9 @@
  * `experts/`, each agent's wiki is its folder under `experts/<agent>/`, and one page can be opened by its path. A
  * missing or unreadable snapshot says the wiki is not known, never that it is empty.
  */
-import { ago, type Tone, top } from './blocks.ts';
+import { ago, top } from './blocks.ts';
 import { away, html } from './page.ts';
-import { clock, type Json, list, missing, object, text, time } from './record.ts';
+import { clock, type Json, json, list, missing, stale, text, time } from './record.ts';
 import type { S3 } from './s3.ts';
 
 /** The wiki snapshot's key in the records bucket, written hourly. */
@@ -16,25 +16,19 @@ const MAX_MS = 3 * 3_600_000;
 export type Read = { snapshot?: Json; problem?: string };
 export type View = { agent?: string; page?: string };
 type WikiPage = { path: string; name: string; description: string; updated: string; body: string };
-type Ctx = { page: string; paths: Set<string> };
+type Ctx = { page: string; paths: Map<string, WikiPage> };
 
 /** Refuse a snapshot whose schema this console does not read, naming the schema it found. */
 function schemaProblem(found: Json): string | undefined {
   if (!Object.hasOwn(found, 'schema')) return 'The wiki snapshot does not say its schema; this console reads schema 1.';
   const schema = found.schema;
   if (schema === 1) return undefined;
-  const named = typeof schema === 'number' ? String(schema) : (JSON.stringify(schema) ?? 'missing');
-  return `The wiki snapshot has schema ${named}; this console reads schema 1.`;
+  if (!Number.isSafeInteger(schema)) return 'The wiki snapshot has an invalid schema. This console reads schema 1.';
+  return `The wiki snapshot has schema ${schema}. This console reads schema 1.`;
 }
 
 export async function read(s3: S3 | undefined): Promise<Read> {
-  if (s3 === undefined) return { problem: 'The wiki snapshot could not be read: no records bucket is set.' };
-  let parsed: Json;
-  try {
-    parsed = object(JSON.parse(await s3.get(SNAPSHOT)));
-  } catch {
-    return { problem: 'The wiki snapshot could not be read.' };
-  }
+  const parsed = await json(s3, SNAPSHOT);
   if (Object.keys(parsed).length === 0) return { problem: 'The wiki snapshot could not be read.' };
   const schema = schemaProblem(parsed);
   if (schema !== undefined) return { problem: schema };
@@ -44,10 +38,14 @@ export async function read(s3: S3 | undefined): Promise<Read> {
 const pageHref = (path: string): string => `?page=${encodeURIComponent(path).replace(/%2F/g, '/')}`;
 
 /** Resolve a markdown link relative to the page it is on; only a `.md` path in the snapshot is a page link. */
-function resolveLink(from: string, target: string, paths: Set<string>): string | undefined {
-  if (target.startsWith('//') || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(target)) return undefined;
-  const bare = target.split('#')[0]?.split('?')[0] ?? '';
-  if (!bare.endsWith('.md')) return undefined;
+function resolveLink(from: string, target: string, paths: Map<string, WikiPage>): string | undefined {
+  let bare: string;
+  try {
+    bare = decodeURIComponent(target.split(/[?#]/)[0] ?? '');
+  } catch {
+    return undefined;
+  }
+  if (!bare.endsWith('.md') || bare.startsWith('//') || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(bare)) return undefined;
   const parts = bare.startsWith('/')
     ? bare.slice(1).split('/')
     : [...(from.includes('/') ? from.slice(0, from.lastIndexOf('/')).split('/') : []), ...bare.split('/')];
@@ -65,6 +63,8 @@ function resolveLink(from: string, target: string, paths: Set<string>): string |
   return paths.has(path) ? path : undefined;
 }
 
+const word = /[\p{L}\p{N}_]/u;
+
 /** Inline markdown: code, links, bold and italics; every piece of text is escaped through html(). */
 function inline(source: string, ctx: Ctx): string {
   let out = '';
@@ -76,11 +76,9 @@ function inline(source: string, ctx: Ctx): string {
     }
   };
   const link = (label: string, target: string): string => {
-    if (/^https:\/\//.test(target)) return away(target, label);
-    if (target.startsWith('//') || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(target)) return inline(label, ctx);
     const resolved = resolveLink(ctx.page, target, ctx.paths);
     return resolved === undefined
-      ? inline(label, ctx)
+      ? away(target, label)
       : `<a href="${html(pageHref(resolved))}">${inline(label, ctx)}</a>`;
   };
   let i = 0;
@@ -126,10 +124,13 @@ function inline(source: string, ctx: Ctx): string {
         }
       }
     }
-    if (ch === '*' || ch === '_') {
+    if (ch === '*' || (ch === '_' && !word.test(source[i - 1] ?? ''))) {
       const double = source[i + 1] === ch;
       const marker = double ? ch + ch : ch;
-      const end = source.indexOf(marker, i + marker.length);
+      let end = source.indexOf(marker, i + marker.length);
+      while (ch === '_' && end !== -1 && word.test(source[end + marker.length] ?? '')) {
+        end = source.indexOf(marker, end + 1);
+      }
       if (end > i + marker.length - 1) {
         const inner = source.slice(i + marker.length, end);
         if (inner && !inner.includes('\n')) {
@@ -148,7 +149,7 @@ function inline(source: string, ctx: Ctx): string {
 }
 
 /** A small markdown renderer: headings, paragraphs, lists, code, fenced blocks, bold, italics and links. */
-function markdown(source: string, page: string, paths: Set<string>): string {
+function markdown(source: string, page: string, paths: Map<string, WikiPage>): string {
   const ctx: Ctx = { page, paths };
   const lines = source.replace(/\r\n?/g, '\n').split('\n');
   const out: string[] = [];
@@ -221,7 +222,7 @@ function pageTable(pages: WikiPage[]): string {
   const rows = pages
     .map(
       (page) =>
-        `<tr><td><a href="${html(pageHref(page.path))}">${html(page.name || page.path)}</a></td><td>${html(page.description || '–')}</td><td>${html(page.updated || '–')}</td></tr>`,
+        `<tr><td><a href="${html(pageHref(page.path))}">${html(page.name)}</a></td><td>${html(page.description)}</td><td>${html(page.updated)}</td></tr>`,
     )
     .join('');
   return `<table><thead><tr><th>Page</th><th>Description</th><th>Updated</th></tr></thead><tbody>${rows}</tbody></table>`;
@@ -236,61 +237,74 @@ function agentList(agents: string[]): string {
 
 const notKnown = (reason: string): string => top('The wiki is not known.', 'unknown', [], { problems: [reason] });
 
-export function page(found: Read | Json, now: Date, view: View = {}): string {
-  const raw = found as Json;
-  const input: Read =
-    Object.hasOwn(raw, 'snapshot') || Object.hasOwn(raw, 'problem') ? (found as Read) : { snapshot: raw };
-  if (input.snapshot === undefined) return notKnown(input.problem ?? 'The wiki snapshot could not be read.');
-  const snapshot = input.snapshot;
-  const schema = schemaProblem(snapshot);
-  if (schema !== undefined) return notKnown(schema);
-  const lacks = missing(snapshot, { commit: 'string', generated_at: 'string', pages: 'list' }, 'wiki snapshot');
-  if (lacks !== undefined) return notKnown(lacks);
-  const pages: WikiPage[] = list(snapshot.pages)
-    .map((row) => ({
-      path: text(row.path),
+const agentOf = (page: WikiPage): string | undefined => /^experts\/([^/]+)\//.exec(page.path)?.[1];
+
+export function page(found: Read, now: Date, view: View = {}): string {
+  const { snapshot } = found;
+  if (snapshot === undefined) return notKnown(found.problem ?? 'The wiki snapshot could not be read.');
+  const problem =
+    schemaProblem(snapshot) ??
+    missing(
+      snapshot,
+      { commit: 'string', committed_at: 'string', generated_at: 'string', pages: 'list' },
+      'wiki snapshot',
+    );
+  if (problem) return notKnown(problem);
+  const generated = time(snapshot.generated_at);
+  if (!generated || !time(snapshot.committed_at)) return notKnown('The wiki snapshot has an invalid timestamp.');
+  const byPath = new Map<string, WikiPage>();
+  for (const row of list(snapshot.pages)) {
+    const lacks = missing(
+      row,
+      { path: 'string', name: 'string', description: 'string', updated: 'string' },
+      'wiki page',
+    );
+    if (lacks) return notKnown(lacks);
+    if (typeof row.body !== 'string') return notKnown('The wiki page lacks a body.');
+    const path = text(row.path);
+    if (
+      !path.isWellFormed() ||
+      !path.endsWith('.md') ||
+      path.split('/').some((part) => !part || part === '.' || part === '..')
+    )
+      return notKnown('The wiki snapshot has an invalid page path.');
+    if (byPath.has(path)) return notKnown('The wiki snapshot has a duplicate page path.');
+    byPath.set(path, {
+      path,
       name: text(row.name),
       description: text(row.description),
       updated: text(row.updated),
-      body: text(row.body),
-    }))
-    .filter((one) => one.path !== '')
-    .sort((a, b) => a.path.localeCompare(b.path));
-  const byPath = new Map(pages.map((one) => [one.path, one]));
-  const paths = new Set(byPath.keys());
-  const generated = time(snapshot.generated_at);
-  const old =
-    generated === undefined
-      ? 'The wiki snapshot does not say when it was generated.'
-      : now.getTime() - generated.getTime() > MAX_MS
-        ? `The wiki snapshot is out of date: it was generated ${clock(generated)}.`
-        : undefined;
+      body: row.body,
+    });
+  }
+  if (!byPath.size) return notKnown('The wiki snapshot has no pages.');
+  const old = stale({ generated_at: snapshot.generated_at }, now, MAX_MS, 'wiki snapshot');
   const commit = text(snapshot.commit).slice(0, 7);
-  const said = `Snapshot of ${commit} made ${clock(generated)}, ${ago(text(snapshot.generated_at), now)}${old ? '. The snapshot is out of date.' : ''}`;
-  const tone: Tone = old ? 'unknown' : 'plain';
-  const header = top(said, tone, [], { problems: old ? [old] : [] });
+  const said = `Snapshot of ${commit} made ${clock(generated)}, ${ago(text(snapshot.generated_at), now)}`;
+  const header = top(said, old ? 'unknown' : 'plain', [], { problems: [old] });
 
   if (view.page !== undefined) {
     const one = byPath.get(view.page);
-    if (one === undefined) return `${header}<p>The page "${html(view.page)}" is not in the snapshot.</p>`;
+    if (one === undefined) return `${header}<p>The page is not in the snapshot.</p>`;
     return [
       header,
-      `<h2>${html(one.name || one.path)}</h2>`,
-      one.description ? `<p class="note">${html(one.description)}</p>` : '',
-      one.updated ? `<p class="as-of">Updated ${html(one.updated)}</p>` : '',
-      markdown(one.body, one.path, paths),
+      `<h2>${html(one.name)}</h2>`,
+      `<p class="note">${html(one.description)}</p>`,
+      `<p class="as-of">Updated ${html(one.updated)}</p>`,
+      markdown(one.body, one.path, byPath),
     ].join('');
   }
 
+  const pages = [...byPath.values()];
   if (view.agent !== undefined) {
     const name = view.agent;
-    const mine = pages.filter((one) => /^experts\/([^/]+)\//.exec(one.path)?.[1] === name);
-    if (mine.length === 0) return `${header}<p>Agent "${html(name)}" is not in the snapshot.</p>`;
+    const mine = pages.filter((one) => agentOf(one) === name);
+    if (mine.length === 0) return `${header}<p>The agent is not in the snapshot.</p>`;
     const main = mine.find((one) => one.path === `experts/${name}/index.md`) ?? mine[0];
     return [
       header,
       `<h2>${html(name)}</h2>`,
-      main ? markdown(main.body, main.path, paths) : '',
+      main ? markdown(main.body, main.path, byPath) : '',
       '<h2>Pages</h2>',
       pageTable(mine),
     ].join('');
@@ -298,14 +312,10 @@ export function page(found: Read | Json, now: Date, view: View = {}): string {
 
   const index = byPath.get('index.md');
   const shared = pages.filter((one) => !one.path.startsWith('experts/'));
-  const agents = [
-    ...new Set(
-      pages.map((one) => /^experts\/([^/]+)\//.exec(one.path)?.[1]).filter((one): one is string => one !== undefined),
-    ),
-  ].sort();
+  const agents = [...new Set(pages.map(agentOf).filter((one): one is string => one !== undefined))].sort();
   return [
     header,
-    index ? markdown(index.body, index.path, paths) : '<p>The snapshot has no index.md.</p>',
+    index ? markdown(index.body, index.path, byPath) : '<p>The snapshot has no index.md.</p>',
     '<h2>Shared pages</h2>',
     pageTable(shared),
     '<h2>Agents</h2>',
