@@ -145,9 +145,13 @@ function ledger(found: Json, now: Date): Source {
   const rows = list(read.value.rows);
   const tracks = new Map<string, Track>();
   for (const row of rows) {
-    if (row.table !== 'track') continue;
-    const key = text(row.track);
-    if (key !== '') tracks.set(key, { title: text(row.title) || key, rank: num(row.rank) });
+    if (row.table === 'track') {
+      if (typeof row.track !== 'string' || row.track === '')
+        return { work: [], problem: "The issue ledger's plan has malformed track data." };
+      tracks.set(row.track, { title: text(row.title) || row.track, rank: num(row.rank) });
+    } else if (row.table === 'item' && typeof row.track !== 'string') {
+      return { work: [], problem: "The issue ledger's plan has malformed track data." };
+    }
   }
   return {
     tracks,
@@ -509,7 +513,9 @@ export function page(found: Read, now: Date, who?: Who, track?: string | null): 
     counted.add(one.key);
     counts.set(one.track, (counts.get(one.track) ?? 0) + 1);
   }
-  const trackKeys = [...counts.keys()].sort(trackOrder(known));
+  const trackKeys = [...new Set([...visible.map((one) => one.track), ...counts.keys()])]
+    .filter((key) => key !== '' || counts.has(key))
+    .sort(trackOrder(known));
   const recent = (one: Work, span: number): boolean => one.ended !== undefined && now.getTime() - one.ended <= span;
   // Work found already done is shown with the landed work but is not a landing, so it counts in neither figure.
   const landed = all.filter((one) => one.step === 'landed' && !one.found && recent(one, DAY_MS));
