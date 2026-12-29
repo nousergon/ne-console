@@ -4,15 +4,14 @@ import { top } from '../src/blocks.ts';
 import { page as costs } from '../src/costs.ts';
 import { page as crucible } from '../src/crucible.ts';
 import { block } from '../src/faults.ts';
+import { closes } from '../src/overnight.ts';
 import { page as platform } from '../src/platform.ts';
-import { closes, page as praxis } from '../src/praxis.ts';
 
 const now = new Date('2026-12-24T18:00:00Z');
 const recent = new Date(now.getTime() - 600_000).toISOString();
 const tone = (html: string) => /<p class="verdict" style="background:([^"]+)"/.exec(html)?.[1];
 const GOOD = '#d7f5dd';
 const BAD = '#fdd8d8';
-const UNKNOWN = '#fde9c8';
 const ok = (id: string) => ({
   id,
   found: { status: 'ok', ran_at: recent, cadence_minutes: 15, summary: '1 units read' },
@@ -103,39 +102,8 @@ test('a day with no orders and a clean broker check is not marked as failed trad
   assert.match(html, /books agree/);
 });
 
-test("Praxis judges the floor on the last finished day, not on today's first hours", () => {
-  const read = (rows: unknown[]) =>
-    praxis(
-      {
-        praxis: { generated_utc: recent, cadence_minutes: 30, rows } as never,
-        shipru: { generated_utc: recent, cadence_minutes: 5, rows: [] },
-      },
-      '',
-      now,
-    );
-  // At 10 AM PT on 12-24, the day named 12-23 is still running and 12-22 is the last finished one.
-  const running = read([
-    { table: 'day', day: '2026-12-22', landed: 40 },
-    { table: 'day', day: '2026-12-23', landed: 1 },
-  ]);
-  assert.notEqual(tone(running), BAD);
-  assert.match(running, /Last finished day \(2026-12-22\): 40 items landed.*1 so far today/);
-  // An old last finished day is not known, even below the floor: it says nothing about now.
-  const old = read([{ table: 'day', day: '2026-12-19', landed: 1 }]);
-  assert.equal(tone(old), UNKNOWN);
-  assert.match(old, /figures are old/);
-  // A day that is not a date, impossible ones included, is not read as a finished day.
+test('a night runs 7 PM to 7 PM Pacific, is named by its start, and an impossible date is no night', () => {
   assert.equal(Number.isNaN(closes('2026-02-30')), true);
-  assert.equal(
-    tone(
-      read([
-        { table: 'day', day: '2026-12-22', landed: 40 },
-        { table: 'day', day: 'soon', landed: 5 },
-      ]),
-    ),
-    UNKNOWN,
-  );
-  // A Praxis day runs 7 PM to 7 PM Pacific and is named by its start, in winter and in summer time.
   assert.equal(new Date(closes('2026-12-24')).toISOString(), '2026-12-26T03:00:00.000Z');
   assert.equal(new Date(closes('2026-07-01')).toISOString(), '2026-07-03T02:00:00.000Z');
 });
@@ -241,36 +209,6 @@ test('an open-faults table the alert load did not vouch for is never read as no 
   assert.doesNotMatch(marked.html, /<b>/);
 });
 
-test("no page gets a current Praxis record's old days, with or without an open stall", async () => {
-  const { page: delivery } = await import('../src/delivery.ts');
-  const { builderState } = await import('../src/praxis.ts');
-  const stall = { table: 'alert', alert: 'praxis-stalled', message: 'Praxis: praxis-stalled: stall_minutes is 240' };
-  for (const extra of [[], [stall]]) {
-    const praxis = {
-      generated_utc: recent,
-      cadence_minutes: 30,
-      rows: [{ table: 'day', day: '2026-12-10', landed: 40, last20_first_attempt_pct: 90 }, ...extra],
-    };
-    const state = builderState({ praxis, shipru: {} }, now);
-    assert.deepEqual(state.days, []);
-    assert.equal(state.landed, undefined);
-    assert.match(state.why ?? '', /figures are old/);
-    const html = delivery(
-      {
-        plan: {
-          generated_utc: recent,
-          rows: [{ table: 'track', track: 's#1', state: 'open', open: 5, opened_7d: 0, closed_7d: 1 }],
-        },
-        praxis,
-        lines: [],
-      },
-      now,
-    );
-    assert.notEqual(tone(html), GOOD);
-    assert.doesNotMatch(html, /40 items landed in 7 days/);
-  }
-});
-
 test('a page that only shows figures is never green', () => {
   assert.notEqual(tone(top('Two figures.', 'plain', [{ label: 'A', value: '3', tone: 'plain' }])), GOOD);
 });
@@ -296,7 +234,7 @@ test("Gen's failed test names the check that failed before the wording notes", a
 test('a plan track without its counts leaves the open plan items not known, never a smaller total', async () => {
   const { page: delivery } = await import('../src/delivery.ts');
   const track = (name: string, counts: object) => ({ table: 'track', track: name, state: 'open', ...counts });
-  const shown = (rows: object[]) => delivery({ plan: { generated_utc: recent, rows }, praxis: {}, lines: [] }, now);
+  const shown = (rows: object[]) => delivery({ plan: { generated_utc: recent, rows }, lines: [] }, now);
   const whole = shown([
     track('s#1', { open: 5, opened_7d: 3, closed_7d: 1 }),
     track('s#2', { open: 2, opened_7d: 0, closed_7d: 2 }),
@@ -448,96 +386,6 @@ test('a live cost ledger without credit_usd and no shadow file says the cash spe
     now,
   );
   assert.match(html, /the cash spent, is not known/);
-});
-
-test('a pool issue that failed before it landed counts as a failure, a withdrawal before any draft counts nowhere, and found done is already done', async () => {
-  const { pool } = await import('../src/compare.ts');
-  const ago = (hours: number) => new Date(now.getTime() - hours * 3_600_000).toISOString();
-  const row = (n: number, repo: string, stage: string, ended: string, more = {}) => ({
-    table: 'issue',
-    item: `o/tracker#${n}:o/${repo}`,
-    pool: true,
-    taken: ago(9),
-    stage,
-    ended,
-    ...more,
-  });
-  const shipru = [
-    row(1, 'krepis', 'stopped', ago(8), { drafts: 1 }),
-    row(1, 'krepis', 'landed', ago(6), { unaided: true }),
-    row(2, 'krepis', 'withdrawn', ago(7), { drafts: 0 }),
-    row(3, 'agens', 'landed', ago(5), { unaided: false }),
-    { ...row(9, 'krepis', 'landed', ago(5), { unaided: true }), pool: false },
-  ];
-  const praxis = (issue: number, claimed: string, ...stages: string[]) => ({
-    repo: 'tracker',
-    issue,
-    history: [
-      { stage: 'claimed', at: claimed },
-      ...stages.map((stage, index) => ({ stage, at: ago(7 - index * 0.5), reason_code: 'checks_red' })),
-    ],
-  });
-  const history = [
-    praxis(4, ago(8), 'drafted', 'needs_fix', 'drafted', 'landed'),
-    praxis(5, ago(8), 'drafted', 'withdrawn'),
-    praxis(8, ago(8), 'found_done'),
-    // Claimed before the split, or held before the first draw: neither is in the pool.
-    praxis(6, ago(12), 'drafted', 'landed'),
-    praxis(7, ago(8), 'drafted', 'landed'),
-  ];
-  const how = pool(shipru, history, {
-    tracker: 'tracker',
-    start: now.getTime() - 10 * 3_600_000,
-    exclude: new Set([7]),
-  }).map((one) => `${one.item.replace(/:.*/, '')} ${one.how}${one.alone ? ' alone' : ''}`);
-  // A later landing never wipes out the failure; agens's person-merge is no help; a retry inside Praxis is no failure.
-  assert.deepEqual(how, [
-    'o/tracker#1 failed',
-    'o/tracker#2 open',
-    'o/tracker#3 finished alone',
-    'tracker#4 finished alone',
-    'tracker#5 failed',
-    'tracker#8 already done',
-  ]);
-});
-
-test("Shipru's count toward taking over counts only issues it landed since the count started, at the recent pace", async () => {
-  const { takeover } = await import('../src/compare.ts');
-  const ago = (days: number) => new Date(now.getTime() - days * 86_400_000).toISOString();
-  const found = takeover(
-    [
-      { table: 'issue', item: 'o/a#1', stage: 'landed', unaided: true, ended: ago(0.5) },
-      { table: 'issue', item: 'o/b#2', stage: 'landed', unaided: true, ended: ago(1.5) },
-      { table: 'issue', item: 'o/c#3', stage: 'already_done', ended: ago(0.5) },
-      { table: 'issue', item: 'o/d#4', stage: 'landed', unaided: true, ended: ago(9) },
-    ],
-    now,
-    now.getTime() - 4 * 86_400_000,
-  );
-  assert.equal(found.finished, 2);
-  // 2 landed in the last 3 days is 2/3 a day, so the 48 left take 72 days.
-  assert.equal(found.reach, new Date(now.getTime() + 72 * 86_400_000).toISOString().slice(0, 10));
-  assert.equal(takeover([], now, now.getTime()).reach, 'not at this pace');
-});
-
-test("the pool comparison is not known when its start is not set or Praxis's issue history cannot be trusted", async () => {
-  const { page: compare } = await import('../src/compare.ts');
-  const shipru = { generated_utc: recent, cadence_minutes: 5, rows: [] };
-  const written = new Date(now.getTime() - 3_600_000);
-  const html = compare(
-    { praxis: {}, shipru } as never,
-    {},
-    now,
-    { rows: [], bad: 2, written },
-    { tracker: 'tracker', start: now.getTime(), exclude: new Set() },
-  );
-  assert.match(html, /In the pool: not known/);
-  assert.match(html, /history has 2 lines this page cannot read/);
-  assert.doesNotMatch(html, /No pool issue has ended|No issue has been drawn/);
-  assert.match(
-    compare({ praxis: {}, shipru } as never, {}, now, { rows: [], bad: 0, written }),
-    /pool split starts, or its tracker, is not set/,
-  );
 });
 
 test('a units scan that read every unit and found something still shows the units, so a failed unit is never hidden', () => {

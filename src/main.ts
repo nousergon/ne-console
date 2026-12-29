@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { page as compare, history } from './compare.ts';
 import { page as costs, read as ledger } from './costs.ts';
 import { page as crucible, read as trading } from './crucible.ts';
 import { page as data, read as feeds } from './data.ts';
@@ -17,9 +16,8 @@ import { render } from './page.ts';
 import { itemKey, read as moves, page as path } from './path.ts';
 import { page as plan, read as tracks } from './plan.ts';
 import { read as box, page as platform } from './platform.ts';
-import { read as builder, page as praxis } from './praxis.ts';
 import { components } from './products.ts';
-import { record } from './record.ts';
+import { json, record } from './record.ts';
 import { page as router, read as routes } from './router.ts';
 import { bucket, type S3 } from './s3.ts';
 import { page as shipru } from './shipru.ts';
@@ -57,13 +55,13 @@ function recent<T>(records: Records, name: string, at: Date, read: () => Promise
 /** The pages: each reads its records in S3, never the database. */
 const OWN: Record<string, (records: Records, at: Date, log: Log, query: URLSearchParams) => Promise<string>> = {
   home: async (records, at, log) => {
-    const [running, waiting, parts, trades, spend, built, usage, overnight] = await Promise.all([
-      recent(records, 'now', at, () => read(records.s3, records.sources, at)),
+    const [running, waiting, parts, trades, spend, runner, usage, overnight] = await Promise.all([
+      recent(records, 'now', at, () => read(records.s3, records.sources)),
       recent(records, 'asks', at, () => record(records.s3, records.asks, 'list of asks')),
       recent(records, 'components', at, () => record(records.s3, records.components, 'table of components')),
       recent(records, 'crucible', at, () => trading(records.s3, records.trading)),
       recent(records, 'costs', at, () => ledger(records.s3)),
-      recent(records, 'praxis', at, () => builder(records.s3, records.sources.shipru)),
+      recent(records, 'shipru', at, () => json(records.s3, records.sources.shipru)),
       recent(records, 'usage', at, () => meters(records.s3)),
       recent(records, 'overnight', at, () => nightly(records.s3)),
     ]);
@@ -75,7 +73,7 @@ const OWN: Record<string, (records: Records, at: Date, log: Log, query: URLSearc
       unknown: lines.filter((line) => line.state === 'Unknown').length,
     });
     return home(
-      { waiting, lines, components: parts, trading: trades, costs: spend, praxis: built, usage, overnight },
+      { waiting, lines, components: parts, trading: trades, costs: spend, shipru: runner, usage, overnight },
       at,
     );
   },
@@ -111,12 +109,12 @@ const OWN: Record<string, (records: Records, at: Date, log: Log, query: URLSearc
     return board(found, at, who, query);
   },
   delivery: async (records, at, log) => {
-    const [found, { praxis, shipru }] = await Promise.all([
+    const [found, shipru] = await Promise.all([
       recent(records, 'delivery', at, () => work(records.s3)),
-      recent(records, 'praxis', at, () => builder(records.s3, records.sources.shipru)),
+      recent(records, 'shipru', at, () => json(records.s3, records.sources.shipru)),
     ]);
     log('delivery', { repos: found.lines.length });
-    return delivery({ ...found, praxis, shipru }, at);
+    return delivery({ ...found, shipru }, at);
   },
   gen: async (records, at, log) => {
     const [found, parts] = await Promise.all([
@@ -140,52 +138,14 @@ const OWN: Record<string, (records: Records, at: Date, log: Log, query: URLSearc
     log('media', { read: found.index !== undefined });
     return media(found, at);
   },
-  praxis: async (records, at, log) => {
-    const [found, parts] = await Promise.all([
-      recent(records, 'praxis', at, () => builder(records.s3, records.sources.shipru)),
-      recent(records, 'components', at, () => record(records.s3, records.components, 'table of components')),
-    ]);
-    log('praxis', { read: found.problem === undefined });
-    return praxis(found, components(parts, ['Praxis'], at), at);
-  },
   shipru: async (records, at, log) => {
     const [found, parts, flight] = await Promise.all([
-      recent(records, 'praxis', at, () => builder(records.s3, records.sources.shipru)),
+      recent(records, 'shipru', at, () => json(records.s3, records.sources.shipru)),
       recent(records, 'components', at, () => record(records.s3, records.components, 'table of components')),
       recent(records, 'work', at, () => inFlight(records.s3, records.sources.shipru)),
     ]);
-    log('shipru', { read: Object.keys(found.shipru).length > 0 });
-    return shipru(found.shipru, slice(flight, 'Shipru', at), components(parts, ['Shipru'], at), at);
-  },
-  compare: async (records, at, log) => {
-    const [found, past] = await Promise.all([
-      recent(records, 'praxis', at, () => builder(records.s3, records.sources.shipru)),
-      recent(records, 'praxis-history', at, () => history(records.s3)),
-    ]);
-    const poolStart = Date.parse(process.env.CONSOLE_COMPARE_POOL_START ?? '');
-    log('compare', {
-      read: found.problem === undefined,
-      shipru: Object.keys(found.shipru).length > 0,
-      history: past.problem === undefined,
-      issues: past.rows.length,
-    });
-    return compare(
-      found,
-      {
-        signoff: process.env.CONSOLE_COMPARE_SIGNOFF_URL,
-        checklist: process.env.CONSOLE_COMPARE_CHECKLIST_URL,
-        start: process.env.CONSOLE_COMPARE_START,
-      },
-      at,
-      past,
-      {
-        ...(Number.isNaN(poolStart) ? {} : { start: poolStart }),
-        ...(process.env.CONSOLE_COMPARE_TRACKER ? { tracker: process.env.CONSOLE_COMPARE_TRACKER } : {}),
-        exclude: new Set(
-          (process.env.CONSOLE_COMPARE_POOL_EXCLUDE ?? '').split(',').map(Number).filter(Number.isInteger),
-        ),
-      },
-    );
+    log('shipru', { read: Object.keys(found).length > 0 });
+    return shipru(found, slice(flight, 'Shipru', at), components(parts, ['Shipru'], at), at);
   },
   platform: async (records, at, log) => {
     const [found, parts] = await Promise.all([
@@ -212,8 +172,8 @@ const OWN: Record<string, (records: Records, at: Date, log: Log, query: URLSearc
     return crucible(found, components(parts, ['Crucible'], at), at, records.nameLimitPct);
   },
 };
-/** Pages that Home replaced: their saved links land on Home. */
-const MOVED = new Set(['now', 'actions']);
+/** Pages that Home replaced, and the retired Praxis pages: their saved links land on Home. */
+const MOVED = new Set(['now', 'actions', 'praxis', 'compare']);
 const REFRESH_MS = 60_000;
 
 async function answer(
@@ -299,7 +259,6 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
   } else {
     const { CONSOLE_RECORDS_BUCKET: name, CONSOLE_RECORDS_REGION: region } = process.env;
     const sources: Sources = {};
-    if (process.env.CONSOLE_NOW_PRAXIS_RUNS) sources.praxisRuns = process.env.CONSOLE_NOW_PRAXIS_RUNS;
     if (process.env.CONSOLE_NOW_SHIPRU) sources.shipru = process.env.CONSOLE_NOW_SHIPRU;
     const records: Records = name && region ? { s3: bucket(name, region), sources } : { sources };
     const tradingBucket = process.env.CONSOLE_TRADING_BUCKET;

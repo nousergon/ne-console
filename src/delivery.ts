@@ -1,19 +1,19 @@
 /**
  * Delivery: is the plan's backlog shrinking, how much work lands, and is the code growing or shrinking. Reads the
- * plan's tracks from the hourly issue ledger (as the Plan page does), Praxis's day rows, Shipru's issue rows and the
- * per-repository line counts.
+ * plan's tracks from the hourly issue ledger (as the Plan page does), Shipru's issue rows and the per-repository line
+ * counts.
  */
 import { type Tile, type Tone, table, top } from './blocks.ts';
 import { line } from './chart.ts';
 import { PLAN, PLAN_MAX_MS } from './plan.ts';
-import { builderState, PRAXIS_MAX_MS } from './praxis.ts';
 import { dayBehind, fresh, type Json, json, list, num, text } from './record.ts';
 import type { S3 } from './s3.ts';
+import { SHIPRU_MAX_MS } from './shipru.ts';
 
 export const LINES = 'ops/checks/repo-lines/rows.json';
 const REPOS = 5;
 
-export type Read = { plan: Json; praxis: Json; shipru?: Json; lines: Json[]; problem?: string };
+export type Read = { plan: Json; shipru?: Json; lines: Json[]; problem?: string };
 
 export async function read(s3: S3 | undefined): Promise<Pick<Read, 'plan' | 'lines' | 'problem'>> {
   if (s3 === undefined) return { plan: {}, lines: [], problem: 'No records bucket is set.' };
@@ -63,50 +63,20 @@ function shipruDays(record: Json, now: number) {
   return { counts, points };
 }
 
-/** Half of finished items should pass review on the first try; below that, review is doing the building. */
-const FIRST_TRY_TARGET_PCT = 50;
 const signed = (value: number): string => `${value > 0 ? '+' : ''}${value.toLocaleString('en-US')}`;
 
 export function page(found: Read, now: Date): string {
-  // An old plan or Praxis record is shown as not known, never as the last good numbers.
+  // An old plan or Shipru record is shown as not known, never as the last good numbers.
   const plan = fresh(found.plan, now, PLAN_MAX_MS, 'plan', { rows: 'list' });
-  const state = builderState({ praxis: found.praxis, shipru: found.shipru ?? {} }, now);
-  const days = state.running?.landed === undefined ? state.days : [...state.days, state.running];
-  const shipruRead = fresh(found.shipru, now, PRAXIS_MAX_MS, 'Shipru record', { rows: 'list' });
+  const shipruRead = fresh(found.shipru, now, SHIPRU_MAX_MS, 'Shipru record', { rows: 'list' });
   const shipru = shipruDays(shipruRead.value, now.getTime());
-  // A Praxis day D runs from 03:00 UTC on D+1, so count it under D+1, the UTC date on which it begins.
-  const praxis = days.map((row): [string, number | undefined] => {
-    const day = at(`${text(row.day)}T00:00:00Z`);
-    return [day === undefined ? text(row.day) : utcDay(day + DAY_MS), num(row.landed)];
-  });
   const start = utcDay(now.getTime() - 6 * DAY_MS);
   const before = utcDay(now.getTime() - 13 * DAY_MS);
-  function week(rows: Iterable<[string, number | undefined]>, from: string, until: string) {
-    let total = 0;
-    for (const [day, count] of rows) {
-      if (day < from || day >= until) continue;
-      if (count === undefined) return undefined;
-      total += count;
-    }
-    return total;
-  }
-  const tomorrow = utcDay(now.getTime() + DAY_MS);
-  const landedWeek = praxis.length ? week(praxis, start, tomorrow) : undefined;
-  const landedBefore = week(praxis, before, start);
-  const shipruWeek = week(shipru.counts, start, tomorrow) ?? 0;
-  const shipruBefore = week(shipru.counts, before, start) ?? 0;
-  const praxisLast = praxis.at(-1)?.[0];
-  const praxisKnown = landedWeek !== undefined;
-  const praxisProblem = praxisKnown
-    ? undefined
-    : state.landed === undefined
-      ? state.why
-      : 'A Praxis day lacks a landed count';
+  const week = (from: string, until: string): number =>
+    [...shipru.counts].reduce((total, [day, count]) => (day >= from && day < until ? total + count : total), 0);
   const shipruKnown = shipruRead.problem === undefined;
-  const bothKnown = praxisKnown && shipruKnown;
-  const landedTotal = bothKnown ? landedWeek + shipruWeek : undefined;
-  const beforeTotal = bothKnown && landedBefore !== undefined ? landedBefore + shipruBefore : undefined;
-  const firstTry = num(state.today.last20_first_attempt_pct);
+  const landedTotal = shipruKnown ? week(start, utcDay(now.getTime() + DAY_MS)) : undefined;
+  const beforeTotal = shipruKnown ? week(before, start) : undefined;
   // The open tracks' own counts, as the ledger writes them; a track without them leaves the total not known.
   const tracks = list(plan.value.rows).filter((row) => row.table === 'track' && text(row.state) === 'open');
   const sum = (field: string): number | undefined =>
@@ -149,22 +119,16 @@ export function page(found: Read, now: Date): string {
       ? 'unknown'
       : net > 0
         ? 'bad'
-        : // Fewer lines and first-try passes are the targets: growth or a low pass rate is not green.
-          !bothKnown ||
-            (codeChange !== undefined && codeChange > 0) ||
-            (firstTry !== undefined && firstTry < FIRST_TRY_TARGET_PCT)
+        : // Fewer lines is the target: growth is not green.
+          !shipruKnown || (codeChange !== undefined && codeChange > 0)
           ? 'unknown'
           : 'good';
-  const said = `${open === undefined || net === undefined ? 'Open plan items are not known' : `${open} plan items open in ${tracks.length} tracks (${net > 0 ? 'up' : 'down'} ${Math.abs(net)} in 7 days: ${opened} opened, ${closed} closed)`}; ${bothKnown ? `${landedTotal} items landed in 7 days, ${firstTry ?? '–'}% of the last 20 passed review first time` : 'items landed not known'}; code ${code === undefined ? 'size unknown' : `${code.toLocaleString('en-US')} lines`}${codeChange === undefined ? '' : `, ${signed(codeChange)} since ${since}`}.`;
-  const unknownBuilders = [
-    praxisKnown ? '' : `Praxis is not known: ${praxisProblem ?? 'the Praxis record is not current'}`,
-    shipruKnown ? '' : `Shipru is not known: ${shipruRead.problem ?? 'the Shipru record is not current'}`,
-  ].filter(Boolean);
+  const said = `${open === undefined || net === undefined ? 'Open plan items are not known' : `${open} plan items open in ${tracks.length} tracks (${net > 0 ? 'up' : 'down'} ${Math.abs(net)} in 7 days: ${opened} opened, ${closed} closed)`}; ${landedTotal === undefined ? 'items landed not known' : `${landedTotal} items landed in 7 days`}; code ${code === undefined ? 'size unknown' : `${code.toLocaleString('en-US')} lines`}${codeChange === undefined ? '' : `, ${signed(codeChange)} since ${since}`}.`;
   const change =
     landedTotal === undefined || beforeTotal === undefined ? 'change not known' : signed(landedTotal - beforeTotal);
-  const landedNote = bothKnown
-    ? `${change} on the 7 days before; Praxis ${landedWeek}, Shipru ${shipruWeek}; Praxis counted up to ${praxisLast}`
-    : `${unknownBuilders.join('; ')}${praxisKnown ? `; Praxis ${landedWeek} in the last 7 days, counted up to ${praxisLast}` : ''}${shipruKnown ? `; Shipru ${shipruWeek} in the last 7 days` : ''}`;
+  const landedNote = shipruKnown
+    ? `${change} on the 7 days before`
+    : `Shipru is not known: ${shipruRead.problem ?? 'the Shipru record is not current'}`;
   const numbers: Tile[] = [
     {
       label: 'Plan items open',
@@ -176,13 +140,7 @@ export function page(found: Read, now: Date): string {
       label: 'Items landed in 7 days',
       value: landedTotal === undefined ? '–' : String(landedTotal),
       note: landedNote,
-      ...(bothKnown ? {} : { tone: 'unknown' as const }),
-    },
-    {
-      label: 'Passed review on the first try',
-      value: firstTry === undefined ? '–' : `${firstTry}%`,
-      note: `of the last 20 finished items; target ${FIRST_TRY_TARGET_PCT}%`,
-      tone: firstTry === undefined ? 'unknown' : firstTry < FIRST_TRY_TARGET_PCT ? 'bad' : 'good',
+      ...(shipruKnown ? {} : { tone: 'unknown' as const }),
     },
     {
       label: 'Lines of code',
@@ -194,10 +152,7 @@ export function page(found: Read, now: Date): string {
           : 'plain',
     },
   ];
-  const landed = line('Items landed by day', [
-    { name: 'Praxis', points: praxis.filter((point): point is [string, number] => point[1] !== undefined) },
-    { name: 'Shipru', points: shipru.points },
-  ]);
+  const landed = line('Items landed by day', [{ name: 'Shipru', points: shipru.points }]);
   const lines = line('Lines of code across all repositories', [{ name: 'Code', points: codeDays }], '', [], {
     fromZero: false,
   });
@@ -219,8 +174,8 @@ export function page(found: Read, now: Date): string {
     'No line counts.',
   );
   return [
-    top(said, tone, numbers, { problems: [plan.problem, praxisProblem, shipruRead.problem] }),
-    '<p class="note">What the fleet delivers: plan items open, items landed by day by Praxis and Shipru, and how many lines of code each repository holds.</p>',
+    top(said, tone, numbers, { problems: [plan.problem, shipruRead.problem] }),
+    '<p class="note">What the fleet delivers: plan items open, items Shipru landed by day, and how many lines of code each repository holds.</p>',
     `<div class="charts">${landed}${lines}</div>`,
     `<h2>Largest repositories</h2>${repos}`,
   ].join('');
