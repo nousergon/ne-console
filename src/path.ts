@@ -3,7 +3,7 @@
  * and what it waited for, and each Shipru run on it with the minutes of each stage. It reads the ledger's paths and
  * plan rows and Shipru's issue rows, and keeps no copy; the same text is what /text/work?item= gives Neo.
  */
-import { type Cell, heading, table, verdict } from './blocks.ts';
+import { type Cell, heading, table, utcMinute, verdict } from './blocks.ts';
 import { html } from './page.ts';
 import { fresh, type Json, json, list, num, text } from './record.ts';
 import type { S3 } from './s3.ts';
@@ -25,10 +25,7 @@ export async function read(s3: S3 | undefined): Promise<Json> {
   return s3 === undefined ? {} : json(s3, PATHS);
 }
 
-const when = (value: unknown): string => {
-  const at = Date.parse(text(value));
-  return Number.isNaN(at) ? '–' : new Date(at).toISOString().slice(0, 16).replace('T', ' ');
-};
+const when = (value: unknown): string => utcMinute(Date.parse(text(value)));
 const linked = (value: unknown): Cell => {
   const url = text(value);
   return url.startsWith('https://') ? { text: url.replace('https://github.com/', ''), href: url } : url || '–';

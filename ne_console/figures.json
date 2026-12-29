@@ -30,7 +30,7 @@
       "label_prefix": "Landed since ",
       "unit": "count",
       "check": "judged",
-      "why": "counted from 7 PM Pacific the evening before, across Shipru and Praxis records; the window needs the page's clock"
+      "why": "counted from 7 PM Pacific the evening before, from Shipru's record; the window needs the page's clock"
     },
     {
       "page": "home",
@@ -143,34 +143,6 @@
       "why": "the positions record; the limit in the label comes from the trading settings"
     },
     {
-      "page": "compare",
-      "label_prefix": "Shipru: finished of ",
-      "unit": "text",
-      "check": "judged",
-      "why": "the pool comparison's own rules (the takeover test)"
-    },
-    {
-      "page": "compare",
-      "label_prefix": "Shipru: reaches ",
-      "unit": "text",
-      "check": "judged",
-      "why": "a forecast from the recent pace, not a recorded figure"
-    },
-    {
-      "page": "compare",
-      "label": "Pool: Shipru without help",
-      "unit": "pct",
-      "check": "judged",
-      "why": "the pool comparison's own rules (the takeover test)"
-    },
-    {
-      "page": "compare",
-      "label": "Pool: Praxis without help",
-      "unit": "pct",
-      "check": "judged",
-      "why": "the pool comparison's own rules (the takeover test)"
-    },
-    {
       "page": "data",
       "label": "Feeds that ran when due",
       "unit": "fraction",
@@ -222,14 +194,7 @@
       "label": "Items landed in 7 days",
       "unit": "count",
       "check": "judged",
-      "why": "Praxis's last seven finished days plus Shipru's landings in seven days; two records and a window"
-    },
-    {
-      "page": "delivery",
-      "label": "Passed review on the first try",
-      "unit": "pct",
-      "check": "judged",
-      "why": "the page shows the newest finished Praxis day, which ends at 7 PM Los Angeles time with daylight saving; SQLite has no time zone rules, so a script would read the wrong day for an hour twice a year"
+      "why": "Shipru's landings by UTC day over seven days, one landing per issue; the window needs the page's clock"
     },
     {
       "page": "delivery",
@@ -321,6 +286,13 @@
         "week": "ops/checks/issue-ledger/cycle.json"
       },
       "sql": "select 100.0*sum(json_extract(j,'$.state')='finished')/count(*) from week where json_extract(j,'$.added')=0 and json_extract(j,'$.starts')=(select max(json_extract(j,'$.starts')) from week where json_extract(j,'$.starts')<=strftime('%Y-%m-%dT%H:%M:%S+00:00','now'))"
+    },
+    {
+      "page": "plan",
+      "label": "Previous plan's final score",
+      "unit": "pct",
+      "check": "judged",
+      "why": "uses the predecessor of the plan in force from the console's validated cycle record and shares the current week's scoring rule"
     },
     {
       "page": "plan",
@@ -421,41 +393,6 @@
       "unit": "text",
       "check": "judged",
       "why": "the alert-delivery check's verdict, read with its own reason"
-    },
-    {
-      "page": "praxis",
-      "label": "Items landed",
-      "unit": "count",
-      "check": "judged",
-      "why": "the page shows the newest finished Praxis day, which ends at 7 PM Los Angeles time with daylight saving; SQLite has no time zone rules, so a script would read the wrong day for an hour twice a year"
-    },
-    {
-      "page": "praxis",
-      "label": "Of the last 20 finished items, landed",
-      "unit": "pct",
-      "check": "judged",
-      "why": "the page shows the newest finished Praxis day, which ends at 7 PM Los Angeles time with daylight saving; SQLite has no time zone rules, so a script would read the wrong day for an hour twice a year"
-    },
-    {
-      "page": "praxis",
-      "label": "Cost per landed item",
-      "unit": "usd",
-      "check": "judged",
-      "why": "the page shows the newest finished Praxis day, which ends at 7 PM Los Angeles time with daylight saving; SQLite has no time zone rules, so a script would read the wrong day for an hour twice a year"
-    },
-    {
-      "page": "praxis",
-      "label": "Claim to landing, median",
-      "unit": "text",
-      "check": "judged",
-      "why": "the page shows the newest finished Praxis day, which ends at 7 PM Los Angeles time with daylight saving; SQLite has no time zone rules, so a script would read the wrong day for an hour twice a year"
-    },
-    {
-      "page": "praxis",
-      "label": "Waiting on a person",
-      "unit": "count",
-      "check": "judged",
-      "why": "the page shows the newest finished Praxis day, which ends at 7 PM Los Angeles time with daylight saving; SQLite has no time zone rules, so a script would read the wrong day for an hour twice a year"
     },
     {
       "page": "router",
@@ -562,7 +499,7 @@
       "label": "Landed, last 24 hours",
       "unit": "count",
       "check": "judged",
-      "why": "the board joins the ledger, Shipru, Praxis and Gen records; a card counts once across them"
+      "why": "the board joins the ledger, Shipru and Gen records; a card counts once across them"
     },
     {
       "page": "work",

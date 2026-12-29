@@ -140,7 +140,7 @@ export function page(found: Read, components: string, now: Date): string {
     [{ name: 'Met', points: series }],
     '',
     [],
-    false,
+    { fromZero: false },
   );
   const days = back(now, GRID_DAYS);
   const head = `<tr><th>Feed</th>${days.map((day) => `<th title="${day}">${day.slice(8)}</th>`).join('')}</tr>`;

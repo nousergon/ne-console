@@ -52,6 +52,7 @@ test("a record the ledger's contract doesn't allow is not known as a whole, neve
       "The week's plan record is missing or not current.",
       'a stale record gets the fixed reason, never its own time',
     );
+  assert.ok(plans({ generated_utc: '2026-12-29T08:00:00Z', rows: [row('a#1')] }, now, MAX).problem);
   for (const [why, rows] of bad) {
     const found = read(...rows);
     assert.ok(found.problem, why);

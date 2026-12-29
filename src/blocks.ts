@@ -44,11 +44,15 @@ export function top(
   said: string,
   tone: Tone,
   numbers: Tile[],
-  more: { problems?: (string | undefined)[]; signals?: Signal[] } = {},
+  more: { problems?: (string | undefined)[]; signals?: Signal[]; below?: Tile[] } = {},
 ): string {
   const all = numbers.map(judged);
+  const below = (more.below ?? []).map(judged);
   const found = (more.problems ?? []).filter((line): line is string => line !== undefined);
-  const items: Signal[] = [...all.map((tile): Signal => [tile.label, tile.tone ?? 'plain']), ...(more.signals ?? [])];
+  const items: Signal[] = [
+    ...[...all, ...below].map((tile): Signal => [tile.label, tile.tone ?? 'plain']),
+    ...(more.signals ?? []),
+  ];
   const final = worst(tone, ...items.map(([, one]) => one), found.length ? 'unknown' : 'plain');
   // Every item at the worst level is named, even if the words mention it: a mention need not say it is wrong.
   const named = (want: Tone) => [
@@ -64,7 +68,7 @@ export function top(
         : final === 'unknown' && found.length && tone === 'good'
           ? ' Some figures are not current; see below.'
           : '';
-  return `${verdict(`${said}${extra}`, final)}${problems(found)}${tiles(all)}`;
+  return `${verdict(`${said}${extra}`, final)}${problems(found)}${tiles(all)}${below.length ? tiles(below) : ''}`;
 }
 /** Three to five numbers, each with what it is compared to in its note. */
 const tiles = (found: Tile[]): string =>
@@ -163,6 +167,9 @@ export const usd = (value: number | null | undefined): string => {
   return `${whole < 0 ? '-' : ''}$${Math.abs(whole).toLocaleString('en-US')}`;
 };
 export const day = (at: Date): string => at.toISOString().slice(0, 10);
+/** The UTC date and time, to the minute. */
+export const utcMinute = (at: number): string =>
+  Number.isNaN(at) ? '–' : new Date(at).toISOString().slice(0, 16).replace('T', ' ');
 /** A code name read aloud, with the code kept after it for search: "Sleeve top10 (r:sleeve_top10)". */
 export const plain = (code: string): string => {
   const words = code

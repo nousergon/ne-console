@@ -3,8 +3,9 @@
  * its items are that issue's sub-issues; the hourly issue ledger publishes them with each item's state, so "done" is
  * the ledger's done: closed with proof.
  */
-import { type Cell, day, heading, type Tile, type Tone, table, top, verdict, worst } from './blocks.ts';
-import { current, type Entry, ended as over, pacific, plans, WEEK } from './cycle.ts';
+import { type Cell, day, heading, type Tile, type Tone, table, top, utcMinute, verdict, worst } from './blocks.ts';
+import { line, type Series } from './chart.ts';
+import { current, days, type Entry, ended as over, type Plan, pacific, plans, WEEK } from './cycle.ts';
 import { html } from './page.ts';
 import { fresh, type Json, json, list, num, standing, text } from './record.ts';
 import type { S3 } from './s3.ts';
@@ -69,26 +70,71 @@ function tracks(rows: Json[], now: Date): Track[] {
 }
 
 const percent = (part: number, whole: number): string => (whole ? `${Math.round((100 * part) / whole)}%` : '–');
+const finished = (some: Entry[]): number => some.filter((row) => row.state === 'finished').length;
+const score = (entries: Entry[]) => {
+  const expected = entries.filter((row) => !row.added);
+  const done = finished(expected);
+  return {
+    expected,
+    done,
+    value: percent(done, expected.length),
+    note: `${done} of ${expected.length} expected finished`,
+  };
+};
+
+type Week = { tile: Tile; previous?: Tile; html: string };
 
 const unknownWeek = (why: string): { tile: Tile; html: string } => ({
   tile: { label: "Week's plan score", value: '–', note: why, tone: 'unknown' },
   html: `${heading("This week's plan")}<p class="note">${html(`Not known: ${why}`)}</p>`,
 });
 
+function burnUp(plan: Plan, expected: number, closes: number[], now: Date): string {
+  const today = pacific(now);
+  const dates = [...days(plan)];
+  const closed = closes.map(pacific).sort();
+  const actual: Series['points'] = [];
+  const pace: Series['points'] = [];
+  let done = 0;
+  for (const [index, date] of dates.entries()) {
+    // For a one-day plan the only point is its due-day target.
+    const need = dates.length === 1 ? expected : (expected * index) / (dates.length - 1);
+    pace.push([date, need]);
+    if (date > today) continue;
+    for (let next = closed[done]; next !== undefined && next <= date; next = closed[done]) done++;
+    actual.push([date, done]);
+  }
+  const [by, need] = pace[actual.length - 1] ?? [plan.due, expected];
+  const late = closed.filter((date) => date > plan.due).length;
+  const chart = line(
+    "Week's plan burn-up",
+    [
+      { name: 'Finished', points: actual },
+      { name: 'Straight pace', points: pace },
+    ],
+    '',
+    [],
+    { minDays: 1 },
+  );
+  const summary = `${done} of ${expected} finished by ${by}; the straight pace needs ${Number(need.toFixed(1))}${late ? `; ${late} finished after the due day` : ''}`;
+  return `${chart}<p class="note">${html(summary)}</p>`;
+}
+
 /**
  * The newest week's plan and its score: expected issues are those on the plan's milestone when it started, and the
  * score is the share of them closed as completed. One closed as not planned stays expected; one added later is
  * counted apart, so the score cannot be raised by adding easy work or lowered by dropping hard work.
  */
-export function week(found: Json | undefined, titles: Map<string, string>, now: Date): { tile: Tile; html: string } {
+export function week(found: Json | undefined, titles: Map<string, string>, now: Date): Week {
   const read = plans(found, now, PLAN_MAX_MS);
   // The plan in force is the newest that has started; next week's, made early, waits for its start.
-  const { plan } = current(read, now);
+  const { plan, previous } = current(read, now);
   if (read.problem || plan === undefined) return unknownWeek(read.problem ?? "No week's plan has started.");
   const { name, starts, due, entries } = plan;
-  const expected = entries.filter((row) => !row.added);
+  const weekScore = score(entries);
+  const { expected } = weekScore;
   const added = entries.filter((row) => row.added);
-  const finished = (some: Entry[]): number => some.filter((row) => row.state === 'finished').length;
+  const closes = expected.flatMap((row) => (row.state === 'finished' && row.closed !== undefined ? [row.closed] : []));
   const dropped = (some: Entry[]): number => some.filter((row) => row.state === 'not planned').length;
   const ended = over(plan, now);
   const groups = Map.groupBy(entries, (row) => row.track);
@@ -99,12 +145,14 @@ export function week(found: Json | undefined, titles: Map<string, string>, now: 
     if (!label) return unknownWeek("The plan record has no unambiguous title for a track on this week's plan.");
     const mine = expectedByTrack.get(key) ?? [];
     const done = finished(mine);
+    const shown = key ? label : `${label}: its parent is not a track`;
     trackRows.push({
       key,
       label,
+      shown,
       mine,
       cells: [
-        key ? label : `${label}: its parent is not a track`,
+        shown,
         String(mine.length),
         String(done),
         percent(done, mine.length),
@@ -123,19 +171,37 @@ export function week(found: Json | undefined, titles: Map<string, string>, now: 
         cells: [label, { text: title, href: url }, milestoned === undefined ? '–' : pacific(milestoned)],
       })),
   );
-  const done = finished(expected);
-  return {
+  // Added issues take their track's name from the track table, newest first.
+  const late = trackRows
+    .flatMap(({ shown, key }) => (groups.get(key) ?? []).flatMap((row) => (row.added ? [{ row, shown }] : [])))
+    .sort((a, b) => b.row.milestoned - a.row.milestoned);
+  const result: Week = {
     tile: {
       label: "Week's plan score",
-      value: percent(done, expected.length),
-      note: `${done} of ${expected.length} expected finished${due ? `; ${ended ? 'ended' : 'ends'} ${due}` : ''}; ${added.length} added`,
+      value: weekScore.value,
+      note: `${weekScore.note}; ${ended ? 'ended' : 'ends'} ${due}; ${added.length} added`,
     },
-    html: `${heading(`${ended ? 'The last plan, ended' : "This week's plan"}: ${name}`)}<p class="note">${html(`Started ${new Date(starts).toISOString().slice(0, 16).replace('T', ' ')} UTC${due ? `, ${ended ? 'ended' : 'due'} ${due}` : ''}${ended ? ', and no later plan has started' : ''}. Expected: on the plan when it started. Finished: closed as completed; one closed as not planned stays expected and unfinished. Added: put on the plan after it started, counted apart and not in the score. ${done} of ${expected.length} expected finished (${percent(done, expected.length)}); ${finished(added)} of ${added.length} added finished.`)}</p>${table(
+    html: `${heading(`${ended ? 'The last plan, ended' : "This week's plan"}: ${name}`)}<p class="note">${html(`Started ${utcMinute(starts)} UTC, ${ended ? 'ended' : 'due'} ${due}${ended ? ', and no later plan has started' : ''}. Expected: on the plan when it started. Finished: closed as completed; one closed as not planned stays expected and unfinished. ${weekScore.note} (${weekScore.value}); ${finished(added)} of ${added.length} added finished.`)}</p>${burnUp(plan, expected.length, closes, now)}${table(
       ['Track', 'Expected', 'Finished', 'Score', 'Not planned', 'Added'],
       trackRows,
       '',
-    )}${heading('Left this week')}${table(['Track', 'Issue', 'On the plan since'], left, 'Every expected issue is finished.')}`,
+    )}${heading('Left this week')}${table(['Track', 'Issue', 'On the plan since'], left, 'Every expected issue is finished.')}${heading('Added this week')}<p class="note">${html('Issues put on the plan after it started are counted apart and not in the score.')}</p>${table(
+      ['Issue', 'Track', 'Added on', 'State'],
+      late.map(({ row, shown }) => ({
+        cells: [{ text: row.title, href: row.url }, shown, `${utcMinute(row.milestoned)} UTC`, row.state],
+      })),
+      'Nothing was added after the plan started.',
+    )}`,
   };
+  if (previous) {
+    const last = score(previous.entries);
+    result.previous = {
+      label: "Previous plan's final score",
+      value: last.value,
+      note: `${previous.name}: ${last.note}`,
+    };
+  }
+  return result;
 }
 
 export function page(found: Read, now: Date): string {
@@ -296,7 +362,10 @@ export function page(found: Read, now: Date): string {
     });
 
   return [
-    top(said, tone, numbers, { problems: [plan.problem, ledger.problem, unbalanced] }),
+    top(said, tone, numbers, {
+      problems: [plan.problem, ledger.problem, unbalanced],
+      below: plan7.previous ? [plan7.previous] : [],
+    }),
     '<p class="note">The plan: each track (one goal, an issue in the plan repository) with its items done, in progress and next. Tracks are listed in your order of priority (Rank); a track with no rank is not in that order and comes last, by due date. A red row is past due or not moving.</p>',
     plan7.html,
     wrongRows.length ? `${heading('What is wrong')}${table(['What', 'Why', 'Who', 'Until'], wrongRows, '')}` : '',

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { serve } from '../src/main.ts';
-import { GEN_LEADS, gather, LEDGER_ROWS, limits, MIN_SAMPLES, PRAXIS_RUNS, page } from '../src/work.ts';
+import { GEN_LEADS, gather, LEDGER_ROWS, limits, MIN_SAMPLES, page } from '../src/work.ts';
 
 const now = new Date('2026-12-26T20:00:00Z');
 const at = '2026-12-26T19:55:00Z';
@@ -20,7 +20,6 @@ test('a Gen run whose issue the ledger has closed shows as landed, since Gen nev
         rows: [{ table: 'item', item: 'krepis#7', state: 'done', moved_at: '2026-12-26T19:00:00Z', track: 't' }],
       },
       shipru: {},
-      praxis: {},
     },
     now,
   );
@@ -34,43 +33,6 @@ test('time colours stay off until a step has enough measured times, so a guess n
   const few = Array.from({ length: MIN_SAMPLES - 1 }, () => 10);
   assert.deepEqual(limits({ working: few, review: [] }), {});
   assert.deepEqual(limits({ working: [...few, 10], review: [] }).working, { amber: 10, red: 20, n: MIN_SAMPLES });
-});
-
-test('a Praxis run that ends in an outcome the page does not map stays on the board as stopped, never dropped', () => {
-  const { work } = gather(
-    {
-      praxis: {
-        generated_utc: at,
-        rows: [
-          {
-            table: 'run',
-            item: 'tracker#5',
-            outcome: 'lease_lost',
-            started_at: '2026-12-26T18:00:00Z',
-            ended_at: '2026-12-26T18:30:00Z',
-          },
-          {
-            table: 'run',
-            item: 'tracker#6',
-            outcome: 'something_new',
-            started_at: '2026-12-26T18:00:00Z',
-            ended_at: '2026-12-26T18:30:00Z',
-          },
-        ],
-      },
-      gen: {},
-      shipru: {},
-      ledger: {},
-    },
-    now,
-  );
-  assert.deepEqual(
-    work.map((one) => [one.key, one.step]),
-    [
-      ['tracker#5', 'stopped'],
-      ['tracker#6', 'stopped'],
-    ],
-  );
 });
 
 test("runners' work outside every track comes first, so the board never looks as if only plan items are worked on", () => {
@@ -100,7 +62,6 @@ test("runners' work outside every track comes first, so the board never looks as
           },
         ],
       },
-      praxis: {},
       gen: {
         generated_utc: at,
         rows: [{ table: 'lead_run', fire: 'f1', step: 'working', since: at }],
@@ -139,7 +100,6 @@ test('track counts include untracked cards and Gen-only tracks, and filters neve
         ],
       },
     ],
-    [PRAXIS_RUNS, { generated_utc, rows: [] }],
   ]);
   const server = serve(() => {}, '/next', {
     sources: {},
@@ -195,7 +155,7 @@ test('track counts include untracked cards and Gen-only tracks, and filters neve
 });
 
 test('a board with no record read says its counts are not known, never that nothing is in progress', () => {
-  const html = page({ ledger: {}, shipru: {}, praxis: {}, gen: {} }, now);
+  const html = page({ ledger: {}, shipru: {}, gen: {} }, now);
   assert.match(html, /Not known: no record of work could be read/);
   assert.doesNotMatch(html, /<b>0<\/b><span>In progress or in review/);
   assert.doesNotMatch(html, /The the /);
@@ -218,7 +178,6 @@ test("a runner queued on a plan item keeps the item's open GitHub blocker, so th
         ],
       },
       shipru: { generated_utc: at, rows: [{ table: 'issue', item: 'o/a#3:o/b', stage: 'ready', taken: at }] },
-      praxis: {},
       gen: {},
     },
     now,
@@ -248,7 +207,6 @@ for (const waits of ['proofreading', 'proof:', 'proof:pending']) {
           ],
         },
         shipru: {},
-        praxis: {},
         gen: {},
       },
       now,

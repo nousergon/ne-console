@@ -12,26 +12,10 @@ async function started(base: string) {
   return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
 }
 
-test('the menu holds the approved pages and nothing else (the Shipru vs Praxis page is temporary, by the owner on 12-25; Work and Shipru added by the owner on 12-26)', () => {
+test('the menu holds the approved pages and nothing else (Work and Shipru added by the owner on 12-26; Praxis and Shipru vs Praxis removed on 12-29)', () => {
   assert.deepEqual(
     MENU.items.map((item) => item.title),
-    [
-      'Home',
-      'Crucible',
-      'Data',
-      'Shipru',
-      'Praxis',
-      'Gen',
-      'Router',
-      'Shipru vs Praxis',
-      'Plan',
-      'Work',
-      'Delivery',
-      'Costs',
-      'Platform',
-      'Media',
-      'Wiki',
-    ],
+    ['Home', 'Crucible', 'Data', 'Shipru', 'Gen', 'Router', 'Plan', 'Work', 'Delivery', 'Costs', 'Platform', 'Media'],
   );
 });
 

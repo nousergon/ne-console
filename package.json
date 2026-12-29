@@ -9,7 +9,7 @@
   },
   "scripts": {
     "start": "node src/main.ts",
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && git log --first-parent -n 20 --format=%cs%x09%s HEAD > ne_console/shell/changes.tsv",
     "fix": "biome check --write .",
     "check": "biome ci . && tsc && node --test \"test/**/*.test.ts\""
   },

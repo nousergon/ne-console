@@ -39,7 +39,7 @@ const shipru = {
 };
 
 test("every card opens its item's path on Work from any page under /p/, never only GitHub or the page it sits on", () => {
-  const html = board({ ledger, shipru: {}, praxis: {}, gen: {} }, now);
+  const html = board({ ledger, shipru: {}, gen: {} }, now);
   assert.match(html, /<a href="work\?item=krepis%237">Fix it<\/a>/);
 });
 

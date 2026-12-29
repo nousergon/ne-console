@@ -1,14 +1,13 @@
 /**
- * Shipru, the runner taking over from Praxis: what it landed, what it holds now, what stopped and why, and which models
- * did the work. Reads Shipru's own record; its work in flight is its slice of the Work board. When Praxis retires,
- * Praxis's page goes and this one stays.
+ * Shipru, the runner: what it landed, what it holds now, what stopped and why, and which models did the work. Reads
+ * Shipru's own record; its work in flight is its slice of the Work board.
  */
 import { type Tile, table, top, usd } from './blocks.ts';
 import { html } from './page.ts';
 import { fresh, type Json, list, num, text } from './record.ts';
 
-/** Shipru writes every few minutes; past an hour its record says nothing about now. */
-const MAX_MS = 3_600_000;
+/** Shipru writes every few minutes; past an hour its record says nothing about now. Home and Delivery use the same. */
+export const SHIPRU_MAX_MS = 3_600_000;
 const DAY_MS = 86_400_000;
 
 /**
@@ -77,7 +76,7 @@ export function night(record: Json, from: number, now: Date): Night {
 }
 
 export function page(record: Json, work: string, components: string, now: Date): string {
-  const read = fresh(record, now, MAX_MS, 'Shipru record', { rows: 'list' });
+  const read = fresh(record, now, SHIPRU_MAX_MS, 'Shipru record', { rows: 'list' });
   const rows = read.problem ? [] : list(read.value.rows);
   const issues = rows.filter((row) => row.table === 'issue');
   const ended = (row: Json, span: number): boolean => {
@@ -167,7 +166,7 @@ export function page(record: Json, work: string, components: string, now: Date):
   );
   return [
     top(said, 'plain', numbers, { problems: [read.problem] }),
-    '<p class="note">Shipru takes issues marked ready, drafts the change, checks it, has it reviewed and merges it. This page shows what it landed, what it holds now and what stopped. How it compares with Praxis on the same issues is on the Shipru vs Praxis page.</p>',
+    '<p class="note">Shipru takes issues marked ready, drafts the change, checks it, has it reviewed and merges it. This page shows what it landed, what it holds now and what stopped.</p>',
     `<h2>Stopped in the last 24 hours</h2>${stops}`,
     `<h2>Work in flight</h2>${work}`,
     `<h2>Models</h2>${models}`,

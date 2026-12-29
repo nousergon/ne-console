@@ -4,7 +4,7 @@
  * valid plan is lives in one place. Anything the ledger's contract does not allow makes the whole record not known,
  * with the reason: a page never scores a partial or ambiguous plan.
  */
-import { fresh, instant, type Json, text } from './record.ts';
+import { fresh, type Json, text } from './record.ts';
 
 export const WEEK = 'ops/checks/issue-ledger/cycle.json';
 const STATES = ['open', 'finished', 'not planned'] as const;
@@ -17,13 +17,24 @@ export type Entry = {
   track: string;
   state: State;
   closed: number | undefined;
-  milestoned: number | undefined;
-  added: boolean;
-};
+} & ({ added: true; milestoned: number } | { added: false; milestoned: number | undefined });
 /** `due` is the plan's last day, a Pacific calendar date (YYYY-MM-DD), as the milestone gives it. */
 export type Plan = { name: string; starts: number; due: string; entries: Entry[] };
 export type Plans = { plans: Plan[]; problem?: string };
 
+// A full RFC 3339 instant: a real calendar date, hours, minutes and seconds in range, and an offset. A bare date, a
+// time without seconds, hour 24, or anything else that JavaScript happens to parse is refused.
+const CLOCK = '(?:[01]\\d|2[0-3]):[0-5]\\d';
+const INSTANT = new RegExp(`^(\\d{4})-(\\d{2})-(\\d{2})T${CLOCK}:[0-5]\\d(?:\\.\\d+)?(?:Z|[+-]${CLOCK})$`);
+export const instant = (value: unknown): number | undefined => {
+  const found = typeof value === 'string' ? INSTANT.exec(value) : null;
+  if (!found) return undefined;
+  const [year, month, date] = [Number(found[1]), Number(found[2]), Number(found[3])];
+  const real = new Date(Date.UTC(year, month - 1, date));
+  if (real.getUTCMonth() !== month - 1 || real.getUTCDate() !== date) return undefined;
+  const at = Date.parse(value as string);
+  return Number.isNaN(at) ? undefined : at;
+};
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const calendar = (value: unknown): string | undefined => {
   const found = typeof value === 'string' ? DATE.exec(value) : null;
@@ -33,9 +44,20 @@ const calendar = (value: unknown): string | undefined => {
 };
 const PACIFIC = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' });
 /** The Pacific calendar date of an instant. */
-export const pacific = (at: number | Date): string => PACIFIC.format(at);
+export const pacific = (at: number | Date): string => PACIFIC.format(at).padStart(10, '0');
 /** Whether the plan's last day is over, in Pacific time. */
 export const ended = (plan: Plan, now: Date): boolean => pacific(now) > plan.due;
+
+/** The plan's Pacific dates, inclusive. Use UTC only to step calendar labels, so daylight saving cannot skip a day. */
+export function* days(plan: Plan): Generator<string> {
+  const first = pacific(plan.starts);
+  const date = new Date(`${first}T00:00:00Z`);
+  for (let label = first; label <= plan.due; label = date.toISOString().slice(0, 10)) {
+    yield label;
+    if (label === plan.due) break;
+    date.setUTCDate(date.getUTCDate() + 1);
+  }
+}
 // null or absent is no time; anything else must be an instant.
 const optional = (value: unknown): number | undefined | false =>
   value === null || value === undefined ? undefined : (instant(value) ?? false);
@@ -57,6 +79,7 @@ export function plans(found: Json | undefined, now: Date, maxMs: number): Plans 
   const fail = (why: string): Plans => ({ plans: [], problem: `The week's plan record ${why}.` });
   const read = instant(record.value.generated_utc);
   if (read === undefined) return fail('has no valid time it was written');
+  if (pacific(read) > pacific(now)) return fail('was written on a future Pacific day');
   const byName = new Map<string, Plan>();
   const seen = new Map<string, Set<string>>();
   const rows: unknown[] = Array.isArray(record.value.rows) ? record.value.rows : [];
@@ -92,16 +115,13 @@ export function plans(found: Json | undefined, now: Date, maxMs: number): Plans 
     keys.add(`item ${item}`);
     keys.add(address);
     seen.set(name, keys);
-    plan.entries.push({
-      item,
-      title,
-      url: link.href,
-      track: track ?? '',
-      state,
-      closed,
-      milestoned,
-      added: row.added,
-    });
+    const entry = { item, title, url: link.href, track: track ?? '', state, closed };
+    if (row.added) {
+      if (milestoned === undefined) return fail('has an added issue with no addition time');
+      plan.entries.push({ ...entry, added: true, milestoned });
+    } else {
+      plan.entries.push({ ...entry, added: false, milestoned });
+    }
     byName.set(name, plan);
   }
   const all = [...byName.values()].sort((a, b) => a.starts - b.starts);

@@ -27,18 +27,6 @@ export const time = (value: unknown): Date | undefined => {
   const parsed = typeof value === 'string' ? new Date(value) : undefined;
   return parsed && !Number.isNaN(parsed.getTime()) ? parsed : undefined;
 };
-/** A full RFC 3339 instant as written by record producers: no bare dates or normalized invalid days. */
-const CLOCK = '(?:[01]\\d|2[0-3]):[0-5]\\d';
-const INSTANT = new RegExp(`^(\\d{4})-(\\d{2})-(\\d{2})T${CLOCK}:[0-5]\\d(?:\\.\\d+)?(?:Z|[+-]${CLOCK})$`);
-export const instant = (value: unknown): number | undefined => {
-  const found = typeof value === 'string' ? INSTANT.exec(value) : null;
-  if (!found) return undefined;
-  const [year, month, date] = [Number(found[1]), Number(found[2]), Number(found[3])];
-  const real = new Date(Date.UTC(year, month - 1, date));
-  if (real.getUTCMonth() !== month - 1 || real.getUTCDate() !== date) return undefined;
-  const at = Date.parse(value as string);
-  return Number.isNaN(at) ? undefined : at;
-};
 const settled = (found: PromiseSettledResult<string>): unknown => {
   try {
     return found.status === 'fulfilled' ? JSON.parse(found.value) : undefined;
