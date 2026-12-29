@@ -106,8 +106,9 @@ const OWN: Record<string, (records: Records, at: Date, log: Log, query: URLSearc
       return path(paths, found.ledger, found.shipru, item, at);
     }
     const who = holder(query.get('who'));
+    const track = query.get('track');
     log('work', { sources: Object.values(found).filter((one) => Object.keys(one).length > 0).length, who });
-    return board(found, at, who);
+    return board(found, at, who, track);
   },
   delivery: async (records, at, log) => {
     const [found, { praxis, shipru }] = await Promise.all([
