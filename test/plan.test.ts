@@ -80,6 +80,8 @@ test('a dropped item neither counts as planned nor as done', () => {
             starts: '2026-12-28T16:00:00Z',
             due: '2027-01-03',
             item: 'a#3',
+            title: 'a#3',
+            url: 'https://example.org/issues/3',
             track: 'plans#1',
             state: 'open',
             added: false,
@@ -161,6 +163,7 @@ test("the week's score counts an issue closed as not planned as expected and lea
     due: '2027-01-03',
     item,
     title: item,
+    url: `https://example.org/issues/${item.split('#')[1]}`,
     track: of || null,
     state,
     closed_at: state === 'open' ? null : '2026-12-28T17:00:00Z',
@@ -209,6 +212,8 @@ test("a plan past its due date with no later one started reads as ended, and a l
             starts: '2026-12-14T17:00:00Z',
             due: '2026-12-20',
             item: 'a#1',
+            title: 'a#1',
+            url: 'https://example.org/issues/1',
             track: null,
             state: 'finished',
             closed_at: '2026-12-20T00:00:00Z',
@@ -229,6 +234,78 @@ test("a missing week's plan record shows the score as not known, never as zero",
   assert.match(html, /Week&#39;s plan score|Week's plan score/);
   assert.doesNotMatch(html, /0 of 0 expected/);
   assert.match(html, /This week(&#39;|')s plan<\/h2><p class="note">Not known/);
+});
+
+test('an incomplete week is never scored or listed, and a complete week lists only open expected issues in week-table order', () => {
+  const cycle = (n: number, of: string | null) => ({
+    table: 'cycle',
+    milestone: 'This week',
+    starts: '2026-12-28T16:00:00Z',
+    due: '2027-01-03',
+    item: `a#${n}`,
+    title: `<Issue ${n}>`,
+    url: ` HTTPS://example.org/issues/${n}?a=1&b=2 `,
+    track: of,
+    state: 'open',
+    added: false,
+  });
+  const first = { ...track('plans#1', ''), title: 'Track & one' };
+  const second = { ...track('plans#2', ''), title: 'Track two' };
+  const closed = { track: first.track, state: 'finished', closed_at: at };
+  const latest = [
+    cycle(1, null),
+    cycle(2, first.track),
+    { ...cycle(3, second.track), milestoned_at: '2026-12-28T06:00:00Z' },
+    { ...cycle(4, first.track), ...closed },
+    { ...cycle(5, first.track), ...closed, state: 'not planned' },
+    { ...cycle(6, second.track), added: true },
+    { ...cycle(7, second.track), milestone: 'Next week', starts: '2027-01-04T16:00:00Z', due: '2027-01-10' },
+  ];
+  const show = (
+    rows: object[] = latest,
+    plan = {
+      generated_utc: at,
+      rows: [first, second, item('a#3', second.track, 'in progress', 1), item('a#2', first.track, 'in progress', 1)],
+    },
+  ) => page({ ledger, plan, week: { generated_utc: at, rows } }, now);
+  const shown = show();
+  const split = shown.indexOf('<h2>Left this week</h2>');
+  assert.ok(split > shown.indexOf('This week</h2>'));
+  assert.match(shown.slice(0, split), /Track two.*Track &#38; one.*No track: its parent is not a track/);
+  const left = shown.slice(split, shown.indexOf('</table>', split));
+  assert.match(left, /<th>Track<\/th><th>Issue<\/th><th>On the plan since<\/th>/);
+  assert.deepEqual(
+    [...left.matchAll(/<tr><td>(.*?)<\/td><td><a href="([^"]+)"[^>]*>(.*?)<\/a><\/td><td>(.*?)<\/td><\/tr>/g)].map(
+      (row) => row.slice(1),
+    ),
+    [
+      ['Track two', 'https://example.org/issues/3?a=1&#38;b=2', '&#60;Issue 3&#62;', '2026-12-27'],
+      ['Track &#38; one', 'https://example.org/issues/2?a=1&#38;b=2', '&#60;Issue 2&#62;', '–'],
+      ['No track', 'https://example.org/issues/1?a=1&#38;b=2', '&#60;Issue 1&#62;', '–'],
+    ],
+  );
+  assert.equal((left.match(/<td>/g) ?? []).length, 9);
+  assert.match(
+    show([{ ...cycle(4, first.track), ...closed }]),
+    /<h2>Left this week<\/h2><p>Every expected issue is finished\.<\/p>/,
+  );
+
+  const notKnown = (html: string) => {
+    assert.notEqual(tone(html), GOOD);
+    assert.match(html, /Not known: The (?:week&#39;s )?plan record/);
+    assert.doesNotMatch(html, /Left this week|expected finished|&#60;Issue/);
+  };
+  for (const fields of [{ title: undefined }, { title: '   ' }, { url: undefined }, { track: undefined }]) {
+    notKnown(show([...latest, { ...cycle(8, first.track), ...fields }]));
+  }
+  for (const plan of [
+    { generated_utc: '2026-12-27T17:50:00Z', rows: [first, second] },
+    { generated_utc: at, rows: [first] },
+    { generated_utc: at, rows: [first, { ...second, title: ' ' }] },
+    { generated_utc: at, rows: [first, second, { ...second, title: 'Conflicting title' }] },
+  ]) {
+    notKnown(show(latest, plan));
+  }
 });
 
 test('an item whose GitHub blockers have all closed no longer reads as waiting, and no blocker name links to another issue', () => {
