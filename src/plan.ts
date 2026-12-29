@@ -87,8 +87,7 @@ export function week(found: Json | undefined, titles: Map<string, string>, now: 
   if (read.problem || plan === undefined) return unknownWeek(read.problem ?? "No week's plan has started.");
   const { name, starts, due, entries } = plan;
   const expected = entries.filter((row) => !row.added);
-  const added = entries.filter((row) => row.added).sort((a, b) => b.milestoned - a.milestoned);
-  const trackLabel = (key: string): string => (key ? (titles.get(key) ?? key) : 'No track: its parent is not a track');
+  const added = entries.filter((row) => row.added);
   const finished = (some: Entry[]): number => some.filter((row) => row.state === 'finished').length;
   const dropped = (some: Entry[]): number => some.filter((row) => row.state === 'not planned').length;
   const ended = over(plan, now);
@@ -100,12 +99,14 @@ export function week(found: Json | undefined, titles: Map<string, string>, now: 
     if (!label) return unknownWeek("The plan record has no unambiguous title for a track on this week's plan.");
     const mine = expectedByTrack.get(key) ?? [];
     const done = finished(mine);
+    const shown = key ? label : `${label}: its parent is not a track`;
     trackRows.push({
       key,
       label,
+      shown,
       mine,
       cells: [
-        key ? label : `${label}: its parent is not a track`,
+        shown,
         String(mine.length),
         String(done),
         percent(done, mine.length),
@@ -124,6 +125,10 @@ export function week(found: Json | undefined, titles: Map<string, string>, now: 
         cells: [label, { text: title, href: url }, milestoned === undefined ? '–' : pacific(milestoned)],
       })),
   );
+  // Added issues take their track's name from the track table, newest first.
+  const late = trackRows
+    .flatMap(({ shown, key }) => (groups.get(key) ?? []).flatMap((row) => (row.added ? [{ row, shown }] : [])))
+    .sort((a, b) => b.row.milestoned - a.row.milestoned);
   const done = finished(expected);
   return {
     tile: {
@@ -137,13 +142,8 @@ export function week(found: Json | undefined, titles: Map<string, string>, now: 
       '',
     )}${heading('Left this week')}${table(['Track', 'Issue', 'On the plan since'], left, 'Every expected issue is finished.')}${heading('Added this week')}<p class="note">${html('Issues put on the plan after it started are counted apart and not in the score.')}</p>${table(
       ['Issue', 'Track', 'Added on', 'State'],
-      added.map((row) => ({
-        cells: [
-          { text: row.title, href: row.url },
-          trackLabel(row.track),
-          `${utcMinute(row.milestoned)} UTC`,
-          row.state,
-        ],
+      late.map(({ row, shown }) => ({
+        cells: [{ text: row.title, href: row.url }, shown, `${utcMinute(row.milestoned)} UTC`, row.state],
       })),
       'Nothing was added after the plan started.',
     )}`,
