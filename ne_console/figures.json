@@ -417,10 +417,7 @@
       "sources": {
         "units": "ops/checks/box-units/units.json"
       },
-      "sql": "select sum(json_extract(j,'$.memory_current_bytes')) from units where json_extract(j,'$.kind')='service' and json_extract(j,'$.active_state')='active'",
-      "tolerance": {
-        "rel": 0.01
-      }
+      "sql": "select cast(round(sum(json_extract(j,'$.memory_current_bytes'))/1048576.0) as integer)||' MiB' from units where json_extract(j,'$.kind')='service' and json_extract(j,'$.active_state')='active' and json_type(j,'$.memory_current_bytes') in ('integer','real')"
     },
     {
       "page": "platform",
@@ -492,7 +489,7 @@
       "sources": {
         "usage": "ops/checks/llm_usage/table.json"
       },
-      "sql": "select json_extract(j,'$.latency_ms_p95')/1000.0 from usage where json_extract(j,'$.model')='ALL' and json_extract(j,'$.source')='ALL' and json_extract(j,'$.category')='ALL' and json_extract(j,'$.day')=(select max(json_extract(j,'$.day')) from usage where json_extract(j,'$.model')='ALL' and json_extract(j,'$.source')='ALL' and json_extract(j,'$.category')='ALL' and json_extract(j,'$.state')='complete')"
+      "sql": "select case when json_type(j,'$.latency_ms_p95') in ('integer','real') then printf('%.1f s',json_extract(j,'$.latency_ms_p95')/1000.0) end from usage where json_extract(j,'$.model')='ALL' and json_extract(j,'$.source')='ALL' and json_extract(j,'$.category')='ALL' and json_extract(j,'$.day')=(select max(json_extract(j,'$.day')) from usage where json_extract(j,'$.model')='ALL' and json_extract(j,'$.source')='ALL' and json_extract(j,'$.category')='ALL' and json_extract(j,'$.state')='complete')"
     },
     {
       "page": "router",

@@ -94,6 +94,65 @@ test('a scripted figure gives one query that reads every source it names, and a 
   assert.deepEqual(wrong, []);
 });
 
+test('a text figure cannot declare a numeric tolerance', () => {
+  const wrong = entries()
+    .filter((entry) => entry.unit === 'text' && 'tolerance' in entry)
+    .map((entry) => `${entry.page}: ${entry.label ?? entry.label_prefix ?? entry.label_suffix}`);
+  assert.deepEqual(wrong, []);
+});
+
+for (const { page, label, source, row, field, examples } of [
+  {
+    page: 'platform',
+    label: 'Memory held by services',
+    source: 'units',
+    row: { kind: 'service', active_state: 'active' },
+    field: 'memory_current_bytes',
+    examples: [
+      [1_293_942_784, '1234 MiB'],
+      [1_294_467_071, '1234 MiB'],
+      [1_294_467_072, '1235 MiB'],
+      [null, null],
+      ['1234', null],
+    ],
+  },
+  {
+    page: 'router',
+    label: 'Slowest 5% take over',
+    source: 'usage',
+    row: { model: 'ALL', source: 'ALL', category: 'ALL', state: 'complete', day: '2026-01-01' },
+    field: 'latency_ms_p95',
+    examples: [
+      [29_340, '29.3 s'],
+      [1_000, '1.0 s'],
+      [null, null],
+      ['1000', null],
+    ],
+  },
+]) {
+  test(`${page}: ${label} returns the page's text without turning a missing reading into zero`, () => {
+    const entry = entries().find((entry) => entry.page === page && entry.label === label);
+    assert.equal(entry?.unit, 'text');
+    assert.ok(entry?.sql);
+    const db = new DatabaseSync(':memory:');
+    try {
+      db.exec(`CREATE TABLE ${source}(j);`);
+      const insert = db.prepare(`INSERT INTO ${source} VALUES (?)`);
+      const query = db.prepare(entry.sql);
+      for (const [value, expected] of examples) {
+        db.exec(`DELETE FROM ${source}`);
+        insert.run(JSON.stringify({ ...row, [field]: value }));
+        assert.deepEqual(
+          query.all().map((result) => Object.values(result)),
+          [[expected]],
+        );
+      }
+    } finally {
+      db.close();
+    }
+  });
+}
+
 test('a scripted figure whose SQL does not run against its sources fails, so the daily check never meets a broken query', () => {
   const wrong = entries().flatMap((entry) => {
     if (entry.check !== 'script' || !entry.sql) return [];
