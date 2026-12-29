@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { gather, limits, MIN_SAMPLES, page } from '../src/work.ts';
+import { serve } from '../src/main.ts';
+import { GEN_LEADS, gather, LEDGER_ROWS, limits, MIN_SAMPLES, PRAXIS_RUNS, page } from '../src/work.ts';
 
 const now = new Date('2026-12-26T20:00:00Z');
 const at = '2026-12-26T19:55:00Z';
@@ -102,17 +103,94 @@ test("runners' work outside every track comes first, so the board never looks as
       praxis: {},
       gen: {
         generated_utc: at,
-        rows: [{ table: 'lead_run', fire: 'f1', track: 'o/b#9', step: 'working', since: at }],
+        rows: [{ table: 'lead_run', fire: 'f1', step: 'working', since: at }],
       },
     },
     now,
   );
   const rows = [...html.matchAll(/<tr><td>([^<]*)<\/td>/g)].map((found) => found[1]);
-  // A runner's own track field that names no plan track (here an issue) makes no row of its own.
   assert.deepEqual(rows, ['Not in a track', 'First', 'Second']);
   const first = html.slice(html.indexOf('Not in a track'), html.indexOf('<td>First'));
   assert.match(first, /Shipru/);
   assert.match(first, /Gen/);
+});
+
+test('a track filter cannot drop a Gen-only track, show unrelated cards, or echo a rejected key', async () => {
+  const generated_utc = new Date().toISOString();
+  const records = new Map([
+    [
+      LEDGER_ROWS,
+      {
+        generated_utc,
+        rows: [
+          { table: 'track', track: 'plan', title: 'Plan track' },
+          { table: 'track', track: 'unused', title: 'Unused track' },
+          { table: 'item', item: 'a#1', state: 'in progress', track: 'plan' },
+        ],
+      },
+    ],
+    [
+      GEN_LEADS,
+      {
+        generated_utc,
+        rows: [
+          { table: 'lead_run', fire: 'gen-run', step: 'working', track: 'gen#1' },
+          { table: 'lead_run', fire: 'gen-untracked', step: 'working' },
+        ],
+      },
+    ],
+    [PRAXIS_RUNS, { generated_utc, rows: [] }],
+  ]);
+  const server = serve(() => {}, '/next', {
+    sources: {},
+    s3: {
+      list: async () => [],
+      get: async (key) => {
+        const record = records.get(key);
+        if (!record) throw new Error('NoSuchKey');
+        return JSON.stringify(record);
+      },
+    },
+  });
+  const get = (query: string): Promise<string> =>
+    new Promise((resolve, reject) => {
+      let status = 0;
+      server.emit(
+        'request',
+        { url: `/next/p/work?${query}` },
+        {
+          writeHead(code: number) {
+            status = code;
+            return this;
+          },
+          end(body: string) {
+            if (status === 200) resolve(body);
+            else reject(new Error(`Work returned ${status}`));
+          },
+        },
+      );
+    });
+
+  const all = await get('track=');
+  assert.match(all, /All \(3\)/);
+  assert.match(all, /href="\?track=plan">Plan track \(1\)/);
+  assert.match(all, /href="\?track=gen%231">gen#1 \(1\)/);
+  assert.doesNotMatch(all, /Unused track|No such track/);
+
+  const filtered = await get('track=gen%231');
+  assert.match(filtered, /gen-run/);
+  assert.doesNotMatch(filtered, /a#1|gen-untracked|No such track/);
+
+  const byHolder = await get('who=gen&track=gen%231');
+  assert.match(byHolder, /href="\?who=gen"[^>]*>All \(2\)/);
+  assert.match(byHolder, /fetch\("\/next\/own\/work\?who=gen&track=gen%231"\)/);
+  assert.doesNotMatch(byHolder, /Plan track/);
+
+  const unknown = await get('track=gen%231-rejected');
+  assert.match(unknown, /No such track/);
+  assert.match(unknown, /fetch\("\/next\/own\/work"\)/);
+  assert.doesNotMatch(unknown, /rejected/);
+  assert.equal(unknown.replace('<p class="problem">No such track</p>', ''), all);
 });
 
 test('a board with no record read says its counts are not known, never that nothing is in progress', () => {
