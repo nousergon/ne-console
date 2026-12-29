@@ -180,31 +180,3 @@ for (const waits of ['proofreading', 'proof:', 'proof:pending']) {
     );
   });
 }
-
-test('a track filter never shows a card from another track or one with no track', () => {
-  const found = {
-    ledger: {
-      generated_utc: at,
-      rows: [
-        { table: 'track', track: 'plans#1', title: 'First', rank: 1 },
-        { table: 'track', track: 'plans#2', title: 'Second', rank: 2 },
-        { table: 'item', item: 'a#1', state: 'in progress', moved_at: at, track: 'plans#1' },
-        { table: 'item', item: 'a#2', state: 'in progress', moved_at: at, track: 'plans#2' },
-      ],
-    },
-    shipru: {
-      generated_utc: at,
-      rows: [{ table: 'issue', item: 'o/tracker#5:o/b', stage: 'drafting', taken: at }],
-    },
-    praxis: {},
-    gen: {},
-  };
-  const first = page(found, now, undefined, 'plans#1');
-  assert.match(first, /First \(1\)/);
-  assert.match(first, /a#1/);
-  assert.doesNotMatch(first, /a#2/);
-  assert.doesNotMatch(first, /tracker#5/);
-  const all = page(found, now);
-  assert.match(all, /a#2/);
-  assert.match(all, /tracker#5/);
-});
