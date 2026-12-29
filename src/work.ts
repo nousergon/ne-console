@@ -5,7 +5,7 @@
  */
 import { cell, heading, type Tile, top } from './blocks.ts';
 import { html } from './page.ts';
-import { fresh, type Json, json, list, num, object, standing, text } from './record.ts';
+import { fresh, type Json, json, list, num, standing, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 /** The issue ledger's tracks and their items, written hourly. */
@@ -136,13 +136,20 @@ const PRAXIS_STEPS: Record<string, Step> = {
 const FOUND = new Set(['already_done', 'found_done']);
 
 type Source = { work: Work[]; problem?: string; samples?: Record<Timed, number[]> };
+type Track = { title: string; rank: number | undefined };
 const ENDED: Step[] = ['landed', 'stopped'];
 
-function ledger(found: Json, now: Date): Source {
+function ledger(found: Json, now: Date): Source & { titles: Map<string, Track> } {
   const read = fresh(found, now, MAX_MS.ledger, "issue ledger's plan", { rows: 'list' });
-  if (read.problem) return { work: [], problem: read.problem };
+  if (read.problem) return { work: [], titles: new Map(), problem: read.problem };
+  const rows = list(read.value.rows);
   return {
-    work: list(read.value.rows)
+    titles: new Map(
+      rows
+        .filter((row) => row.table === 'track')
+        .map((row) => [text(row.track), { title: text(row.title) || text(row.track), rank: num(row.rank) }]),
+    ),
+    work: rows
       .filter((row) => row.table === 'item')
       .map(standing)
       .flatMap((row): Work[] => {
@@ -317,16 +324,10 @@ export function limits(samples: Record<Timed, number[]>): Limits {
  * Every source's work, one card per issue. A runner's row wins over the plan's row for the same issue, except that an
  * issue the ledger has closed since the runner's row last moved is landed or stopped: Gen never writes landed itself.
  */
-export function gather(found: Read, now: Date): { work: Work[]; problems: string[]; samples: Record<Timed, number[]> } {
+export function gather(found: Read, now: Date) {
   const runners = [gen(found.gen, now), shipru(found.shipru, now), praxis(found.praxis, now)];
   const plan = ledger(found.ledger, now);
-  // The ledger is the one home of which track an issue belongs to; a runner's own track field is used only when it
-  // names one of the plan's tracks, so runner work never makes a row of its own for an issue or a fire.
-  const tracks = new Set(
-    list(object(found.ledger).rows)
-      .filter((row) => row.table === 'track')
-      .map((row) => text(row.track)),
-  );
+  // The ledger owns the track of a plan item; work outside the plan keeps its runner's track.
   const trackOf = new Map(plan.work.map((one) => [one.key, one.track]));
   const closed = new Map(plan.work.filter((one) => ENDED.includes(one.step)).map((one) => [one.key, one]));
   // A runner holding a plan item keeps the item's GitHub blockers when it reports none of its own.
@@ -345,7 +346,7 @@ export function gather(found: Read, now: Date): { work: Work[]; problems: string
   const ran = [...latest.values()].map((row): Work => {
     const one = {
       ...row,
-      track: trackOf.get(row.key) ?? (tracks.has(row.track) ? row.track : ''),
+      track: trackOf.get(row.key) ?? row.track,
     };
     const blocked = one.blocked ?? blockedOf.get(one.key);
     if (blocked !== undefined) one.blocked = blocked;
@@ -356,6 +357,7 @@ export function gather(found: Read, now: Date): { work: Work[]; problems: string
   });
   return {
     work: [...ran, ...plan.work.filter((one) => !held.has(one.key))],
+    titles: plan.titles,
     problems: [...runners, plan].map((source) => source.problem).filter((one): one is string => one !== undefined),
     samples: runners[1]?.samples ?? { working: [], review: [] },
   };
@@ -409,47 +411,41 @@ function card(one: Work, now: Date, limit: Limit | undefined): string {
   return `<div class="card${one.blocked ? ' blocked' : ''}"${style}>${link?.startsWith('work?') ? `<a href="${html(link)}">${html(name)}</a>` : cell(link ? { text: name, href: link } : name)}<small>${html(facts.join(' · '))}</small></div>`;
 }
 
-/** The board: one row per track, one column per step. */
-export function board(all: Work[], titles: Map<string, Track>, now: Date, rules: Limits, unknown = false): string {
-  const shown = all.filter(
+type BoardRow = { track: string; name: string; cards: Work[] };
+
+/** Work outside every track comes first; then the tracks by priority, and unranked tracks by name. */
+function boardRows(all: Work[], titles: Map<string, Track>, now: Date): BoardRow[] {
+  const recent = all.filter(
     (one) =>
       (one.step !== 'landed' || (one.since !== undefined && now.getTime() - one.since <= DAY_MS)) &&
       (one.step !== 'stopped' || (one.since !== undefined && now.getTime() - one.since <= STOPPED_MS)),
   );
+  const place = (track: string): number => (track === '' ? -1 : (titles.get(track)?.rank ?? Number.POSITIVE_INFINITY));
+  return [...Map.groupBy(recent, (one) => one.track)]
+    .map(([track, cards]) => ({ track, cards, name: track ? (titles.get(track)?.title ?? track) : 'Not in a track' }))
+    .sort((a, b) => place(a.track) - place(b.track) || a.name.localeCompare(b.name));
+}
+
+/** The board: one row per track, one column per step. */
+function board(shown: BoardRow[], now: Date, rules: Limits, unknown: boolean): string {
   if (shown.length === 0)
     return `<p>${unknown ? 'Not known: a record above could not be read, so an empty board proves nothing.' : 'No work on the board.'}</p>`;
-  const name = (track: string): string => (track ? (titles.get(track)?.title ?? track) : 'Not in a track');
-  // Work outside every track is what the runners take from the queue, so it comes first; then the tracks in the
-  // owner's order of priority, and a track with no rank after them by name.
-  const place = (track: string): number => (track === '' ? -1 : (titles.get(track)?.rank ?? Number.POSITIVE_INFINITY));
-  const tracks = [...new Set(shown.map((one) => one.track))].sort(
-    (a, b) => place(a) - place(b) || name(a).localeCompare(name(b)),
-  );
-  const rows = tracks
-    .map((track) => {
-      const mine = shown.filter((one) => one.track === track);
+  const rows = shown
+    .map((row) => {
       const cells = STEPS.map((step) => {
         const here = placed(
           step,
-          mine.filter((one) => one.step === step),
+          row.cards.filter((one) => one.step === step),
         );
         const cards = (step === 'waiting' ? here.slice(0, NEXT) : here).map((one) => card(one, now, rules[step]));
         const more = step === 'waiting' && here.length > NEXT ? `<small>and ${here.length - NEXT} more</small>` : '';
         return `<td>${here.length ? `<b>${here.length}</b>` : ''}${cards.join('')}${more}</td>`;
       });
-      return `<tr><td>${html(name(track))}</td>${cells.join('')}</tr>`;
+      return `<tr><td>${html(row.name)}</td>${cells.join('')}</tr>`;
     })
     .join('');
   return `<div class="board"><table><thead><tr><th>Track</th>${STEPS.map((step) => `<th>${html(COLUMN[step])}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
 }
-
-type Track = { title: string; rank: number | undefined };
-const titles = (found: Read): Map<string, Track> =>
-  new Map(
-    list(object(found.ledger).rows)
-      .filter((row) => row.table === 'track')
-      .map((row) => [text(row.track), { title: text(row.title) || text(row.track), rank: num(row.rank) }]),
-  );
 
 /** The holder a page view asks for, from its `who` query value; anything else is everyone. */
 export const holder = (value: string | null | undefined): Who | undefined =>
@@ -457,21 +453,24 @@ export const holder = (value: string | null | undefined): Who | undefined =>
 
 /** One holder's slice of the board, for its own page; every record problem is said, never shown as an empty board. */
 export function slice(found: Read, who: Who, now: Date): string {
-  const { work: all, problems, samples } = gather(found, now);
-  return `${problems.map((one) => `<p class="problem">${html(one)}</p>`).join('')}${board(
+  const { work: all, titles, problems, samples } = gather(found, now);
+  const rows = boardRows(
     all.filter((one) => one.who === who),
-    titles(found),
+    titles,
     now,
-    limits(samples),
-    problems.length > 0,
-  )}`;
+  );
+  return `${problems.map((one) => `<p class="problem">${html(one)}</p>`).join('')}${board(rows, now, limits(samples), problems.length > 0)}`;
 }
 
-/** The Work page: the whole board, or one holder's part of it when the view asks for one. */
-export function page(found: Read, now: Date, who?: Who): string {
-  const gathered = gather(found, now);
-  const { problems, samples } = gathered;
-  const all = who ? gathered.work.filter((one) => one.who === who) : gathered.work;
+/** Work by holder and track. Keep only the selected track in the query the shell will use to refresh the board. */
+export function page(found: Read, now: Date, who?: Who, query = new URLSearchParams()): string {
+  const { work: gathered, titles, problems, samples } = gather(found, now);
+  const all = who ? gathered.filter((one) => one.who === who) : gathered;
+  const rows = boardRows(all, titles, now);
+  const asked = query.get('track');
+  const selected = asked ? rows.find((row) => row.track === asked) : undefined;
+  if (selected) query.set('track', selected.track);
+  else query.delete('track');
   const rules = limits(samples);
   const recent = (one: Work, span: number): boolean => one.ended !== undefined && now.getTime() - one.ended <= span;
   // Work found already done is shown with the landed work but is not a landing, so it counts in neither figure.
@@ -518,12 +517,26 @@ export function page(found: Read, now: Date, who?: Who): string {
     who ? '<a href="?">everyone</a>' : '<b>everyone</b>',
     ...WHO.map((one) => (one === who ? `<b>${one}</b>` : `<a href="?who=${one.toLowerCase()}">${one}</a>`)),
   ];
+  const trackLink = (label: string, row?: BoardRow): string => {
+    if (row?.track === '') return html(label);
+    const view = new URLSearchParams();
+    if (who) view.set('who', who.toLowerCase());
+    if (row) view.set('track', row.track);
+    return `<a href="?${html(view.toString())}"${row === selected ? ' aria-current="true"' : ''}>${html(label)}</a>`;
+  };
+  const total = rows.reduce((sum, row) => sum + row.cards.length, 0);
+  const tracks = [
+    trackLink(none ? 'All' : `All (${total})`),
+    ...rows.map((row) => trackLink(`${row.name} (${row.cards.length})`, row)),
+  ];
   return [
     top(said, 'plain', numbers, { problems }),
     '<p class="note">What every runner and person is working on, by track. Read across a row to see where each issue in a track stands; a card moves right as its work moves on.</p>',
     heading('Board'),
     `<p class="note">${html(colours)} Blocked work stays in its column and says why. To do shows the next ${NEXT} of each track.</p>`,
-    `<p class="note">Show: ${choices.join(' · ')}. Shipru, Praxis and Gen are the runners; their work outside every track is in the first row. Direct is a plan item that no runner holds: a person or a session works it, or it waits. Tracks follow the priority order.</p>`,
-    board(all, titles(found), now, rules, problems.length > 0),
+    `<p class="note">Show: ${choices.join(' · ')}. Shipru, Praxis and Gen are the runners; work outside every track comes first under All. Direct is a plan item that no runner holds: a person or a session works it, or it waits. Tracks follow the priority order.</p>`,
+    `<p class="note">Track: ${tracks.join(' · ')}</p>`,
+    asked && !selected ? '<p class="problem">No such track</p>' : '',
+    board(selected ? [selected] : rows, now, rules, problems.length > 0),
   ].join('');
 }
