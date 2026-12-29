@@ -195,6 +195,95 @@ test("the week's score counts an issue closed as not planned as expected and lea
   assert.doesNotMatch(html, /next &lt;b&gt;week/);
 });
 
+test('left this week lists open expected issues in the week table track order, and is left out when the week record is not known', () => {
+  const cycle = (item: string, track: string | null, state: string, extra: Record<string, unknown> = {}) => ({
+    table: 'cycle',
+    milestone: '7-day plan 2026-12-28',
+    starts: '2026-12-28T16:00:00Z',
+    due: '2027-01-03',
+    item,
+    title: `Title ${item}`,
+    url: `https://github.com/example/a/issues/${item.slice(2)}`,
+    track,
+    state,
+    closed_at: state === 'open' ? null : '2026-12-28T17:00:00Z',
+    added: false,
+    milestoned_at: '2026-12-28T16:05:00Z',
+    ...extra,
+  });
+  const plan = {
+    generated_utc: at,
+    rows: [
+      { ...track('plans#1', '2027-01-03'), title: 'Track one' },
+      item('a#1', 'plans#1', 'in progress', 1),
+      { ...track('plans#2', '2027-01-03'), title: 'Track two' },
+      item('a#3', 'plans#2', 'in progress', 1),
+    ],
+  };
+  const html = page(
+    {
+      ledger,
+      plan,
+      week: {
+        generated_utc: at,
+        rows: [
+          cycle('a#1', 'plans#1', 'finished', { title: 'Finished one' }),
+          cycle('a#2', 'plans#1', 'open', { title: 'Open <one>' }),
+          cycle('a#3', 'plans#2', 'open', { title: 'Open two', milestoned_at: '2026-12-29T03:00:00Z' }),
+          cycle('a#4', 'plans#2', 'open', { title: 'Added open', added: true }),
+          cycle('a#5', null, 'open', { title: 'Open no track', milestoned_at: null }),
+          cycle('a#6', 'plans#1', 'not planned', { title: 'Not planned' }),
+          cycle('a#7', 'plans#1', 'open', { title: 'Added track', added: true }),
+          cycle('a#9', 'plans#1', 'open', {
+            title: 'Next week open',
+            milestone: 'next week',
+            starts: '2027-01-04T17:00:00Z',
+            due: '2027-01-10',
+          }),
+        ],
+      },
+    },
+    now,
+  );
+  const start = html.indexOf('<h2>Left this week</h2>');
+  assert.ok(start >= 0);
+  const left = html.slice(start, html.indexOf('</table>', start) + '</table>'.length);
+  const place = (title: string) => left.indexOf(title);
+  assert.ok(place('Open two') >= 0 && place('Open two') < place('Open &#60;one&#62;'));
+  assert.ok(place('Open &#60;one&#62;') < place('Open no track'));
+  assert.match(
+    left,
+    /<td>Track two<\/td><td><a href="https:\/\/github\.com\/example\/a\/issues\/3"[^>]*>Open two<\/a><\/td><td>2026-12-28<\/td>/,
+  );
+  assert.match(
+    left,
+    /<td>No track<\/td><td><a href="https:\/\/github\.com\/example\/a\/issues\/5"[^>]*>Open no track<\/a><\/td><td>–<\/td>/,
+  );
+  assert.doesNotMatch(left, /T\d\d:\d\d/);
+  for (const gone of ['Finished one', 'Added open', 'Added track', 'Not planned', 'Next week open']) {
+    assert.ok(!left.includes(gone), gone);
+  }
+  const empty = page(
+    {
+      ledger,
+      plan,
+      week: { generated_utc: at, rows: [cycle('a#1', 'plans#1', 'finished')] },
+    },
+    now,
+  );
+  assert.match(empty, /<h2>Left this week<\/h2><p>Every expected issue is finished\.<\/p>/);
+  const unknown = page(
+    {
+      ledger,
+      plan,
+      week: { generated_utc: at, rows: [cycle('a#2', 'plans#1', 'open', { milestone: '' })] },
+    },
+    now,
+  );
+  assert.match(unknown, /Not known: The week(?:&#39;|')s plan record has a row with no milestone or no item\./);
+  assert.doesNotMatch(unknown, /Left this week|Every expected issue is finished\./);
+});
+
 test("a plan past its due date with no later one started reads as ended, and a ledger value can't add markup", () => {
   const html = page(
     {

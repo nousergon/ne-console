@@ -4,7 +4,7 @@
  * the ledger's done: closed with proof.
  */
 import { type Cell, day, heading, type Tile, type Tone, table, top, verdict, worst } from './blocks.ts';
-import { current, type Entry, ended as over, plans, WEEK } from './cycle.ts';
+import { current, type Entry, ended as over, pacific, plans, WEEK } from './cycle.ts';
 import { html } from './page.ts';
 import { fresh, type Json, json, list, num, standing, text } from './record.ts';
 import type { S3 } from './s3.ts';
@@ -113,6 +113,23 @@ export function week(found: Json | undefined, titles: Map<string, string>, now: 
       };
     })
     .sort((a, b) => (a.key ? 0 : 1) - (b.key ? 0 : 1) || a.share - b.share);
+  const left = entries.filter((row) => !row.added && row.state === 'open');
+  const leftRows = trackRows.flatMap(({ key }) =>
+    left
+      .filter((row) => row.track === key)
+      .map((row) => ({
+        cells: [
+          key ? (titles.get(key) ?? key) : 'No track',
+          link({ url: row.url }, row.title || row.item),
+          row.milestoned === undefined ? '–' : pacific(row.milestoned),
+        ] as Cell[],
+      })),
+  );
+  const leftHtml = `${heading('Left this week')}${table(
+    ['Track', 'Issue', 'On the plan since'],
+    leftRows,
+    'Every expected issue is finished.',
+  )}`;
   const done = finished(expected);
   return {
     tile: {
@@ -124,7 +141,7 @@ export function week(found: Json | undefined, titles: Map<string, string>, now: 
       ['Track', 'Expected', 'Finished', 'Score', 'Not planned', 'Added'],
       trackRows.map(({ cells, tone }) => ({ cells, tone })),
       '',
-    )}`,
+    )}${leftHtml}`,
   };
 }
 
