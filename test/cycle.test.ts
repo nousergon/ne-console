@@ -45,6 +45,12 @@ test("a record the ledger's contract doesn't allow is not known as a whole, neve
     ['one issue twice, once with a fragment', [row('a#1'), row('b#1', { url: `${row('a#1').url}#x` })]],
   ];
   assert.ok(plans({ rows: [row('a#1')] }, now, MAX).problem, 'no time it was written');
+  for (const old of ['2026-12-01', '2026-12-28T10:00:00Z'])
+    assert.equal(
+      plans({ generated_utc: old, rows: [row('a#1')] }, now, MAX).problem,
+      "The week's plan record is missing or not current.",
+      'a stale record gets the fixed reason, never its own time',
+    );
   for (const [why, rows] of bad) {
     const found = read(...rows);
     assert.ok(found.problem, why);

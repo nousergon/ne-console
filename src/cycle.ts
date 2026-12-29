@@ -71,7 +71,7 @@ const issueLink = (value: unknown): string | undefined | false => {
  */
 export function plans(found: Json | undefined, now: Date, maxMs: number): Plans {
   const record = fresh(found, now, maxMs, "week's plan record", { rows: 'list' });
-  if (record.problem) return { plans: [], problem: record.problem };
+  if (record.problem) return { plans: [], problem: "The week's plan record is missing or not current." };
   const fail = (why: string): Plans => ({ plans: [], problem: `The week's plan record ${why}.` });
   const read = instant(record.value.generated_utc);
   if (read === undefined) return fail('has no valid time it was written');
