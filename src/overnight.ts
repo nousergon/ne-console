@@ -7,7 +7,7 @@ import { type Cell, table } from './blocks.ts';
 import { nextStep } from './faults.ts';
 import { html } from './page.ts';
 import { closes } from './praxis.ts';
-import { clock, generatedAt, HOURLY_MAX_MS, instant, type Json, json, list, object, text } from './record.ts';
+import { clock, generatedAt, HOURLY_MAX_MS, type Json, json, list, object, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 export const MERGED = 'ops/checks/issue-ledger/merged.json';
@@ -84,13 +84,12 @@ export function block(found: Read, now: Date): { html: string; problems: string[
   for (const row of merged) byRepo.set(text(row.repo) || 'unknown', (byRepo.get(text(row.repo) || 'unknown') ?? 0) + 1);
   // Actions minutes come by UTC day, not from 7 PM: the column says which window it counts, and an unread or old file
   // reads not known, never zero.
-  const actionsAt = instant(found.actions.generated_utc);
+  const actionsRead = generatedAt(found.actions, now, HOURLY_MAX_MS, 'Actions minutes');
+  const actionsAt = actionsRead.at;
   // After UTC midnight the record still holds yesterday until the meter runs: its window must start today.
   const actionsOk =
+    actionsRead.problem === undefined &&
     Array.isArray(found.actions.repositories) &&
-    actionsAt !== undefined &&
-    actionsAt <= now.getTime() &&
-    now.getTime() - actionsAt <= HOURLY_MAX_MS &&
     text(object(found.actions.window).start).slice(0, 10) === now.toISOString().slice(0, 10);
   const minutes = new Map(
     list(found.actions.repositories).map((row) => [text(row.repo), Math.round(Number(row.minutes) || 0)]),

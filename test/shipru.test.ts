@@ -132,6 +132,8 @@ test('the share record is judged by generated_utc alone, and malformed, partial 
     { generated_utc: '2026-02-30T18:00:00Z', rows },
     { generated_utc: future, rows },
     shareRecord({}, at, []),
+    shareRecord({}, at, rows.slice(1)),
+    shareRecord({}, at, rows.slice(0, 13)),
     shareRecord({}, at, [
       ...rows.slice(2),
       { day: '2026-12-28', merged: 75, author: 30 },

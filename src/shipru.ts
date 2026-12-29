@@ -16,19 +16,9 @@ const SHARE_DAYS = 14;
 
 type ShareDay = { day: string; author: number; merged: number; share: string; note: string };
 
-const DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
-const isDay = (value: string): boolean => {
-  const match = DAY.exec(value);
-  if (!match) return false;
-  const date = new Date(0);
-  date.setUTCHours(0, 0, 0, 0);
-  date.setUTCFullYear(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
-  return date.toISOString().slice(0, 10) === value;
-};
-
 /**
- * The share record's days within the 14-day window ending on its generated_utc day, each validated with its
- * whole-percent share. Missing, old, malformed or repeated rows make the whole record not known.
+ * The share record's 14 consecutive days ending on its generated_utc day, each validated with its whole-percent
+ * share. A missing day, old or malformed record, or repeated or invalid row makes the whole record not known.
  */
 export function shareDays(found: Json, now: Date): { days: ShareDay[]; problem?: string } {
   const what = 'share of merged changes';
@@ -36,8 +26,8 @@ export function shareDays(found: Json, now: Date): { days: ShareDay[]; problem?:
   if (written.problem) return { days: [], problem: written.problem };
   if (written.at === undefined) return { days: [], problem: `The ${what} does not say when it was written.` };
   const rows = found.rows;
-  if (!Array.isArray(rows) || rows.length === 0 || rows.length > SHARE_DAYS)
-    return { days: [], problem: `The ${what} has no usable daily rows.` };
+  if (!Array.isArray(rows) || rows.length !== SHARE_DAYS)
+    return { days: [], problem: `The ${what} does not have all ${SHARE_DAYS} daily rows.` };
   const endDay = new Date(written.at).toISOString().slice(0, 10);
   const endAt = Date.parse(`${endDay}T00:00:00Z`);
   const window = new Set<string>();
@@ -47,8 +37,8 @@ export function shareDays(found: Json, now: Date): { days: ShareDay[]; problem?:
   for (const raw of rows) {
     const row = object(raw);
     const day = text(row.day);
-    if (!isDay(day) || !window.has(day) || seen.has(day))
-      return { days: [], problem: `The ${what} has an invalid, repeated or out-of-window day.` };
+    if (!window.has(day) || seen.has(day))
+      return { days: [], problem: `The ${what} has a missing, repeated or out-of-window day.` };
     seen.add(day);
     const author = num(row.author);
     const merged = num(row.merged);
@@ -232,7 +222,7 @@ export function page(record: Json, work: string, components: string, shareOrNow:
     shareRead.days.map((row) => ({
       cells: [row.day, String(row.author), String(row.merged), row.share],
     })),
-    shareRead.problem ? 'Not known: see the reason above.' : 'No days recorded.',
+    'Not known: see the reason above.',
   );
   const comparison = table(
     ['Model', 'Solved', 'Minutes', 'Cost'],
