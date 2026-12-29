@@ -51,16 +51,11 @@ export const ended = (plan: Plan, now: Date): boolean => pacific(now) > plan.due
 const optional = (value: unknown): number | undefined | false =>
   value === null || value === undefined ? undefined : (instant(value) ?? false);
 
-// A link is an https URL with a host; two links name one issue when their host and path agree.
-const issueLink = (value: unknown): URL | undefined | false => {
-  if (value === null || value === undefined || value === '') return undefined;
-  if (typeof value !== 'string') return false;
-  try {
-    const url = new URL(value);
-    return url.protocol === 'https:' && url.hostname && !url.username && !url.password ? url : false;
-  } catch {
-    return false;
-  }
+// Keep the URL parser's canonical spelling so the shared HTTPS link renderer accepts it.
+const issueLink = (value: unknown): URL | undefined => {
+  if (typeof value !== 'string') return undefined;
+  const url = URL.parse(value);
+  return url?.protocol === 'https:' && url.hostname && !url.username && !url.password ? url : undefined;
 };
 
 /**
@@ -89,26 +84,28 @@ export function plans(found: Json | undefined, now: Date, maxMs: number): Plans 
     const milestoned = optional(row.milestoned_at);
     const state = STATES.find((one) => one === row.state);
     const link = issueLink(row.url);
+    const title = text(row.title).trim();
     const track = row.track;
     if (starts === undefined || due === undefined || due < pacific(starts)) return fail('has a bad start or due date');
     if (state === undefined || typeof row.added !== 'boolean') return fail('has a bad state or added flag');
     if (closed === false || milestoned === false) return fail('has a bad date');
     if ((state === 'open') !== (closed === undefined)) return fail('has a state and a close time that disagree');
     if (closed !== undefined && closed > read) return fail('has a close after the record was written');
-    if (link === false) return fail('has a link that is not an https address');
+    if (!link) return fail('has an issue without a valid https link');
+    if (!title) return fail('has an issue without a title');
     if (track !== null && (typeof track !== 'string' || !track.trim())) return fail('has a bad track');
-    if (row.title !== undefined && row.title !== null && typeof row.title !== 'string') return fail('has a bad title');
     const plan = byName.get(name) ?? { name, starts, due, entries: [] };
     if (plan.starts !== starts || plan.due !== due) return fail('gives one plan two start or due dates');
     const keys = seen.get(name) ?? new Set<string>();
-    const address = link ? `link ${link.hostname}${link.pathname.replace(/\/+$/, '')}` : undefined;
-    if (keys.has(`item ${item}`) || (address && keys.has(address))) return fail('lists one issue twice');
+    // Two links name one issue when their host and path agree.
+    const address = `link ${link.hostname}${link.pathname.replace(/\/+$/, '')}`;
+    if (keys.has(`item ${item}`) || keys.has(address)) return fail('lists one issue twice');
     keys.add(`item ${item}`);
-    if (address) keys.add(address);
+    keys.add(address);
     seen.set(name, keys);
-    const entry = { item, title: text(row.title), url: link?.href ?? '', track: track ?? '', state, closed };
+    const entry = { item, title, url: link.href, track: track ?? '', state, closed };
     if (row.added) {
-      if (!link || milestoned === undefined) return fail('has an added issue with no link or addition time');
+      if (milestoned === undefined) return fail('has an added issue with no addition time');
       plan.entries.push({ ...entry, added: true, milestoned });
     } else {
       plan.entries.push({ ...entry, added: false, milestoned });
