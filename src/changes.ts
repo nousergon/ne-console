@@ -19,17 +19,29 @@ export function read(): string | undefined {
   }
 }
 
-/** The log as a table: date and what changed, linked to the pull request that says why. */
+/** One line's merge date, when it is a real calendar day. */
+function day(text: string): string | undefined {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return undefined;
+  const at = new Date(`${text}T00:00:00Z`);
+  return !Number.isNaN(at.getTime()) && at.toISOString().startsWith(text) ? text : undefined;
+}
+
+/** The log as a table: date and what changed, linked to the pull request that says why. A line that can't be read is
+ * counted, never dropped in silence, and a log with no readable line is not known rather than empty. */
 export function block(log: string | undefined): string {
   if (log === undefined) return '<p class="note">Not known: this console was not built with its change log.</p>';
-  const rows = log
-    .split('\n')
-    .map((line) => line.split('\t'))
-    .flatMap(([day = '', title = '']) => {
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !title) return [];
-      const pull = / \(#(\d+)\)$/.exec(title);
-      const what = pull ? title.slice(0, pull.index) : title;
-      return [{ cells: [day, pull ? { text: what, href: `${PULL}${pull[1]}` } : what] }];
-    });
-  return table(['Merged', 'What changed (the pull request says why)'], rows, 'The change log is empty.');
+  const lines = log.split('\n').filter((line) => line !== '');
+  const rows = lines.flatMap((line) => {
+    const tab = line.indexOf('\t');
+    const merged = tab > 0 ? day(line.slice(0, tab)) : undefined;
+    const title = line.slice(tab + 1);
+    if (merged === undefined || !title) return [];
+    const pull = / \(#(\d+)\)$/.exec(title);
+    const what = pull ? title.slice(0, pull.index) : title;
+    return [{ cells: [merged, pull ? { text: what, href: `${PULL}${pull[1]}` } : what] }];
+  });
+  if (rows.length === 0) return '<p class="note">Not known: no line of this build\'s change log could be read.</p>';
+  const lost = lines.length - rows.length;
+  const note = lost ? `<p class="note">Not known: ${lost} of its ${lines.length} lines could not be read.</p>` : '';
+  return table(['Merged', 'What changed (the pull request says why)'], rows, '') + note;
 }
