@@ -108,11 +108,13 @@ test('a later row cannot stand in for today, and zero merges are not zero percen
   assert.match(html, /<td>2026-12-28<\/td><td>0<\/td><td>0<\/td><td>nothing merged<\/td>/);
 });
 
-test('missing, old and malformed share records do not show partial figures or hide other sections', () => {
+test('missing, old, future-dated and malformed share records do not show partial figures or hide other sections', () => {
   const old = new Date(now.getTime() - 4 * 3_600_000).toISOString();
   const badRows = [
     [null, 'day in YYYY-MM-DD form'],
     [{ ...first, day: '<bad day>' }, 'day in YYYY-MM-DD form'],
+    [{ ...first, day: '2026-02-30' }, 'day in YYYY-MM-DD form'],
+    [{ ...first, day: '2026-13-01' }, 'day in YYYY-MM-DD form'],
     [{ ...first, merged: '75' }, 'count of all merges'],
     [{ ...first, merged: 4.5 }, 'count of all merges'],
     [{ ...first, author: -1 }, 'Shipru count'],
@@ -121,6 +123,7 @@ test('missing, old and malformed share records do not show partial figures or hi
   const cases = [
     [{}, 'could not be read'],
     [{ generated_utc: old, valid_until: now.toISOString(), rows: [first] }, 'out of date'],
+    [{ generated_utc: new Date(now.getTime() + 1).toISOString(), rows: [first] }, 'future'],
     [{ generated_utc: at }, 'lacks rows'],
     ...badRows.map(([row, reason]) => [{ generated_utc: at, rows: [first, row] }, reason] as const),
   ] as const;
@@ -139,6 +142,7 @@ test('missing, old and malformed share records do not show partial figures or hi
 });
 
 test('the Shipru route reads the share record independently and preserves the read log field', async (t) => {
+  const generated_utc = new Date().toISOString();
   const events: unknown[] = [];
   const server = serve((event, fields) => events.push({ event, ...fields }), '', {
     sources: {},
@@ -146,7 +150,7 @@ test('the Shipru route reads the share record independently and preserves the re
       list: async () => [],
       get: async (key) => {
         if (key !== SHARE) throw new Error('NoSuchKey');
-        return JSON.stringify({ generated_utc: new Date().toISOString(), rows: [first] });
+        return JSON.stringify({ generated_utc, rows: [first] });
       },
     },
   });

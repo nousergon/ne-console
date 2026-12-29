@@ -5,7 +5,7 @@
  */
 import { heading, type Tile, table, top, usd } from './blocks.ts';
 import { html } from './page.ts';
-import { fresh, type Json, list, num, text } from './record.ts';
+import { fresh, type Json, list, num, text, time } from './record.ts';
 
 /** Shipru writes every few minutes; past an hour its record says nothing about now. */
 const MAX_MS = 3_600_000;
@@ -94,7 +94,8 @@ function readShare(found: Json, now: Date): { rows: ShareRow[]; problem?: string
     const day = text(row.day);
     const merged = num(row.merged);
     const author = num(row.author);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return { rows: [], problem: 'A share row has no day in YYYY-MM-DD form.' };
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || time(day)?.toISOString().slice(0, 10) !== day)
+      return { rows: [], problem: 'A share row has no valid day in YYYY-MM-DD form.' };
     if (merged === undefined || !Number.isInteger(merged) || merged < 0)
       return { rows: [], problem: 'A share row has no nonnegative whole count of all merges.' };
     if (author === undefined || !Number.isInteger(author) || author < 0 || author > merged)

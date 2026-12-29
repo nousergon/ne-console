@@ -152,7 +152,7 @@ const OWN: Record<string, (records: Records, at: Date, log: Log, query: URLSearc
       recent(records, 'praxis', at, () => builder(records.s3, records.sources.shipru)),
       recent(records, 'components', at, () => record(records.s3, records.components, 'table of components')),
       recent(records, 'work', at, () => inFlight(records.s3, records.sources.shipru)),
-      recent(records, 'share', at, () => json(records.s3, SHARE)),
+      recent(records, SHARE, at, () => json(records.s3, SHARE)),
     ]);
     log('shipru', { read: Object.keys(found.shipru).length > 0, share: Object.keys(share).length > 0 });
     return shipru(found.shipru, share, slice(flight, 'Shipru', at), components(parts, ['Shipru'], at), at);
