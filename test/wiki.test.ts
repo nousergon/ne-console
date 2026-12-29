@@ -101,8 +101,8 @@ test('a missing, unreadable or newer-schema snapshot says the wiki is not known 
     get: async () => JSON.stringify({ schema: 2, commit: 'abcdef1', generated_at: recent, pages: [] }),
   };
   const refused = await read(newer);
-  assert.match(refused.problem ?? '', /schema 2/);
-  assert.match(page(refused, now), /schema 2/);
+  assert.match(refused.problem ?? '', /unsupported schema/);
+  assert.match(page(refused, now), /unsupported schema/);
 });
 
 test('a partial snapshot cannot hide a broken page behind a valid index', () => {
@@ -137,13 +137,15 @@ test('duplicate paths cannot give an agent two different index pages', () => {
 });
 
 test('a malformed schema cannot expose rejected data in either view', async () => {
-  const found = await read({
-    list: async () => [],
-    get: async () => JSON.stringify({ schema: { private: 'rejected' } }),
-  });
-  const html = page(found, now);
-  assert.match(html, /invalid schema/);
-  assert.doesNotMatch(html + text(html), /rejected/);
+  for (const schema of [{ private: 'rejected' }, 987654321]) {
+    const found = await read({
+      list: async () => [],
+      get: async () => JSON.stringify({ schema }),
+    });
+    const html = page(found, now);
+    assert.match(html, /schema/);
+    assert.doesNotMatch(html + text(html), /rejected|987654321/);
+  }
 });
 
 test('an agent without an index opens the first snapshot page and keeps same-named pages distinguishable in text', () => {

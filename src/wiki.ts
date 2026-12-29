@@ -4,7 +4,7 @@
  * missing or unreadable snapshot says the wiki is not known, never that it is empty.
  */
 import { ago, top } from './blocks.ts';
-import { away, html } from './page.ts';
+import { away, html, isHttps } from './page.ts';
 import { clock, type Json, json, list, missing, stale, text, time } from './record.ts';
 import type { S3 } from './s3.ts';
 
@@ -24,7 +24,7 @@ function schemaProblem(found: Json): string | undefined {
   const schema = found.schema;
   if (schema === 1) return undefined;
   if (typeof schema === 'number' && Number.isSafeInteger(schema))
-    return `The wiki snapshot has schema ${schema}. This console reads schema 1.`;
+    return 'The wiki snapshot has an unsupported schema. This console reads schema 1.';
   return 'The wiki snapshot has an invalid schema. This console reads schema 1.';
 }
 
@@ -37,7 +37,6 @@ export async function read(s3: S3 | undefined): Promise<Read> {
 }
 
 const pageHref = (path: string): string => `?page=${encodeURIComponent(path).replace(/%2F/g, '/')}`;
-const HTTPS = /^https:\/\//;
 const SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 /** A scheme other than the one outside-link form, or a protocol-relative URL, is never made clickable. */
 const blockedScheme = (target: string): boolean => target.startsWith('//') || SCHEME.test(target);
@@ -79,12 +78,21 @@ const isWord = (value: string): boolean => value !== '' && wordChar.test(value);
 const isSpace = (value: string): boolean => value === '' || spaceChar.test(value);
 const isPunct = (value: string): boolean => value !== '' && (/[!-/:-@[-`{-~]/.test(value) || /\p{P}/u.test(value));
 
-/** The index just past a backtick code span starting at `at`, or undefined when it has no close. */
+/** The index just past a backtick code span starting at `at`, or undefined when it has no close of its own run length. */
 function codeSpanEnd(source: string, at: number): number | undefined {
   let run = 1;
   while (source[at + run] === '`') run++;
-  const close = source.indexOf('`'.repeat(run), at + run);
-  return close === -1 ? undefined : close + run;
+  const marker = '`'.repeat(run);
+  let from = at + run;
+  while (from <= source.length - run) {
+    const close = source.indexOf(marker, from);
+    if (close === -1) return undefined;
+    let after = close + run;
+    while (source[after] === '`') after++;
+    if (source[close - 1] !== '`' && after === close + run) return after;
+    from = after;
+  }
+  return undefined;
 }
 
 type FoundLink = { label: string; target: string; end: number };
@@ -115,42 +123,100 @@ function parseLinkAt(source: string, at: number): FoundLink | undefined {
   if (depth !== 0) return undefined;
   const label = source.slice(at + 1, j);
   if (source[j + 1] !== '(') return undefined;
-  let parens = 1;
   let k = j + 2;
-  while (k < source.length && parens > 0) {
-    const c = source[k] ?? '';
-    if (c === '\\' && k + 1 < source.length) {
-      k += 2;
-      continue;
+  while (k < source.length && /\s/.test(source[k] ?? '')) k++;
+  let target: string;
+  if (source[k] === '<') {
+    const start = ++k;
+    while (k < source.length && source[k] !== '>') {
+      if (source[k] === '\\' && k + 1 < source.length) k += 2;
+      else k++;
     }
-    if (c === '(') parens++;
-    else if (c === ')') parens--;
-    if (parens === 0) break;
+    if (source[k] !== '>') return undefined;
+    target = source.slice(start, k);
     k++;
+  } else {
+    const start = k;
+    let parens = 0;
+    while (k < source.length) {
+      const c = source[k] ?? '';
+      if (c === '\\' && k + 1 < source.length) {
+        k += 2;
+        continue;
+      }
+      if (c === '(') parens++;
+      else if (c === ')') {
+        if (parens === 0) break;
+        parens--;
+      } else if (/\s/.test(c) && parens === 0) break;
+      k++;
+    }
+    target = source.slice(start, k);
   }
-  if (parens !== 0) return undefined;
-  let target = source.slice(j + 2, k).trim();
-  const titled = /^(\S+)\s+["'][\s\S]*["']$/.exec(target);
-  if (titled?.[1]) target = titled[1];
-  if (target.startsWith('<') && target.endsWith('>')) target = target.slice(1, -1);
+  const beforeTitle = k;
+  while (k < source.length && /\s/.test(source[k] ?? '')) k++;
+  if (source[k] === ')') return { label, target, end: k + 1 };
+  if (k === beforeTitle) return undefined;
+  const quote = source[k];
+  if (quote === '"' || quote === "'") {
+    k++;
+    while (k < source.length && source[k] !== quote) {
+      if (source[k] === '\\' && k + 1 < source.length) k += 2;
+      else k++;
+    }
+    if (source[k] !== quote) return undefined;
+    k++;
+  } else if (quote === '(') {
+    k++;
+    let parens = 1;
+    while (k < source.length && parens > 0) {
+      const c = source[k] ?? '';
+      if (c === '\\' && k + 1 < source.length) {
+        k += 2;
+        continue;
+      }
+      if (c === '(') parens++;
+      else if (c === ')') parens--;
+      if (parens === 0) break;
+      k++;
+    }
+    if (parens !== 0) return undefined;
+    k++;
+  } else {
+    return undefined;
+  }
+  while (k < source.length && /\s/.test(source[k] ?? '')) k++;
+  if (source[k] !== ')') return undefined;
   return { label, target, end: k + 1 };
 }
 
-/** Whether an emphasis run at `at` may open: it stays outside words and does not start a glob or code-like token. */
+/** Whether an emphasis run at `at` may open: it stays outside words, globs and code-like tokens. */
 function canOpen(source: string, at: number, marker: string, length: number): boolean {
   const before = charAt(source, at - 1);
   const after = charAt(source, at + length);
+  if (marker === '*' && (before === '/' || after === '/' || after === '.' || after === '_')) return false;
   if (after === '' || isSpace(after) || isWord(before)) return false;
-  return marker === '_' || !/[.*_/]/.test(after);
+  if (marker === '_') {
+    const left = !isSpace(after) && (!isPunct(after) || isSpace(before) || isPunct(before));
+    const right = !isSpace(before) && (!isPunct(before) || isSpace(after) || isPunct(after));
+    return left && (!right || isPunct(before));
+  }
+  return !isSpace(after) && (!isPunct(after) || isSpace(before) || isPunct(before));
 }
 
-/** Whether an emphasis run at `at` may close: it does not split a word or a Python-style dunder name. */
+/** Whether an emphasis run at `at` may close: it does not split a word, a glob or a Python-style dunder name. */
 function canClose(source: string, at: number, marker: string, length: number): boolean {
   const before = charAt(source, at - 1);
   const after = charAt(source, at + length);
+  if (marker === '*' && (before === '/' || after === '/')) return false;
   if (before === '' || isSpace(before) || isWord(after)) return false;
-  if (isPunct(before) && isPunct(after)) return false;
-  return marker !== '_' || after !== '.' || !isWord(charAt(source, at + length + 1));
+  if (marker === '_') {
+    if (after === '.' && isWord(charAt(source, at + length + 1))) return false;
+    const left = !isSpace(after) && (!isPunct(after) || isSpace(before) || isPunct(before));
+    const right = !isSpace(before) && (!isPunct(before) || isSpace(after) || isPunct(after));
+    return right && (!left || isPunct(after));
+  }
+  return !isSpace(before) && (!isPunct(before) || isSpace(after) || isPunct(after));
 }
 
 /** The matching closing run, skipping escapes, code spans and links so a marker inside them cannot close it. */
@@ -212,7 +278,7 @@ function inline(source: string, ctx: Ctx): string {
   };
   const link = (label: string, target: string): string => {
     const inner = inline(label, ctx);
-    if (HTTPS.test(target)) return away(target, label, inner);
+    if (isHttps(target)) return away(target, label, inner);
     if (blockedScheme(target)) return inner;
     const resolved = resolveLink(ctx.page, target, ctx.paths);
     return resolved === undefined ? inner : `<a href="${html(pageHref(resolved))}">${inner}</a>`;
@@ -228,15 +294,14 @@ function inline(source: string, ctx: Ctx): string {
     if (ch === '`') {
       let run = 1;
       while (source[i + run] === '`') run++;
-      const marker = '`'.repeat(run);
-      const end = source.indexOf(marker, i + run);
-      if (end !== -1) {
+      const end = codeSpanEnd(source, i);
+      if (end !== undefined) {
         flush();
-        out += `<code>${html(source.slice(i + run, end))}</code>`;
-        i = end + run;
+        out += `<code>${html(source.slice(i + run, end - run))}</code>`;
+        i = end;
         continue;
       }
-      plain += marker;
+      plain += '`'.repeat(run);
       i += run;
       continue;
     }
@@ -301,9 +366,10 @@ function listMarker(line: string): ListMarker | undefined {
 
 const leadingIndent = (line: string): number => /^[ \t]*/.exec(line)?.[0].length ?? 0;
 const blankLine = (line: string): boolean => /^\s*$/.test(line);
-const fenceStart = (line: string): boolean => /^[ \t]*(`{3,}|~{3,})/.test(line);
-const headingStart = (line: string): boolean => /^#{1,6}[ \t]+/.test(line);
+const FENCE = /^[ \t]*(`{3,}|~{3,})/;
 const HEADING = /^(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
+const fenceStart = (line: string): boolean => FENCE.test(line);
+const headingStart = (line: string): boolean => HEADING.test(line);
 
 function dedent(line: string, count: number): string {
   let at = 0;
@@ -327,7 +393,7 @@ function renderBlocks(lines: string[], ctx: Ctx): string[] {
       i++;
       continue;
     }
-    const fence = /^[ \t]*(`{3,}|~{3,})/.exec(line);
+    const fence = FENCE.exec(line);
     if (fence?.[1]) {
       const marker = fence[1][0] ?? '`';
       const count = fence[1].length;
@@ -406,7 +472,7 @@ function renderList(
           break;
         }
         if (nextIndent > baseIndent) {
-          itemLines.push('');
+          for (let blank = i; blank < k; blank++) itemLines.push('');
           i = k;
           continue;
         }
@@ -510,9 +576,12 @@ export function page(found: Read, now: Date, view: View = {}): string {
   const sharedView = view.page === undefined && view.agent === undefined;
   const lacksIndex = sharedView && index === undefined ? 'The wiki snapshot lacks index.md.' : undefined;
   const old = stale({ generated_at: snapshot.generated_at }, now, MAX_MS, 'wiki snapshot');
+  const future = generated.getTime() > now.getTime() ? 'The wiki snapshot is dated in the future.' : undefined;
   const commit = text(snapshot.commit).slice(0, 7);
   const said = `Snapshot of ${commit} made ${clock(generated)}, ${ago(text(snapshot.generated_at), now)}`;
-  const header = top(said, old || lacksIndex ? 'unknown' : 'plain', [], { problems: [old, lacksIndex] });
+  const header = top(said, old || future || lacksIndex ? 'unknown' : 'plain', [], {
+    problems: [old, future, lacksIndex],
+  });
 
   if (view.page !== undefined) {
     const one = byPath.get(view.page);
