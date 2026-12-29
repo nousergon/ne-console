@@ -46,9 +46,20 @@ const calendar = (value: unknown): string | undefined => {
 };
 const PACIFIC = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' });
 /** The Pacific calendar date of an instant. */
-export const pacific = (at: number | Date): string => PACIFIC.format(at);
+export const pacific = (at: number | Date): string => PACIFIC.format(at).padStart(10, '0');
 /** Whether the plan's last day is over, in Pacific time. */
 export const ended = (plan: Plan, now: Date): boolean => pacific(now) > plan.due;
+
+/** The plan's Pacific dates, inclusive. Use UTC only to step calendar labels, so daylight saving cannot skip a day. */
+export function* days(plan: Plan): Generator<string> {
+  const first = pacific(plan.starts);
+  const date = new Date(`${first}T00:00:00Z`);
+  for (let label = first; label <= plan.due; label = date.toISOString().slice(0, 10)) {
+    yield label;
+    if (label === plan.due) break;
+    date.setUTCDate(date.getUTCDate() + 1);
+  }
+}
 // null or absent is no time; anything else must be an instant.
 const optional = (value: unknown): number | undefined | false =>
   value === null || value === undefined ? undefined : (instant(value) ?? false);
@@ -70,6 +81,7 @@ export function plans(found: Json | undefined, now: Date, maxMs: number): Plans 
   const fail = (why: string): Plans => ({ plans: [], problem: `The week's plan record ${why}.` });
   const read = instant(record.value.generated_utc);
   if (read === undefined) return fail('has no valid time it was written');
+  if (pacific(read) > pacific(now)) return fail('was written on a future Pacific day');
   const byName = new Map<string, Plan>();
   const seen = new Map<string, Set<string>>();
   const rows: unknown[] = Array.isArray(record.value.rows) ? record.value.rows : [];

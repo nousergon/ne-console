@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { page } from '../src/plan.ts';
+import { text } from '../src/text.ts';
 
 const GOOD = '#d7f5dd';
 const now = new Date('2026-12-28T18:00:00Z');
@@ -229,6 +230,76 @@ test('a previous plan with only added entries has an unknown final score, not 0%
     html,
     /<\/div><\/div><div class="tiles"><div class="tile" style="background:#fde9c8"><b>–<\/b><span>Previous plan&#39;s final score<\/span><small>Last &#60;week&#62;: 0 of 0 expected finished<\/small>/,
   );
+});
+
+test('the burn-up leaves future actuals blank and reports late finishes without plotting them', () => {
+  // The short plan crosses a clock change, and its start and first finish fall on the previous Pacific day.
+  const row = (item: string, closed_at: string | null, added = false, state = closed_at ? 'finished' : 'open') => ({
+    table: 'cycle',
+    milestone: 'week',
+    starts: '2026-03-04T07:00:00Z',
+    due: '2026-03-08',
+    item,
+    title: item,
+    url: `https://github.com/o/r/issues/${item.split('#')[1]}`,
+    track: null,
+    state,
+    closed_at,
+    added,
+  });
+  const onTime = row('a#1', '2026-03-05T07:30:00Z');
+  const rows = [
+    onTime,
+    row('a#2', null),
+    row('a#3', '2026-03-04T07:31:00Z', true),
+    row('a#4', '2026-03-04T07:32:00Z', false, 'not planned'),
+  ];
+  const show = (at: string, rows: ReturnType<typeof row>[]) => {
+    const now = new Date(at);
+    const generated_utc = new Date(now.getTime() - 60_000).toISOString();
+    const html = page({ ledger, plan: {}, week: { generated_utc, rows } }, now);
+    const chart = html.match(/<figure>[\s\S]*?<\/figure><p class="note">[^<]*<\/p>/)?.[0];
+    assert.ok(chart);
+    // The first series is actual, the second is pace. Each M/L is one plotted day.
+    const paths = [...chart.matchAll(/<path d="([ML\d.,]+)"/g)].map((path) => path[1] ?? '');
+    return { html, chart, paths, alternative: text(chart) };
+  };
+
+  // The first day has one visible dot, not a line into the future.
+  const first = show('2026-03-04T07:45:00Z', [row('a#1', null), ...rows.slice(1)]);
+  assert.match(first.chart, /<circle /);
+  assert.equal(first.paths.length, 1);
+  assert.equal(first.alternative, '0 of 3 finished by 2026-03-03; the straight pace needs 0\n');
+
+  const running = show('2026-03-06T07:00:00Z', rows);
+  assert.match(running.chart, />2026-03-03<.*>2026-03-08</);
+  assert.match(running.html, /33%<\/b><span>Week&#39;s plan score<\/span><small>1 of 3 expected finished/);
+  assert.deepEqual(
+    running.paths.map((path) => path.match(/[ML]/g)?.length),
+    [3, 6],
+  );
+  const heights = (running.paths[0] ?? '')
+    .split(/[ML]/)
+    .slice(1)
+    .map((point) => point.split(',')[1]);
+  assert.notEqual(heights[0], heights[1]);
+  assert.equal(heights[1], heights[2]);
+  assert.equal(running.alternative, '1 of 3 finished by 2026-03-05; the straight pace needs 1.2\n');
+
+  const due = show('2026-03-09T06:45:00Z', rows);
+  const late = show('2026-03-09T08:00:00Z', [onTime, row('a#2', '2026-03-09T07:30:00Z'), ...rows.slice(2)]);
+  assert.deepEqual(late.paths, due.paths);
+  assert.equal(
+    late.alternative,
+    '1 of 3 finished by 2026-03-08; the straight pace needs 3; 1 finished after the due day\n',
+  );
+
+  const malformed = page(
+    { ledger, plan: {}, week: { generated_utc: '2026-03-06T06:59:00Z', rows: [onTime, row('a#2', 'not an instant')] } },
+    new Date('2026-03-06T07:00:00Z'),
+  );
+  assert.match(malformed, /Not known: The week&#39;s plan record has a bad date\./);
+  assert.doesNotMatch(malformed, /<figure>|not an instant/);
 });
 
 test("a plan past its due date with no later one started reads as ended, and a ledger value can't add markup", () => {

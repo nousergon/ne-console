@@ -198,7 +198,9 @@ export function page(found: Read, now: Date): string {
     { name: 'Praxis', points: praxis.filter((point): point is [string, number] => point[1] !== undefined) },
     { name: 'Shipru', points: shipru.points },
   ]);
-  const lines = line('Lines of code across all repositories', [{ name: 'Code', points: codeDays }], '', [], false);
+  const lines = line('Lines of code across all repositories', [{ name: 'Code', points: codeDays }], '', [], {
+    fromZero: false,
+  });
   const repos = table(
     ['Repository', 'Code', 'Change', 'Since', 'Config', 'Docs'],
     [...latest]

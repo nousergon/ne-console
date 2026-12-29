@@ -4,7 +4,8 @@
  * the ledger's done: closed with proof.
  */
 import { type Cell, day, heading, type Tile, type Tone, table, top, verdict, worst } from './blocks.ts';
-import { current, type Entry, ended as over, pacific, plans, WEEK } from './cycle.ts';
+import { line, type Series } from './chart.ts';
+import { current, days, type Entry, ended as over, type Plan, pacific, plans, WEEK } from './cycle.ts';
 import { html } from './page.ts';
 import { fresh, type Json, json, list, num, standing, text } from './record.ts';
 import type { S3 } from './s3.ts';
@@ -88,6 +89,37 @@ const unknownWeek = (why: string): { tile: Tile; html: string } => ({
   html: `${heading("This week's plan")}<p class="note">${html(`Not known: ${why}`)}</p>`,
 });
 
+function burnUp(plan: Plan, expected: number, closes: number[], now: Date): string {
+  const today = pacific(now);
+  const dates = [...days(plan)];
+  const closed = closes.map(pacific).sort();
+  const actual: Series['points'] = [];
+  const pace: Series['points'] = [];
+  let done = 0;
+  for (const [index, date] of dates.entries()) {
+    // For a one-day plan the only point is its due-day target.
+    const need = dates.length === 1 ? expected : (expected * index) / (dates.length - 1);
+    pace.push([date, need]);
+    if (date > today) continue;
+    for (let next = closed[done]; next !== undefined && next <= date; next = closed[done]) done++;
+    actual.push([date, done]);
+  }
+  const [by, need] = pace[actual.length - 1] ?? [plan.due, expected];
+  const late = closed.filter((date) => date > plan.due).length;
+  const chart = line(
+    "Week's plan burn-up",
+    [
+      { name: 'Finished', points: actual },
+      { name: 'Straight pace', points: pace },
+    ],
+    '',
+    [],
+    { minDays: 1 },
+  );
+  const summary = `${done} of ${expected} finished by ${by}; the straight pace needs ${Number(need.toFixed(1))}${late ? `; ${late} finished after the due day` : ''}`;
+  return `${chart}<p class="note">${html(summary)}</p>`;
+}
+
 /**
  * The newest week's plan and its score: expected issues are those on the plan's milestone when it started, and the
  * score is the share of them closed as completed. One closed as not planned stays expected; one added later is
@@ -102,6 +134,7 @@ export function week(found: Json | undefined, titles: Map<string, string>, now: 
   const weekScore = score(entries);
   const { expected } = weekScore;
   const added = entries.filter((row) => row.added);
+  const closes = expected.flatMap((row) => (row.state === 'finished' && row.closed !== undefined ? [row.closed] : []));
   const dropped = (some: Entry[]): number => some.filter((row) => row.state === 'not planned').length;
   const ended = over(plan, now);
   const groups = Map.groupBy(entries, (row) => row.track);
@@ -142,7 +175,7 @@ export function week(found: Json | undefined, titles: Map<string, string>, now: 
       value: weekScore.value,
       note: `${weekScore.note}; ${ended ? 'ended' : 'ends'} ${due}; ${added.length} added`,
     },
-    html: `${heading(`${ended ? 'The last plan, ended' : "This week's plan"}: ${name}`)}<p class="note">${html(`Started ${new Date(starts).toISOString().slice(0, 16).replace('T', ' ')} UTC, ${ended ? 'ended' : 'due'} ${due}${ended ? ', and no later plan has started' : ''}. Expected: on the plan when it started. Finished: closed as completed; one closed as not planned stays expected and unfinished. Added: put on the plan after it started, counted apart and not in the score. ${weekScore.note} (${weekScore.value}); ${finished(added)} of ${added.length} added finished.`)}</p>${table(
+    html: `${heading(`${ended ? 'The last plan, ended' : "This week's plan"}: ${name}`)}<p class="note">${html(`Started ${new Date(starts).toISOString().slice(0, 16).replace('T', ' ')} UTC, ${ended ? 'ended' : 'due'} ${due}${ended ? ', and no later plan has started' : ''}. Expected: on the plan when it started. Finished: closed as completed; one closed as not planned stays expected and unfinished. Added: put on the plan after it started, counted apart and not in the score. ${weekScore.note} (${weekScore.value}); ${finished(added)} of ${added.length} added finished.`)}</p>${burnUp(plan, expected.length, closes, now)}${table(
       ['Track', 'Expected', 'Finished', 'Score', 'Not planned', 'Added'],
       trackRows,
       '',
