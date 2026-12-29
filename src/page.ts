@@ -4,12 +4,11 @@ import type { Item, Menu } from './menu.ts';
 /** Escape text for HTML: every page builds its markup through this. */
 export const html = (text: string): string => text.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
 
-/** Whether a link is the one outside form the console allows: https only. */
-export const isHttps = (href: string): boolean => /^https:\/\//.test(href);
-
-/** A link that leaves the console: https only, in a new tab, and the page it opens can't reach back to this one. `content` is an already-escaped label from a renderer; the href is still escaped here. */
-export const away = (href: string, words: string, content = html(words)): string =>
-  isHttps(href) ? `<a href="${html(href)}" target="_blank" rel="noopener noreferrer">${content}</a>` : content;
+/** A link that leaves the console: https only, in a new tab, and the page it opens can't reach back to this one. */
+export const away = (href: string, words: string): string =>
+  /^https:\/\//.test(href)
+    ? `<a href="${html(href)}" target="_blank" rel="noopener noreferrer">${html(words)}</a>`
+    : html(words);
 
 const STYLE = `body{margin:0;font:14px system-ui,sans-serif;display:flex;height:100vh;color:#111}
 nav{width:190px;padding:12px;border-right:1px solid #ddd;overflow:auto;flex:none}
