@@ -106,19 +106,53 @@ const stamp = (value: unknown): number | undefined => {
   }
   return check.getTime() + fraction - offset;
 };
-/** An issue's link, accepted only when it parses as an absolute https URL with a host. */
-const httpsUrl = (value: unknown): string | undefined => {
+/** An issue's link, accepted only when it is a GitHub issue URL. */
+const issueUrl = (value: unknown): string | undefined => {
   try {
     const url = new URL(text(value));
-    return url.protocol === 'https:' && url.hostname !== '' ? url.href : undefined;
+    if (url.protocol !== 'https:' || url.hostname !== 'github.com') return undefined;
+    return /^\/[^/]+\/[^/]+\/issues\/[1-9]\d*\/?$/.test(url.pathname) ? url.href : undefined;
   } catch {
     return undefined;
   }
 };
+/** A URL's identity for spotting repeated rows, normalized when it parses. */
+const urlKey = (value: unknown): string => {
+  const raw = text(value).trim();
+  if (!raw) return '';
+  try {
+    return new URL(raw).href;
+  } catch {
+    return raw;
+  }
+};
 /** Expected issues are the ones on the plan's milestone when it started: added must be exactly false. */
 const expectedIssue = (row: Json): boolean => row.added === false;
-const trackTitle = (key: string, titles: Map<string, string>): string =>
-  key ? (titles.get(key) ?? `Unknown track: ${key}`) : '';
+const trackTitle = (key: string, titles: Map<string, string>): string => {
+  if (!key) return '';
+  const title = titles.get(key);
+  return title?.trim() ? title : `Unknown track: ${key}`;
+};
+/** Track titles from the plan record's track rows; a missing or conflicting title stays unresolved. */
+function trackTitles(rows: Json[]): Map<string, string> {
+  const found = new Map<string, Set<string>>();
+  for (const row of rows) {
+    if (row.table !== 'track') continue;
+    const key = text(row.track);
+    if (!key) continue;
+    const title = text(row.title).trim();
+    const set = found.get(key) ?? new Set<string>();
+    set.add(title);
+    found.set(key, set);
+  }
+  const titles = new Map<string, string>();
+  for (const [key, set] of found) {
+    if (set.size !== 1) continue;
+    const [only] = set;
+    if (only) titles.set(key, only);
+  }
+  return titles;
+}
 
 /**
  * The newest week's plan and its score: expected issues are those on the plan's milestone when it started, and the
@@ -138,39 +172,93 @@ export function week(found: Json | undefined, titles: Map<string, string>, now: 
     if (row.table !== 'cycle' || starts === undefined) {
       return notKnown("The week's plan record has an incomplete issue row.");
     }
+    if (
+      !(row.track === null || typeof row.track === 'string') ||
+      !CYCLE_STATES.has(text(row.state)) ||
+      typeof row.added !== 'boolean' ||
+      (row.milestone !== undefined && row.milestone !== null && typeof row.milestone !== 'string') ||
+      (row.due !== undefined && row.due !== null && typeof row.due !== 'string') ||
+      (text(row.due).trim() !== '' && stamp(row.due) === undefined)
+    ) {
+      return notKnown("The week's plan record has an incomplete issue row.");
+    }
     timed.push({ row, starts });
+  }
+  const milestoneStarts = new Map<string, number>();
+  const startMilestones = new Map<number, string>();
+  for (const { row, starts } of timed) {
+    const milestone = text(row.milestone).trim();
+    if (!milestone) continue;
+    const seenStart = milestoneStarts.get(milestone);
+    if (seenStart !== undefined && seenStart !== starts) {
+      return notKnown("The week's plan record has conflicting starts for one milestone.");
+    }
+    milestoneStarts.set(milestone, starts);
+    const seenMilestone = startMilestones.get(starts);
+    if (seenMilestone !== undefined && seenMilestone !== milestone) {
+      return notKnown("The week's plan record has more than one milestone at one start.");
+    }
+    startMilestones.set(starts, milestone);
   }
   // The plan in force is the newest that has started; next week's, made early, waits for its start.
   const begun = timed.map(({ starts }) => starts).filter((at) => at <= now.getTime());
   const starts = begun.length ? Math.max(...begun) : undefined;
   if (starts === undefined) return notKnown("No week's plan has started.");
   const plan = timed.filter(({ starts: at }) => at === starts).map(({ row }) => row);
-  if (
-    plan.some(
-      (row) =>
-        text(row.milestone).trim() === '' ||
-        stamp(row.due) === undefined ||
-        !(row.track === null || typeof row.track === 'string') ||
-        !CYCLE_STATES.has(text(row.state)) ||
-        typeof row.added !== 'boolean',
-    )
-  ) {
+  const milestones = plan.map((row) => text(row.milestone).trim());
+  const namedMilestones = milestones.filter(Boolean);
+  if (namedMilestones.length > 0 && namedMilestones.length < milestones.length) {
     return notKnown("The week's plan record has an incomplete issue row.");
+  }
+  const uniqueMilestones = new Set(namedMilestones);
+  if (uniqueMilestones.size > 1) {
+    return notKnown("The week's plan record has more than one milestone in one plan.");
+  }
+  const name = namedMilestones[0] ?? '';
+  const dueValues = plan.map((row) => text(row.due).trim());
+  const namedDue = dueValues.filter(Boolean);
+  if (namedDue.length > 0 && namedDue.length < dueValues.length) {
+    return notKnown("The week's plan record has an incomplete issue row.");
+  }
+  let dueAt = 0;
+  if (namedDue.length > 0) {
+    const dueStamps = namedDue.map((value) => stamp(value));
+    if (dueStamps.some((at) => at === undefined)) {
+      return notKnown("The week's plan record has an incomplete issue row.");
+    }
+    const firstDue = dueStamps[0];
+    if (dueStamps.some((at) => at !== firstDue)) {
+      return notKnown("The week's plan record has conflicting due dates.");
+    }
+    dueAt = firstDue ?? 0;
+  }
+  const titleCounts = new Map<string, number>();
+  for (const row of plan) {
+    const title = text(row.title).trim();
+    if (title) titleCounts.set(title, (titleCounts.get(title) ?? 0) + 1);
   }
   const seen = new Set<string>();
   for (const row of plan) {
     const item = text(row.item).trim();
-    if (!item) continue;
-    if (seen.has(item)) return notKnown("The week's plan record lists an issue more than once.");
-    seen.add(item);
+    const url = urlKey(row.url);
+    const keys = [item ? `item:${item}` : '', url ? `url:${url}` : ''].filter(Boolean);
+    if (keys.length === 0) {
+      const title = text(row.title).trim();
+      if (title && (titleCounts.get(title) ?? 0) > 1) {
+        return notKnown("The week's plan record lists an issue more than once.");
+      }
+      continue;
+    }
+    for (const key of keys) {
+      if (seen.has(key)) return notKnown("The week's plan record lists an issue more than once.");
+      seen.add(key);
+    }
   }
   const expected = plan.filter(expectedIssue);
   const added = plan.filter((row) => !expectedIssue(row));
   const finished = (some: Json[]): number => some.filter((row) => row.state === 'finished').length;
   const dropped = (some: Json[]): number => some.filter((row) => row.state === 'not planned').length;
-  const name = text(plan[0]?.milestone);
   // Dates are read and written again, never passed through as given.
-  const dueAt = stamp(plan[0]?.due) ?? 0;
   const due = dueAt ? day(new Date(dueAt)) : '';
   const ended = dueAt > 0 && dueAt < now.getTime();
   const groups = new Map<string, Json[]>();
@@ -202,7 +290,7 @@ export function week(found: Json | undefined, titles: Map<string, string>, now: 
   let leftProblem: string | undefined;
   for (const row of openExpected) {
     const title = text(row.title);
-    const url = httpsUrl(row.url);
+    const url = issueUrl(row.url);
     const since = stamp(row.milestoned_at);
     if (text(row.item).trim() === '' || title.trim() === '' || url === undefined || since === undefined) {
       leftProblem = 'Some expected issues lack an item, title, link or milestone date.';
@@ -342,11 +430,7 @@ export function page(found: Read, now: Date): string {
   ];
 
   const titleOf = new Map(open.map((track) => [text(track.row.track), named(track.row)]));
-  const plan7 = week(
-    found.week,
-    new Map(rows.filter((row) => row.table === 'track').map((row) => [text(row.track), named(row)])),
-    now,
-  );
+  const plan7 = week(found.week, trackTitles(rows), now);
   numbers.unshift(plan7.tile);
   const wrongRows = [
     ...late.map((track) => ({

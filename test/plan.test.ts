@@ -73,17 +73,7 @@ test('a dropped item neither counts as planned nor as done', () => {
       },
       week: {
         generated_utc: at,
-        rows: [
-          {
-            table: 'cycle',
-            milestone: '7-day plan 2026-12-28',
-            starts: '2026-12-28T16:00:00Z',
-            due: '2027-01-04T07:59:59Z',
-            track: 'plans#1',
-            state: 'open',
-            added: false,
-          },
-        ],
+        rows: [{ table: 'cycle', starts: '2026-12-28T16:00:00Z', track: 'plans#1', state: 'open', added: false }],
       },
     },
     now,
