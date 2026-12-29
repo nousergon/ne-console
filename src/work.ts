@@ -518,6 +518,7 @@ export function page(found: Read, now: Date, who?: Who, query = new URLSearchPar
     ...WHO.map((one) => (one === who ? `<b>${one}</b>` : `<a href="?who=${one.toLowerCase()}">${one}</a>`)),
   ];
   const trackLink = (label: string, row?: BoardRow): string => {
+    if (row?.track === '') return html(label);
     const view = new URLSearchParams();
     if (who) view.set('who', who.toLowerCase());
     if (row) view.set('track', row.track);
@@ -526,7 +527,7 @@ export function page(found: Read, now: Date, who?: Who, query = new URLSearchPar
   const total = rows.reduce((sum, row) => sum + row.cards.length, 0);
   const tracks = [
     trackLink(none ? 'All' : `All (${total})`),
-    ...rows.filter((row) => row.track).map((row) => trackLink(`${row.name} (${row.cards.length})`, row)),
+    ...rows.map((row) => trackLink(`${row.name} (${row.cards.length})`, row)),
   ];
   return [
     top(said, 'plain', numbers, { problems }),

@@ -115,7 +115,7 @@ test("runners' work outside every track comes first, so the board never looks as
   assert.match(first, /Gen/);
 });
 
-test('a track filter cannot drop a Gen-only track, show unrelated cards, or echo a rejected key', async () => {
+test('track counts include untracked cards and Gen-only tracks, and filters never show unrelated cards or echo rejected keys', async () => {
   const generated_utc = new Date().toISOString();
   const records = new Map([
     [
@@ -173,6 +173,7 @@ test('a track filter cannot drop a Gen-only track, show unrelated cards, or echo
 
   const all = await get('track=');
   assert.match(all, /All \(3\)/);
+  assert.match(all, /Not in a track \(1\)/);
   assert.match(all, /href="\?track=plan">Plan track \(1\)/);
   assert.match(all, /href="\?track=gen%231">gen#1 \(1\)/);
   assert.doesNotMatch(all, /Unused track|No such track/);
