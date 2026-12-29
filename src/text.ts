@@ -14,7 +14,7 @@ const decode = (value: string): string =>
   // html() writes every escape as a numeric entity, so decoding those once gives back the record's own text.
   value.replace(/&#(\d+);/g, (_, code: string) => String.fromCharCode(Number(code)));
 const clean = (value: string): string =>
-  decode(value.replace(/<[^>]*>/g, ' '))
+  decode(value.replace(/<a href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g, '$2 ($1)').replace(/<[^>]*>/g, ' '))
     .replace(/\s+/g, ' ')
     .trim();
 const colour = (attributes: string): string | undefined =>
@@ -28,7 +28,7 @@ export function text(page: string): string {
   const out: string[] = [];
   const body = page.replace(/<(script|style|svg)\b[\s\S]*?<\/\1>/g, '');
   const block =
-    /<(p|h2|h3|li|summary)\b([^>]*)>([\s\S]*?)<\/\1>|<div class="tile"([^>]*)>([\s\S]*?)<\/div>|<table>([\s\S]*?)<\/table>/g;
+    /<(p|h2|h3|li|summary|pre)\b([^>]*)>([\s\S]*?)<\/\1>|<div class="tile"([^>]*)>([\s\S]*?)<\/div>|<table>([\s\S]*?)<\/table>/g;
   for (const found of body.matchAll(block)) {
     const [, tag, attributes = '', inner = '', tileAttributes, tile, rows] = found;
     if (tile !== undefined) {
@@ -47,6 +47,8 @@ export function text(page: string): string {
         out.push(`| ${cells.join(' | ')} |`);
         if (index === 0) out.push(`|${' --- |'.repeat(cells.length)}`);
       });
+    } else if (tag === 'pre') {
+      out.push(decode(inner.replace(/<[^>]*>/g, '')));
     } else if (tag === 'h2' || tag === 'h3') {
       out.push('', `${tag === 'h2' ? '##' : '###'} ${clean(inner)}`);
     } else {
