@@ -68,3 +68,46 @@ test('a record that cannot be used reads Not known in the comparison section', (
   const html = page({}, '', '', now);
   assert.match(html, /<h2>Which model solves most<\/h2>.*<p>Not known: see the reason above\.<\/p>/s);
 });
+
+test('the share tile and table show whole percents and days newest first', () => {
+  const share = {
+    generated_utc: at,
+    rows: [
+      { day: '2026-12-27', merged: 50, author: 10 },
+      { day: '2026-12-28', merged: 75, author: 30 },
+      { day: '2026-12-26', merged: 0, author: 0 },
+    ],
+  };
+  const html = page(record([]), '', '', share, now);
+  assert.match(html, /<b>40%<\/b><span>Share of merged changes today<\/span><small>30 of 75<\/small>/);
+  const section = html.slice(html.indexOf('<h2>Share of merged changes, day by day</h2>'));
+  assert.match(
+    section,
+    /Without the changes that only follow a release, and without the plan(?:'|&#39;)s own repository\./,
+  );
+  const day28 = section.indexOf('<td>2026-12-28</td>');
+  const day27 = section.indexOf('<td>2026-12-27</td>');
+  const day26 = section.indexOf('<td>2026-12-26</td>');
+  assert.ok(day28 > 0 && day28 < day27 && day27 < day26);
+  assert.match(section, /<td>30<\/td><td>75<\/td><td>40%<\/td>/);
+  assert.match(section, /<td>10<\/td><td>50<\/td><td>20%<\/td>/);
+  assert.match(section, /<td>0<\/td><td>0<\/td><td>nothing merged<\/td>/);
+});
+
+test('a missing or four-hour-old share record reads Not known while the rest of the page stays', () => {
+  const old = new Date(now.getTime() - 4 * 3_600_000).toISOString();
+  const share = {
+    generated_utc: old,
+    rows: [{ day: '2026-12-28', merged: 75, author: 30 }],
+  };
+  for (const found of [{}, share]) {
+    const html = page(record([]), 'work here', 'components here', found, now);
+    assert.match(html, /<b>Not known<\/b><span>Share of merged changes today<\/span>/);
+    assert.match(html, /<h2>Share of merged changes, day by day<\/h2>.*<p>Not known: see the reason above\.<\/p>/s);
+    assert.match(html, /<h2>Stopped in the last 24 hours<\/h2>/);
+    assert.match(html, /<h2>Work in flight<\/h2>work here/);
+    assert.match(html, /<h2>Models<\/h2>/);
+    assert.match(html, /<h2>Which model solves most<\/h2>/);
+    assert.match(html, /components here/);
+  }
+});

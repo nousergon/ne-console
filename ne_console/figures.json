@@ -558,6 +558,16 @@
       "sql": "select count(*) from (select json_extract(j,'$.item') as item, json_extract(j,'$.stage') as stage, json_extract(j,'$.ended') as ended, json_extract(j,'$.drafts') as drafts, max(json_extract(j,'$.taken')) from shipru where json_extract(j,'$.table')='issue' group by json_extract(j,'$.item')) where (stage='stopped' or (stage='withdrawn' and coalesce(drafts,0)>0)) and julianday('now')-julianday(ended)<=1"
     },
     {
+      "page": "shipru",
+      "label": "Share of merged changes today",
+      "unit": "pct",
+      "check": "script",
+      "sources": {
+        "share": "ops/checks/issue-ledger/share.json"
+      },
+      "sql": "select case when json_extract(j,'$.merged')>0 then 100.0*json_extract(j,'$.author')/json_extract(j,'$.merged') end from share where json_extract(j,'$.day')=date('now')"
+    },
+    {
       "page": "work",
       "label": "Landed, last 24 hours",
       "unit": "count",

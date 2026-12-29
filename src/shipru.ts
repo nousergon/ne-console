@@ -9,7 +9,11 @@ import { fresh, type Json, list, num, text } from './record.ts';
 
 /** Shipru writes every few minutes; past an hour its record says nothing about now. */
 const MAX_MS = 3_600_000;
+/** The share table is written hourly; past three hours it says nothing about today. */
+const SHARE_MAX_MS = 3 * 3_600_000;
 const DAY_MS = 86_400_000;
+/** Each day's merged changes and how many came from Shipru, written by the issue ledger. */
+export const SHARE = 'ops/checks/issue-ledger/share.json';
 
 /**
  * Why Shipru stopped an issue, what happens next and who does it. A reason this page does not know is named, never
@@ -76,7 +80,15 @@ export function night(record: Json, from: number, now: Date): Night {
   };
 }
 
-export function page(record: Json, work: string, components: string, now: Date): string {
+export function page(
+  record: Json,
+  work: string,
+  components: string,
+  shareOrNow: Json | Date,
+  nowOrShare?: Date | Json,
+): string {
+  const now = shareOrNow instanceof Date ? shareOrNow : (nowOrShare as Date);
+  const share = shareOrNow instanceof Date ? ((nowOrShare as Json | undefined) ?? {}) : shareOrNow;
   const read = fresh(record, now, MAX_MS, 'Shipru record', { rows: 'list' });
   const rows = read.problem ? [] : list(read.value.rows);
   const issues = rows.filter((row) => row.table === 'issue');
@@ -99,6 +111,18 @@ export function page(record: Json, work: string, components: string, now: Date):
   );
   const open = [...latest.values()].filter((row) => !text(row.ended) && text(row.stage) !== 'ready');
   const waiting = [...latest.values()].filter((row) => !text(row.ended) && text(row.stage) === 'ready');
+  const shareRead = fresh(share, now, SHARE_MAX_MS, 'share of merged changes', { rows: 'list' });
+  const shareRows = shareRead.problem ? [] : list(shareRead.value.rows);
+  const today = now.toISOString().slice(0, 10);
+  const todayShare = shareRows.find((row) => text(row.day) === today);
+  const todayAuthor = num(todayShare?.author) ?? 0;
+  const todayMerged = num(todayShare?.merged) ?? 0;
+  const shareUnknown = shareRead.problem !== undefined || todayShare === undefined;
+  const shareValue = shareUnknown
+    ? 'Not known'
+    : todayMerged === 0
+      ? 'nothing merged'
+      : `${Math.round((100 * todayAuthor) / todayMerged)}%`;
   const unknown = read.problem ? 'not known' : undefined;
   const numbers: Tile[] = [
     { label: 'Landed, last 24 hours', value: unknown ?? String(landed.length), note: 'merged into main' },
@@ -109,6 +133,16 @@ export function page(record: Json, work: string, components: string, now: Date):
       value: unknown ?? String(stopped.length),
       note: 'each has its next step below',
       tone: read.problem ? 'unknown' : stopped.length ? 'bad' : 'good',
+    },
+    {
+      label: 'Share of merged changes today',
+      value: shareValue,
+      note: shareUnknown
+        ? (shareRead.problem ?? 'no row for today')
+        : todayMerged === 0
+          ? 'nothing merged'
+          : `${todayAuthor} of ${todayMerged}`,
+      tone: shareUnknown ? 'unknown' : 'plain',
     },
   ];
   const said = read.problem
@@ -147,6 +181,24 @@ export function page(record: Json, work: string, components: string, now: Date):
       })),
     read.problem ? 'Not known: see the reason above.' : 'No model ran today.',
   );
+  const shareTable = table(
+    ['Day', 'By Shipru', 'All', 'Share'],
+    [...shareRows]
+      .sort((a, b) => text(b.day).localeCompare(text(a.day)))
+      .map((row) => {
+        const author = num(row.author) ?? 0;
+        const merged = num(row.merged) ?? 0;
+        return {
+          cells: [
+            text(row.day),
+            String(author),
+            String(merged),
+            merged ? `${Math.round((100 * author) / merged)}%` : 'nothing merged',
+          ],
+        };
+      }),
+    shareRead.problem ? 'Not known: see the reason above.' : 'No days recorded.',
+  );
   const comparison = table(
     ['Model', 'Solved', 'Minutes', 'Cost'],
     rows
@@ -166,10 +218,11 @@ export function page(record: Json, work: string, components: string, now: Date):
     read.problem ? 'Not known: see the reason above.' : 'No comparison yet.',
   );
   return [
-    top(said, 'plain', numbers, { problems: [read.problem] }),
+    top(said, 'plain', numbers, { problems: [read.problem, shareRead.problem] }),
     '<p class="note">Shipru takes issues marked ready, drafts the change, checks it, has it reviewed and merges it. This page shows what it landed, what it holds now and what stopped. How it compares with Praxis on the same issues is on the Shipru vs Praxis page.</p>',
     `<h2>Stopped in the last 24 hours</h2>${stops}`,
     `<h2>Work in flight</h2>${work}`,
+    `<h2>Share of merged changes, day by day</h2><p class="note">${html("Without the changes that only follow a release, and without the plan's own repository.")}</p>${shareTable}`,
     `<h2>Models</h2>${models}`,
     `<h2>Which model solves most</h2><p class="note">${html('Every night each model tries issues that were solved before. A task counts as solved when the tests of the real change pass.')}</p>${comparison}`,
     read.problem ? '' : `<p class="note">${html(text(read.value.summary))}</p>`,
