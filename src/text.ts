@@ -28,7 +28,7 @@ export function text(page: string): string {
   const out: string[] = [];
   const body = page.replace(/<(script|style|svg)\b[\s\S]*?<\/\1>/g, '');
   const block =
-    /<(p|h2|h3|li|summary)\b([^>]*)>([\s\S]*?)<\/\1>|<div class="tile"([^>]*)>([\s\S]*?)<\/div>|<table>([\s\S]*?)<\/table>/g;
+    /<(p|h2|h3|li|summary|pre)\b([^>]*)>([\s\S]*?)<\/\1>|<div class="tile"([^>]*)>([\s\S]*?)<\/div>|<table>([\s\S]*?)<\/table>/g;
   for (const found of body.matchAll(block)) {
     const [, tag, attributes = '', inner = '', tileAttributes, tile, rows] = found;
     if (tile !== undefined) {
