@@ -73,7 +73,21 @@ test('a dropped item neither counts as planned nor as done', () => {
       },
       week: {
         generated_utc: at,
-        rows: [{ table: 'cycle', starts: '2026-12-28T16:00:00Z', track: 'plans#1', state: 'open', added: false }],
+        rows: [
+          {
+            table: 'cycle',
+            milestone: '7-day plan 2026-12-28',
+            starts: '2026-12-28T16:00:00Z',
+            due: '2027-01-04T07:59:59Z',
+            item: 'a#3',
+            title: 'a#3',
+            url: 'https://github.com/example/a/issues/3',
+            track: 'plans#1',
+            state: 'open',
+            added: false,
+            milestoned_at: '2026-12-28T16:05:00Z',
+          },
+        ],
       },
     },
     now,
@@ -150,9 +164,11 @@ test("the week's score counts an issue closed as not planned as expected and lea
     due: '2027-01-04T07:59:59Z',
     item,
     title: item,
+    url: `https://github.com/example/a/issues/${item.slice(2)}`,
     track: of,
     state,
     added,
+    milestoned_at: '2026-12-28T16:05:00Z',
   });
   const html = page(
     {
@@ -255,6 +271,48 @@ test("left this week lists only open expected issues of the plan in force, group
   assert.match(empty, /<h2>Left this week<\/h2><p>Every expected issue is finished\.<\/p>/);
 });
 
+test('a partial or malformed cycle row never reads as a known issue list or every issue finished', () => {
+  const cycle = (extra: Record<string, unknown> = {}) => ({
+    table: 'cycle',
+    milestone: '7-day plan 2026-12-28',
+    starts: '2026-12-28T16:00:00Z',
+    due: '2027-01-04T07:59:59Z',
+    item: 'a#1',
+    title: 'Open one',
+    url: 'https://github.com/example/a/issues/1',
+    track: 'plans#1',
+    state: 'open',
+    added: false,
+    milestoned_at: '2026-12-28T16:05:00Z',
+    ...extra,
+  });
+  const cases: Record<string, unknown>[] = [
+    { added: undefined },
+    { added: 'false' },
+    { state: undefined },
+    { state: 'in review' },
+    { item: '' },
+    { title: undefined },
+    { url: undefined },
+    { url: 'http://example.test/a/1' },
+    { milestoned_at: undefined },
+    { milestoned_at: 'not a date' },
+  ];
+  for (const extra of cases) {
+    const html = page(
+      {
+        ledger,
+        plan: { generated_utc: at, rows: [track('plans#1', '2027-01-03')] },
+        week: { generated_utc: at, rows: [cycle(extra)] },
+      },
+      now,
+    );
+    assert.match(html, /This week(?:&#39;|')s plan<\/h2><p class="note">Not known/);
+    assert.doesNotMatch(html, /Left this week|Every expected issue is finished\./);
+    assert.doesNotMatch(html, /Open one/);
+  }
+});
+
 test("a plan past its due date with no later one started reads as ended, and a ledger value can't add markup", () => {
   const html = page(
     {
@@ -268,9 +326,13 @@ test("a plan past its due date with no later one started reads as ended, and a l
             milestone: '<script>x</script>',
             starts: '2026-12-14T17:00:00Z',
             due: '2026-12-21T07:59:59Z',
+            item: 'a#1',
+            title: 'a#1',
+            url: 'https://github.com/example/a/issues/1',
             track: '',
             state: 'finished',
             added: false,
+            milestoned_at: '2026-12-14T17:05:00Z',
           },
         ],
       },
