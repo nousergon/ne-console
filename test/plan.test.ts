@@ -282,6 +282,25 @@ test('left this week lists open expected issues in the week table track order, a
   );
   assert.match(unknown, /Not known: The week(?:&#39;|')s plan record has a row with no milestone or no item\./);
   assert.doesNotMatch(unknown, /Left this week|Every expected issue is finished\./);
+  const incomplete = page(
+    {
+      ledger,
+      plan,
+      week: {
+        generated_utc: at,
+        rows: [
+          cycle('a#2', 'plans#1', 'open', { url: undefined }),
+          cycle('a#8', 'plans#1', 'open', { title: undefined }),
+        ],
+      },
+    },
+    now,
+  );
+  const leftStart = incomplete.indexOf('<h2>Left this week</h2>');
+  const next = incomplete.indexOf('<h2>', leftStart + 1);
+  const noList = incomplete.slice(leftStart, next === -1 ? undefined : next);
+  assert.match(noList, /<p class="note">Not known: /);
+  assert.doesNotMatch(noList, /<table|a#2|a#8|Title/);
 });
 
 test("a plan past its due date with no later one started reads as ended, and a ledger value can't add markup", () => {

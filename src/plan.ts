@@ -98,10 +98,12 @@ export function week(found: Json | undefined, titles: Map<string, string>, now: 
     .map(([key, some]) => {
       const mine = some.filter((row) => !row.added);
       const done = finished(mine);
+      const label = key ? (titles.get(key) ?? key) : 'No track: its parent is not a track';
       return {
         key,
+        label,
         cells: [
-          key ? (titles.get(key) ?? key) : 'No track: its parent is not a track',
+          label,
           String(mine.length),
           String(done),
           percent(done, mine.length),
@@ -113,23 +115,25 @@ export function week(found: Json | undefined, titles: Map<string, string>, now: 
       };
     })
     .sort((a, b) => (a.key ? 0 : 1) - (b.key ? 0 : 1) || a.share - b.share);
-  const left = entries.filter((row) => !row.added && row.state === 'open');
-  const leftRows = trackRows.flatMap(({ key }) =>
+  const left = expected.filter((row) => row.state === 'open');
+  const leftRows = trackRows.flatMap(({ key, label }) =>
     left
       .filter((row) => row.track === key)
       .map((row) => ({
         cells: [
-          key ? (titles.get(key) ?? key) : 'No track',
-          link({ url: row.url }, row.title || row.item),
+          key ? label : 'No track',
+          link({ url: row.url }, row.title),
           row.milestoned === undefined ? '–' : pacific(row.milestoned),
         ] as Cell[],
       })),
   );
-  const leftHtml = `${heading('Left this week')}${table(
-    ['Track', 'Issue', 'On the plan since'],
-    leftRows,
-    'Every expected issue is finished.',
-  )}`;
+  const leftHtml = left.some((row) => !row.title || !row.url)
+    ? `${heading('Left this week')}<p class="note">${html("Not known: The week's plan has an open expected issue with no title or link.")}</p>`
+    : `${heading('Left this week')}${table(
+        ['Track', 'Issue', 'On the plan since'],
+        leftRows,
+        'Every expected issue is finished.',
+      )}`;
   const done = finished(expected);
   return {
     tile: {
