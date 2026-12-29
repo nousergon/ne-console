@@ -208,3 +208,43 @@ test('a track filter never shows a card from another track or one with no track'
   assert.match(all, /a#2/);
   assert.match(all, /tracker#5/);
 });
+
+test('a track with cards but no track row stays a valid filter when its holder has no matching card', () => {
+  const found = {
+    ledger: {
+      generated_utc: at,
+      rows: [
+        { table: 'item', item: 'a#1', state: 'in progress', moved_at: at, track: 'plans#1' },
+        { table: 'item', item: 'a#2', state: 'in progress', moved_at: at, track: 'plans#2' },
+      ],
+    },
+    shipru: { generated_utc: at, rows: [] },
+    praxis: { generated_utc: at, rows: [] },
+    gen: { generated_utc: at, rows: [] },
+  };
+  const html = page(found, now, 'Gen', 'plans#2');
+  assert.doesNotMatch(html, /No such track/);
+  assert.doesNotMatch(html, /a#1/);
+  assert.match(html, /No work on the board/);
+});
+
+test('the track counts include cards outside every track so they add up to the board', () => {
+  const html = page(
+    {
+      ledger: {
+        generated_utc: at,
+        rows: [
+          { table: 'track', track: 'plans#1', title: 'First', rank: 1 },
+          { table: 'item', item: 'a#1', state: 'in progress', moved_at: at, track: 'plans#1' },
+          { table: 'item', item: 'tracker#6', state: 'in progress', moved_at: at, track: '' },
+        ],
+      },
+      shipru: { generated_utc: at, rows: [] },
+      praxis: { generated_utc: at, rows: [] },
+      gen: { generated_utc: at, rows: [] },
+    },
+    now,
+  );
+  assert.match(html, /First \(1\)/);
+  assert.match(html, /Not in a track \(1\)/);
+});

@@ -483,13 +483,16 @@ export function page(found: Read, now: Date, who?: Who, track?: string | null): 
   const rules = limits(samples);
   const known = titles(found);
   const asked = track ?? '';
-  const shown = shownOnBoard(all, now);
-  const tracks = [...new Set(shown.map((one) => one.track).filter((one) => one !== ''))].sort(trackOrder(known));
-  const selected = asked && (known.has(asked) || tracks.includes(asked)) ? asked : undefined;
+  // A track is known before the holder and age windows hide its cards; otherwise a valid filter would be called
+  // unknown and show every card instead of an empty board.
+  const knownTracks = new Set([...known.keys(), ...gathered.work.map((one) => one.track).filter((one) => one !== '')]);
+  const selected = asked !== '' && knownTracks.has(asked) ? asked : undefined;
   const unknownTrack = asked !== '' && selected === undefined;
   const filtered = selected ? all.filter((one) => one.track === selected) : all;
+  const shown = shownOnBoard(all, now);
+  const tracks = [...new Set(shown.map((one) => one.track))].sort(trackOrder(known));
   const counts = new Map<string, number>();
-  for (const one of shown) if (one.track) counts.set(one.track, (counts.get(one.track) ?? 0) + 1);
+  for (const one of shown) counts.set(one.track, (counts.get(one.track) ?? 0) + 1);
   const recent = (one: Work, span: number): boolean => one.ended !== undefined && now.getTime() - one.ended <= span;
   // Work found already done is shown with the landed work but is not a landing, so it counts in neither figure.
   const landed = all.filter((one) => one.step === 'landed' && !one.found && recent(one, DAY_MS));
@@ -548,6 +551,7 @@ export function page(found: Read, now: Date, who?: Who, track?: string | null): 
     selected === undefined ? '<b>All</b>' : `<a href="${link({ who })}">All</a>`,
     ...tracks.map((key) => {
       const label = `${trackName(known, key)} (${counts.get(key) ?? 0})`;
+      if (key === '') return html(label);
       return key === selected ? `<b>${html(label)}</b>` : `<a href="${link({ who, track: key })}">${html(label)}</a>`;
     }),
   ];
