@@ -409,30 +409,22 @@ function card(one: Work, now: Date, limit: Limit | undefined): string {
   return `<div class="card${one.blocked ? ' blocked' : ''}"${style}>${link?.startsWith('work?') ? `<a href="${html(link)}">${html(name)}</a>` : cell(link ? { text: name, href: link } : name)}<small>${html(facts.join(' · '))}</small></div>`;
 }
 
-const trackName = (titles: Map<string, Track>, track: string): string =>
-  track ? (titles.get(track)?.title ?? track) : 'Not in a track';
-// Work outside every track is what the runners take from the queue, so it comes first; then the tracks in the
-// owner's order of priority, and a track with no rank after them by name.
-const trackPlace = (titles: Map<string, Track>, track: string): number =>
-  track === '' ? -1 : (titles.get(track)?.rank ?? Number.POSITIVE_INFINITY);
-const trackOrder =
-  (titles: Map<string, Track>) =>
-  (a: string, b: string): number =>
-    trackPlace(titles, a) - trackPlace(titles, b) || trackName(titles, a).localeCompare(trackName(titles, b));
-const shownOnBoard = (all: Work[], now: Date): Work[] =>
-  all.filter(
+/** The board: one row per track, one column per step. */
+export function board(all: Work[], titles: Map<string, Track>, now: Date, rules: Limits, unknown = false): string {
+  const shown = all.filter(
     (one) =>
       (one.step !== 'landed' || (one.since !== undefined && now.getTime() - one.since <= DAY_MS)) &&
       (one.step !== 'stopped' || (one.since !== undefined && now.getTime() - one.since <= STOPPED_MS)),
   );
-
-/** The board: one row per track, one column per step. */
-export function board(all: Work[], titles: Map<string, Track>, now: Date, rules: Limits, unknown = false): string {
-  const shown = shownOnBoard(all, now);
   if (shown.length === 0)
     return `<p>${unknown ? 'Not known: a record above could not be read, so an empty board proves nothing.' : 'No work on the board.'}</p>`;
-  const name = (track: string): string => trackName(titles, track);
-  const tracks = [...new Set(shown.map((one) => one.track))].sort(trackOrder(titles));
+  const name = (track: string): string => (track ? (titles.get(track)?.title ?? track) : 'Not in a track');
+  // Work outside every track is what the runners take from the queue, so it comes first; then the tracks in the
+  // owner's order of priority, and a track with no rank after them by name.
+  const place = (track: string): number => (track === '' ? -1 : (titles.get(track)?.rank ?? Number.POSITIVE_INFINITY));
+  const tracks = [...new Set(shown.map((one) => one.track))].sort(
+    (a, b) => place(a) - place(b) || name(a).localeCompare(name(b)),
+  );
   const rows = tracks
     .map((track) => {
       const mine = shown.filter((one) => one.track === track);
@@ -476,23 +468,11 @@ export function slice(found: Read, who: Who, now: Date): string {
 }
 
 /** The Work page: the whole board, or one holder's part of it when the view asks for one. */
-export function page(found: Read, now: Date, who?: Who, track?: string | null): string {
+export function page(found: Read, now: Date, who?: Who): string {
   const gathered = gather(found, now);
   const { problems, samples } = gathered;
   const all = who ? gathered.work.filter((one) => one.who === who) : gathered.work;
   const rules = limits(samples);
-  const known = titles(found);
-  const asked = track ?? '';
-  // A track is known before the holder and age windows hide its cards; otherwise a valid filter would be called
-  // unknown and show every card instead of an empty board.
-  const knownTracks = new Set([...known.keys(), ...gathered.work.map((one) => one.track).filter((one) => one !== '')]);
-  const selected = asked !== '' && knownTracks.has(asked) ? asked : undefined;
-  const unknownTrack = asked !== '' && selected === undefined;
-  const filtered = selected ? all.filter((one) => one.track === selected) : all;
-  const shown = shownOnBoard(all, now);
-  const tracks = [...new Set(shown.map((one) => one.track))].sort(trackOrder(known));
-  const counts = new Map<string, number>();
-  for (const one of shown) counts.set(one.track, (counts.get(one.track) ?? 0) + 1);
   const recent = (one: Work, span: number): boolean => one.ended !== undefined && now.getTime() - one.ended <= span;
   // Work found already done is shown with the landed work but is not a landing, so it counts in neither figure.
   const landed = all.filter((one) => one.step === 'landed' && !one.found && recent(one, DAY_MS));
@@ -534,26 +514,9 @@ export function page(found: Read, now: Date, who?: Who, track?: string | null): 
   const colours = timed
     ? `${measured.join('; ')}. The limits come from Shipru's measured step times.`
     : `Time colours are off until ${MIN_SAMPLES} finished issues have measured times for a step; there are ${samples.working.length} for In progress and ${samples.review.length} for In review.`;
-  const link = (next: { who?: Who | undefined; track?: string | undefined }): string => {
-    const params = new URLSearchParams();
-    if (next.who) params.set('who', next.who.toLowerCase());
-    if (next.track) params.set('track', next.track);
-    const search = params.toString();
-    return html(search ? `?${search}` : '?');
-  };
   const choices = [
-    who ? `<a href="${link({ track: selected })}">everyone</a>` : '<b>everyone</b>',
-    ...WHO.map((one) =>
-      one === who ? `<b>${one}</b>` : `<a href="${link({ who: one, track: selected })}">${one}</a>`,
-    ),
-  ];
-  const trackChoices = [
-    selected === undefined ? '<b>All</b>' : `<a href="${link({ who })}">All</a>`,
-    ...tracks.map((key) => {
-      const label = `${trackName(known, key)} (${counts.get(key) ?? 0})`;
-      if (key === '') return html(label);
-      return key === selected ? `<b>${html(label)}</b>` : `<a href="${link({ who, track: key })}">${html(label)}</a>`;
-    }),
+    who ? '<a href="?">everyone</a>' : '<b>everyone</b>',
+    ...WHO.map((one) => (one === who ? `<b>${one}</b>` : `<a href="?who=${one.toLowerCase()}">${one}</a>`)),
   ];
   return [
     top(said, 'plain', numbers, { problems }),
@@ -561,7 +524,6 @@ export function page(found: Read, now: Date, who?: Who, track?: string | null): 
     heading('Board'),
     `<p class="note">${html(colours)} Blocked work stays in its column and says why. To do shows the next ${NEXT} of each track.</p>`,
     `<p class="note">Show: ${choices.join(' · ')}. Shipru, Praxis and Gen are the runners; their work outside every track is in the first row. Direct is a plan item that no runner holds: a person or a session works it, or it waits. Tracks follow the priority order.</p>`,
-    `<p class="note">${unknownTrack ? `No such track: ${html(asked)}. Showing every card. ` : ''}Track: ${trackChoices.join(' · ')}</p>`,
-    board(filtered, known, now, rules, problems.length > 0),
+    board(all, titles(found), now, rules, problems.length > 0),
   ].join('');
 }
