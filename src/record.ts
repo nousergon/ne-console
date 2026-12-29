@@ -44,45 +44,6 @@ export const json = async (s3: S3 | undefined, key: string | undefined): Promise
   }
 };
 
-/** An hourly record is current for three hours; past that it says nothing about now. */
-export const HOURLY_MAX_MS = 3 * 3_600_000;
-const TIMESTAMP = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-](\d{2}):(\d{2}))$/;
-
-/** A timestamp with a time and a zone, refusing forms Date.parse would normalize, such as a date alone or 30 February. */
-export function instant(value: unknown): number | undefined {
-  const raw = text(value);
-  const match = TIMESTAMP.exec(raw);
-  if (!match) return undefined;
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  const hour = Number(match[4]);
-  const minute = Number(match[5]);
-  const second = Number(match[6]);
-  if (hour > 23 || minute > 59 || second > 59) return undefined;
-  const date = new Date(0);
-  date.setUTCHours(0, 0, 0, 0);
-  date.setUTCFullYear(year, month - 1, day);
-  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return undefined;
-  if (match[7] !== undefined && (Number(match[7]) > 23 || Number(match[8]) > 59)) return undefined;
-  const at = Date.parse(raw);
-  return Number.isNaN(at) ? undefined : at;
-}
-
-/**
- * Why a record whose age is its own `generated_utc` cannot be trusted at `now`, if it cannot: it was not read, has no
- * valid `generated_utc`, is dated in the future, or is older than `maxMs`. It does not let another field extend it.
- */
-export function generatedAt(found: Json, now: Date, maxMs: number, what: string): { at?: number; problem?: string } {
-  if (Object.keys(found).length === 0) return { problem: `The ${what} could not be read.` };
-  const at = instant(found.generated_utc);
-  if (at === undefined) return { problem: `The ${what} does not say when it was written.` };
-  if (at > now.getTime()) return { at, problem: `The ${what} is dated in the future.` };
-  return now.getTime() - at > maxMs
-    ? { at, problem: `The ${what} is out of date: it was written ${clock(new Date(at))}.` }
-    : { at };
-}
-
 /** When a record was written: the first timestamp field it carries. */
 const WRITTEN = ['ran_at', 'generated_utc', 'generated_at', 'observed_at', 'metrics_at'] as const;
 

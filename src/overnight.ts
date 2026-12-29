@@ -7,13 +7,15 @@ import { type Cell, table } from './blocks.ts';
 import { nextStep } from './faults.ts';
 import { html } from './page.ts';
 import { closes } from './praxis.ts';
-import { clock, generatedAt, HOURLY_MAX_MS, type Json, json, list, object, text } from './record.ts';
+import { clock, type Json, json, list, object, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 export const MERGED = 'ops/checks/issue-ledger/merged.json';
 export const FAULTS = 'ops/checks/alerts-catalog-load/recent.json';
 /** Paid GitHub Actions minutes so far today (UTC), by private repository; public repositories run free. */
 export const ACTIONS = 'ops/checks/actions-workflows/today.json';
+/** Both files are written hourly; past this they say nothing about the night. */
+const MAX_MS = 3 * 3_600_000;
 /** Faults shown by name, still open first and newest first; the rest are counted. */
 const SHOWN = 12;
 
@@ -33,11 +35,13 @@ export function since(now: Date): number {
   return tonight <= now.getTime() ? tonight : closes(back(2));
 }
 
-/** Why a file can't be used at `now`, if it can't: unread, no valid time, older than three hours, or not a list. */
+/** Why a file can't be used at `now`, if it can't: unread, not a list, no time, or older than three hours. */
 function unusable(found: Json, now: Date, what: string): string | undefined {
-  const wrong = generatedAt(found, now, HOURLY_MAX_MS, what).problem;
-  if (wrong) return wrong;
-  return Array.isArray(found.rows) ? undefined : `The ${what} has no list of rows.`;
+  const at = Date.parse(text(found.generated_utc));
+  if (!Object.keys(found).length) return `The ${what} could not be read.`;
+  if (!Array.isArray(found.rows)) return `The ${what} has no list of rows.`;
+  if (Number.isNaN(at)) return `The ${what} does not say when it was written.`;
+  return now.getTime() - at > MAX_MS ? `The ${what} is out of date: it was written ${clock(new Date(at))}.` : undefined;
 }
 
 const after = (value: unknown, from: number): boolean => {
@@ -84,12 +88,12 @@ export function block(found: Read, now: Date): { html: string; problems: string[
   for (const row of merged) byRepo.set(text(row.repo) || 'unknown', (byRepo.get(text(row.repo) || 'unknown') ?? 0) + 1);
   // Actions minutes come by UTC day, not from 7 PM: the column says which window it counts, and an unread or old file
   // reads not known, never zero.
-  const actionsRead = generatedAt(found.actions, now, HOURLY_MAX_MS, 'Actions minutes');
-  const actionsAt = actionsRead.at;
+  const actionsAt = Date.parse(text(found.actions.generated_utc));
   // After UTC midnight the record still holds yesterday until the meter runs: its window must start today.
   const actionsOk =
-    actionsRead.problem === undefined &&
     Array.isArray(found.actions.repositories) &&
+    !Number.isNaN(actionsAt) &&
+    now.getTime() - actionsAt <= MAX_MS &&
     text(object(found.actions.window).start).slice(0, 10) === now.toISOString().slice(0, 10);
   const minutes = new Map(
     list(found.actions.repositories).map((row) => [text(row.repo), Math.round(Number(row.minutes) || 0)]),
@@ -101,7 +105,7 @@ export function block(found: Read, now: Date): { html: string; problems: string[
   };
   const pulls = mergedProblem
     ? `<p>${html(mergedProblem)}</p>`
-    : `<p>${merged.length} pull request${merged.length === 1 ? '' : 's'} merged since ${html(clock(new Date(from)))}. Actions minutes are GitHub's paid minutes for each repository so far today (from midnight UTC${actionsOk ? `, counted ${html(clock(actionsAt === undefined ? undefined : new Date(actionsAt)))}` : ''}); a public repository runs free. No record gives minutes per pull request.</p>${table(
+    : `<p>${merged.length} pull request${merged.length === 1 ? '' : 's'} merged since ${html(clock(new Date(from)))}. Actions minutes are GitHub's paid minutes for each repository so far today (from midnight UTC${actionsOk ? `, counted ${html(clock(new Date(actionsAt)))}` : ''}); a public repository runs free. No record gives minutes per pull request.</p>${table(
         ['Repository', 'Merged', 'Paid Actions minutes today'],
         [...byRepo.entries()]
           .sort((a, b) => b[1] - a[1])

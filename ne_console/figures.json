@@ -558,16 +558,6 @@
       "sql": "select count(*) from (select json_extract(j,'$.item') as item, json_extract(j,'$.stage') as stage, json_extract(j,'$.ended') as ended, json_extract(j,'$.drafts') as drafts, max(json_extract(j,'$.taken')) from shipru where json_extract(j,'$.table')='issue' group by json_extract(j,'$.item')) where (stage='stopped' or (stage='withdrawn' and coalesce(drafts,0)>0)) and julianday('now')-julianday(ended)<=1"
     },
     {
-      "page": "shipru",
-      "label": "Share of merged changes today",
-      "unit": "pct",
-      "check": "script",
-      "sources": {
-        "share": "ops/checks/issue-ledger/share.json"
-      },
-      "sql": "WITH RECURSIVE\ndoc AS (\n  SELECT json_extract(j,'$.generated_utc') AS at FROM share_doc LIMIT 1\n),\nstamp AS (\n  SELECT at, date(at) AS end_day\n  FROM doc\n  WHERE typeof(at) = 'text'\n    AND at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]*'\n    AND at NOT GLOB '*[^0-9T:.Z+-]*'\n    AND (at LIKE '%Z' OR at GLOB '*[+-][0-9][0-9]:[0-9][0-9]')\n    AND date(substr(at,1,10)) = substr(at,1,10)\n    AND time(substr(at,12,8)) = substr(at,12,8)\n    AND datetime(at) IS NOT NULL\n    AND julianday(at) <= julianday('now')\n    AND (julianday('now') - julianday(at)) * 86400000 <= 10800000\n),\nwindow_day AS (\n  SELECT 0 AS back, date((SELECT end_day FROM stamp), '-0 days') AS day\n  UNION ALL\n  SELECT back + 1, date((SELECT end_day FROM stamp), '-' || (back + 1) || ' days')\n  FROM window_day WHERE back < 13\n),\nday AS (\n  SELECT json_extract(j,'$.day') AS day,\n         json_extract(j,'$.merged') AS merged,\n         json_extract(j,'$.author') AS author,\n         json_type(j,'$.day') AS day_type,\n         json_type(j,'$.merged') AS merged_type,\n         json_type(j,'$.author') AS author_type\n  FROM share\n)\nSELECT CASE WHEN day.merged = 0 THEN 'nothing merged'\n            ELSE round(100.0 * day.author / day.merged) END\nFROM day\nJOIN stamp ON day.day = stamp.end_day\nWHERE (SELECT count(*) FROM day) = 14\n  AND (SELECT count(DISTINCT day) FROM day) = 14\n  AND (SELECT count(*) FROM day d JOIN window_day w ON w.day = d.day) = 14\n  AND NOT EXISTS (\n    SELECT 1 FROM day\n    WHERE day_type <> 'text'\n       OR merged_type NOT IN ('integer','real')\n       OR author_type NOT IN ('integer','real')\n       OR merged <> CAST(merged AS INTEGER)\n       OR author <> CAST(author AS INTEGER)\n       OR merged < 0 OR author < 0 OR author > merged\n       OR merged > 9007199254740991 OR author > 9007199254740991\n  )"
-    },
-    {
       "page": "work",
       "label": "Landed, last 24 hours",
       "unit": "count",
