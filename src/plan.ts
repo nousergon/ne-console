@@ -124,6 +124,19 @@ export function week(found: Json | undefined, titles: Map<string, string>, now: 
     })
     .sort((a, b) => (a.key ? 0 : 1) - (b.key ? 0 : 1) || a.share - b.share);
   const done = finished(expected);
+  const leftRows = trackRows
+    .flatMap(({ key }) => plan.filter((row) => text(row.track) === key && row.added !== true && row.state === 'open'))
+    .map((row) => {
+      const key = text(row.track);
+      const since = time(row.milestoned_at);
+      return {
+        cells: [
+          key ? (titles.get(key) ?? key) : 'No track',
+          link(row, named(row)),
+          since ? new Date(since).toISOString().slice(0, 10) : '–',
+        ] as Cell[],
+      };
+    });
   return {
     tile: {
       label: "Week's plan score",
@@ -134,6 +147,10 @@ export function week(found: Json | undefined, titles: Map<string, string>, now: 
       ['Track', 'Expected', 'Finished', 'Score', 'Not planned', 'Added'],
       trackRows.map(({ cells, tone }) => ({ cells, tone })),
       '',
+    )}${heading('Left this week')}${table(
+      ['Track', 'Issue', 'On the plan since'],
+      leftRows,
+      'Every expected issue is finished.',
     )}`,
   };
 }
