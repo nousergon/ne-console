@@ -44,11 +44,15 @@ export function top(
   said: string,
   tone: Tone,
   numbers: Tile[],
-  more: { problems?: (string | undefined)[]; signals?: Signal[] } = {},
+  more: { problems?: (string | undefined)[]; signals?: Signal[]; below?: Tile[] } = {},
 ): string {
   const all = numbers.map(judged);
+  const below = (more.below ?? []).map(judged);
   const found = (more.problems ?? []).filter((line): line is string => line !== undefined);
-  const items: Signal[] = [...all.map((tile): Signal => [tile.label, tile.tone ?? 'plain']), ...(more.signals ?? [])];
+  const items: Signal[] = [
+    ...[...all, ...below].map((tile): Signal => [tile.label, tile.tone ?? 'plain']),
+    ...(more.signals ?? []),
+  ];
   const final = worst(tone, ...items.map(([, one]) => one), found.length ? 'unknown' : 'plain');
   // Every item at the worst level is named, even if the words mention it: a mention need not say it is wrong.
   const named = (want: Tone) => [
@@ -64,7 +68,7 @@ export function top(
         : final === 'unknown' && found.length && tone === 'good'
           ? ' Some figures are not current; see below.'
           : '';
-  return `${verdict(`${said}${extra}`, final)}${problems(found)}${tiles(all)}`;
+  return `${verdict(`${said}${extra}`, final)}${problems(found)}${tiles(all)}${below.length ? tiles(below) : ''}`;
 }
 /** Three to five numbers, each with what it is compared to in its note. */
 const tiles = (found: Tile[]): string =>

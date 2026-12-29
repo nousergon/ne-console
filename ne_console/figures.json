@@ -324,6 +324,13 @@
     },
     {
       "page": "plan",
+      "label": "Previous plan's final score",
+      "unit": "pct",
+      "check": "judged",
+      "why": "uses the predecessor of the plan in force from the console's validated cycle record and shares the current week's scoring rule"
+    },
+    {
+      "page": "plan",
       "label": "Items done",
       "unit": "fraction",
       "check": "script",

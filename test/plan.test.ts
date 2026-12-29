@@ -192,6 +192,7 @@ test("the week's score counts an issue closed as not planned as expected and lea
   assert.match(html, /1 of 3 expected finished \(33%\); 1 of 1 added finished/);
   assert.match(html, /plans#1<\/td><td>2<\/td><td>1<\/td><td>50%<\/td><td>1<\/td><td>1<\/td>/);
   assert.match(html, /No track: its parent is not a track/);
+  assert.doesNotMatch(html, /Previous plan/);
 });
 
 test("the added table matches the current plan's count and never presents an incomplete list as known", () => {
@@ -256,6 +257,40 @@ test("the added table matches the current plan's count and never presents an inc
     assert.match(unknown, /This week&#39;s plan<\/h2><p class="note">Not known:/, field);
     assert.doesNotMatch(unknown, /Nothing was added|; \d+ added/, field);
   }
+});
+
+test('a previous plan with only added entries has an unknown final score, not 0% or green', () => {
+  const row = {
+    table: 'cycle',
+    milestone: 'This week',
+    starts: '2026-12-28T16:00:00Z',
+    due: '2027-01-03',
+    item: 'a#1',
+    title: 'One',
+    url: 'https://github.com/o/r/issues/1',
+    track: null,
+    state: 'open',
+    added: false,
+  };
+  const previous = {
+    ...row,
+    milestone: 'Last <week>',
+    starts: '2026-12-21T16:00:00Z',
+    due: '2026-12-27',
+    item: 'a#2',
+    url: 'https://github.com/o/r/issues/2',
+    state: 'finished',
+    closed_at: '2026-12-23T18:00:00Z',
+    added: true,
+    milestoned_at: '2026-12-22T18:00:00Z',
+  };
+  const plan = { generated_utc: at, rows: [track('plans#1', ''), item('a#1', 'plans#1', 'in progress', 1)] };
+  const html = page({ ledger, plan, week: { generated_utc: at, rows: [row, previous] } }, now);
+  assert.equal(tone(html), '#fde9c8');
+  assert.match(
+    html,
+    /<\/div><\/div><div class="tiles"><div class="tile" style="background:#fde9c8"><b>–<\/b><span>Previous plan&#39;s final score<\/span><small>Last &#60;week&#62;: 0 of 0 expected finished<\/small>/,
+  );
 });
 
 test('the burn-up leaves future actuals blank and reports late finishes without plotting them', () => {
