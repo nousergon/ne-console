@@ -5,7 +5,7 @@
  */
 import { type Tile, table, top, usd } from './blocks.ts';
 import { html } from './page.ts';
-import { fresh, type Json, list, num, text } from './record.ts';
+import { clock, fresh, type Json, list, num, object, text } from './record.ts';
 
 /** Shipru writes every few minutes; past an hour its record says nothing about now. */
 const MAX_MS = 3_600_000;
@@ -14,6 +14,50 @@ const SHARE_MAX_MS = 3 * 3_600_000;
 const DAY_MS = 86_400_000;
 /** Each day's merged changes and how many came from Shipru, written by the issue ledger. */
 export const SHARE = 'ops/checks/issue-ledger/share.json';
+
+type ShareDay = { day: string; author: number; merged: number; share: string; note: string };
+
+/** The share record is as old as `generated_utc` says; its daily rows are each validated once with their share, or why it can't be used at `now`. */
+function shareOf(found: Json, now: Date): { days: ShareDay[]; problem?: string } {
+  const what = 'share of merged changes';
+  if (Object.keys(found).length === 0) return { days: [], problem: `The ${what} could not be read.` };
+  const written = Date.parse(text(found.generated_utc));
+  if (Number.isNaN(written)) return { days: [], problem: `The ${what} does not say when it was written.` };
+  if (now.getTime() - written > SHARE_MAX_MS)
+    return { days: [], problem: `The ${what} is out of date: it was written ${clock(new Date(written))}.` };
+  const rows = found.rows;
+  if (!Array.isArray(rows) || rows.length === 0) return { days: [], problem: `The ${what} has no daily rows.` };
+  const days: ShareDay[] = [];
+  const seen = new Set<string>();
+  for (const raw of rows) {
+    const row = object(raw);
+    const day = text(row.day);
+    const moment = Date.parse(`${day}T00:00:00Z`);
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(day) ||
+      Number.isNaN(moment) ||
+      new Date(moment).toISOString().slice(0, 10) !== day ||
+      seen.has(day)
+    )
+      return { days: [], problem: `The ${what} has an invalid or repeated day.` };
+    seen.add(day);
+    const author = num(row.author);
+    const merged = num(row.merged);
+    if (
+      author === undefined ||
+      merged === undefined ||
+      !Number.isInteger(author) ||
+      !Number.isInteger(merged) ||
+      author < 0 ||
+      merged < 0 ||
+      author > merged
+    )
+      return { days: [], problem: `The ${what} has an invalid count.` };
+    const share = merged === 0 ? 'nothing merged' : `${Math.round((100 * author) / merged)}%`;
+    days.push({ day, author, merged, share, note: merged === 0 ? share : `${author} of ${merged}` });
+  }
+  return { days };
+}
 
 /**
  * Why Shipru stopped an issue, what happens next and who does it. A reason this page does not know is named, never
@@ -111,18 +155,10 @@ export function page(
   );
   const open = [...latest.values()].filter((row) => !text(row.ended) && text(row.stage) !== 'ready');
   const waiting = [...latest.values()].filter((row) => !text(row.ended) && text(row.stage) === 'ready');
-  const shareRead = fresh(share, now, SHARE_MAX_MS, 'share of merged changes', { rows: 'list' });
-  const shareRows = shareRead.problem ? [] : list(shareRead.value.rows);
+  const shareRead = shareOf(share, now);
   const today = now.toISOString().slice(0, 10);
-  const todayShare = shareRows.find((row) => text(row.day) === today);
-  const todayAuthor = num(todayShare?.author) ?? 0;
-  const todayMerged = num(todayShare?.merged) ?? 0;
+  const todayShare = shareRead.days.find((row) => row.day === today);
   const shareUnknown = shareRead.problem !== undefined || todayShare === undefined;
-  const shareValue = shareUnknown
-    ? 'Not known'
-    : todayMerged === 0
-      ? 'nothing merged'
-      : `${Math.round((100 * todayAuthor) / todayMerged)}%`;
   const unknown = read.problem ? 'not known' : undefined;
   const numbers: Tile[] = [
     { label: 'Landed, last 24 hours', value: unknown ?? String(landed.length), note: 'merged into main' },
@@ -136,12 +172,8 @@ export function page(
     },
     {
       label: 'Share of merged changes today',
-      value: shareValue,
-      note: shareUnknown
-        ? (shareRead.problem ?? 'no row for today')
-        : todayMerged === 0
-          ? 'nothing merged'
-          : `${todayAuthor} of ${todayMerged}`,
+      value: shareUnknown ? 'Not known' : todayShare.share,
+      note: shareUnknown ? (shareRead.problem ?? 'no row for today') : todayShare.note,
       tone: shareUnknown ? 'unknown' : 'plain',
     },
   ];
@@ -183,20 +215,11 @@ export function page(
   );
   const shareTable = table(
     ['Day', 'By Shipru', 'All', 'Share'],
-    [...shareRows]
-      .sort((a, b) => text(b.day).localeCompare(text(a.day)))
-      .map((row) => {
-        const author = num(row.author) ?? 0;
-        const merged = num(row.merged) ?? 0;
-        return {
-          cells: [
-            text(row.day),
-            String(author),
-            String(merged),
-            merged ? `${Math.round((100 * author) / merged)}%` : 'nothing merged',
-          ],
-        };
-      }),
+    [...shareRead.days]
+      .sort((a, b) => b.day.localeCompare(a.day))
+      .map((row) => ({
+        cells: [row.day, String(row.author), String(row.merged), row.share],
+      })),
     shareRead.problem ? 'Not known: see the reason above.' : 'No days recorded.',
   );
   const comparison = table(

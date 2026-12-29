@@ -111,3 +111,42 @@ test('a missing or four-hour-old share record reads Not known while the rest of 
     assert.match(html, /components here/);
   }
 });
+
+test('the share record is judged by generated_utc, not valid_until, ran_at or cadence', () => {
+  const old = new Date(now.getTime() - 4 * 3_600_000).toISOString();
+  const future = new Date(now.getTime() + 6 * 3_600_000).toISOString();
+  const recent = new Date(now.getTime() - 60_000).toISOString();
+  const rows = [{ day: '2026-12-28', merged: 75, author: 30 }];
+  for (const found of [
+    { generated_utc: old, valid_until: future, rows },
+    { ran_at: recent, cadence_minutes: 30, rows },
+    { generated_utc: old, cadence_minutes: 1440, rows },
+  ]) {
+    const html = page(record([]), '', '', found, now);
+    assert.match(html, /<b>Not known<\/b><span>Share of merged changes today<\/span>/);
+    assert.match(html, /<h2>Share of merged changes, day by day<\/h2>.*<p>Not known: see the reason above\.<\/p>/s);
+  }
+});
+
+test('share rows with no days, a malformed or repeated day, or an invalid count read Not known', () => {
+  const base = { generated_utc: at };
+  for (const rows of [
+    [],
+    [{ day: 'not-a-day', merged: 1, author: 1 }],
+    [{ day: '2026-02-30', merged: 1, author: 1 }],
+    [
+      { day: '2026-12-28', merged: 75, author: 30 },
+      { day: '2026-12-28', merged: 50, author: 10 },
+    ],
+    [{ day: '2026-12-28', merged: 75 }],
+    [{ day: '2026-12-28', author: 30 }],
+    [{ day: '2026-12-28', merged: 75, author: 80 }],
+    [{ day: '2026-12-28', merged: 75, author: -1 }],
+    [{ day: '2026-12-28', merged: 75, author: 30.5 }],
+  ]) {
+    const html = page(record([]), '', '', { ...base, rows }, now);
+    assert.match(html, /<b>Not known<\/b><span>Share of merged changes today<\/span>/);
+    assert.match(html, /<h2>Share of merged changes, day by day<\/h2>.*<p>Not known: see the reason above\.<\/p>/s);
+    assert.doesNotMatch(html, /0 of 75|nothing merged/);
+  }
+});
