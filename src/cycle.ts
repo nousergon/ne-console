@@ -4,7 +4,7 @@
  * valid plan is lives in one place. Anything the ledger's contract does not allow makes the whole record not known,
  * with the reason: a page never scores a partial or ambiguous plan.
  */
-import { fresh, type Json, text } from './record.ts';
+import { fresh, instant, type Json, text } from './record.ts';
 
 export const WEEK = 'ops/checks/issue-ledger/cycle.json';
 const STATES = ['open', 'finished', 'not planned'] as const;
@@ -22,19 +22,6 @@ export type Entry = {
 export type Plan = { name: string; starts: number; due: string; entries: Entry[] };
 export type Plans = { plans: Plan[]; problem?: string };
 
-// A full RFC 3339 instant: a real calendar date, hours, minutes and seconds in range, and an offset. A bare date, a
-// time without seconds, hour 24, or anything else that JavaScript happens to parse is refused.
-const CLOCK = '(?:[01]\\d|2[0-3]):[0-5]\\d';
-const INSTANT = new RegExp(`^(\\d{4})-(\\d{2})-(\\d{2})T${CLOCK}:[0-5]\\d(?:\\.\\d+)?(?:Z|[+-]${CLOCK})$`);
-export const instant = (value: unknown): number | undefined => {
-  const found = typeof value === 'string' ? INSTANT.exec(value) : null;
-  if (!found) return undefined;
-  const [year, month, date] = [Number(found[1]), Number(found[2]), Number(found[3])];
-  const real = new Date(Date.UTC(year, month - 1, date));
-  if (real.getUTCMonth() !== month - 1 || real.getUTCDate() !== date) return undefined;
-  const at = Date.parse(value as string);
-  return Number.isNaN(at) ? undefined : at;
-};
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const calendar = (value: unknown): string | undefined => {
   const found = typeof value === 'string' ? DATE.exec(value) : null;

@@ -45,6 +45,30 @@ test('a track with no item in progress, or past its due date, is named and never
   assert.match(html, /gen#7/);
 });
 
+test('the tracks Now cell marks reviews without changing counts, colours, or other cells', () => {
+  const working = { ...item('a#1', 'plans#1', 'in progress', 1), title: '<Fix it>' };
+  const show = (fields: Json) =>
+    page(
+      {
+        ledger,
+        plan: {
+          generated_utc: at,
+          rows: [track('plans#1', ''), { ...working, ...fields }, item('a#2', 'plans#1', 'in progress', 2)],
+        },
+      },
+      now,
+    );
+  const before = show({});
+  assert.match(before, /<td>&#60;Fix it&#62;; a#2<\/td>/);
+  const review_since = '2026-12-28T17:31:00Z';
+  assert.equal(
+    show({ review_since, review_url: 'https://github.com/example/repo/pull/9' }),
+    before.replace('<td>&#60;Fix it&#62;; a#2</td>', '<td>&#60;Fix it&#62; (in review); a#2</td>'),
+  );
+  assert.match(show({ review_since }), /<td>&#60;Fix it&#62; \(review status not known\); a#2<\/td>/);
+  assert.equal(show({ review_since: null, review_url: null }), before);
+});
+
 test('an empty plan, or a ledger that does not balance, never reads as every track moving', () => {
   const empty = page({ ledger, plan: { generated_utc: at, rows: [] } }, now);
   assert.notEqual(tone(empty), GOOD);
