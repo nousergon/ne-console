@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { fileURLToPath } from 'node:url';
+import { read as changeFile, block as changeLog } from './changes.ts';
 import { page as costs, read as ledger } from './costs.ts';
 import { page as crucible, read as trading } from './crucible.ts';
 import { page as data, read as feeds } from './data.ts';
@@ -38,6 +39,8 @@ export type Records = {
   /** The deployment's single-name limit, shown beside the largest holding. */
   nameLimitPct?: number;
 };
+/** The console's change log, as this release was built. */
+const LOG = changeFile();
 /** Reads of the records are shared for this long, so open pages and reloads don't multiply them. */
 const SHARED_MS = 30_000;
 /** Records written once a day or less are read at most this often: their pages list many objects. */
@@ -156,7 +159,7 @@ const OWN: Record<string, (records: Records, at: Date, log: Log, query: URLSearc
       units: found.units.length,
       failed: found.units.filter((row) => row.active_state === 'failed').length,
     });
-    return platform(found, components(parts, ['Platform'], at), at);
+    return platform(found, components(parts, ['Platform'], at), at, `<h2>Console changes</h2>${changeLog(LOG)}`);
   },
   costs: async (records, at, log) => {
     const found = await recent(records, 'costs', at, () => ledger(records.s3));

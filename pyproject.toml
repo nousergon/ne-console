@@ -35,7 +35,7 @@ package-dir = {"ne_console.grafana" = "grafana"}
 include-package-data = false
 
 [tool.setuptools.package-data]
-ne_console = ["shell/*.js", "shell/package.json", "figures.json"]
+ne_console = ["shell/*.js", "shell/package.json", "shell/changes.tsv", "figures.json"]
 "ne_console.grafana" = ["grafana.ini", "grafana.lock", "provisioning/*/*.yaml", "dashboards/*.json"]
 
 # Every main commit is a release: `ne-console-version/X.Y.Z` anchors the version and each

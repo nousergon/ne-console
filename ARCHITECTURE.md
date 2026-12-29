@@ -28,6 +28,7 @@ One row per module. A new module adds its row.
 | `src/delivery.ts`         | Delivery: open plan items, items landed and lines of code                                                                           |
 | `src/costs.ts`            | Costs: month against budget, lines over, subscription weeks used and paid CI minutes                                                |
 | `src/platform.ts`         | Platform: failed units, disk, CPU and memory by service, alert delivery and the box's checks                                        |
+| `src/changes.ts`          | The console's change log on Platform: the newest merges, written from git history by `npm run build`                                |
 | `src/faults.ts`           | Open faults by treatment and age, from the alert catalog load and its verdict; shown on Platform                                    |
 | `src/media.ts`            | Media: the week's five readings and five videos or podcasts                                                                         |
 | `src/record.ts`           | Read one check's record in S3 (verdict and rows), read a JSON file or record, say when it can't be trusted, and read JSON loosely   |
