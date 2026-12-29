@@ -25,7 +25,6 @@ import { bucket, type S3 } from './s3.ts';
 import { page as shipru } from './shipru.ts';
 import { text } from './text.ts';
 import { meters } from './usage.ts';
-import { page as wiki, read as wikiRead } from './wiki.ts';
 import { page as board, holder, read as inFlight, slice } from './work.ts';
 
 export type Log = (event: string, fields?: Record<string, unknown>) => void;
@@ -202,16 +201,6 @@ const OWN: Record<string, (records: Records, at: Date, log: Log, query: URLSearc
     const found = await recent(records, 'costs', at, () => ledger(records.s3));
     log('costs', { read: found.problem === undefined });
     return costs(found, at);
-  },
-  wiki: async (records, at, log, query) => {
-    const found = await recent(records, 'wiki', at, () => wikiRead(records.s3));
-    const agent = query.get('agent');
-    const page = query.get('page');
-    log('wiki', { read: found.problem === undefined, agent: agent !== null, page: page !== null });
-    return wiki(found, at, {
-      ...(agent !== null ? { agent } : {}),
-      ...(page !== null ? { page } : {}),
-    });
   },
   crucible: async (records, at, log) => {
     const [found, parts] = await Promise.all([

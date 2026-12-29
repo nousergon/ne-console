@@ -4,6 +4,7 @@
  * the ledger's done: closed with proof.
  */
 import { type Cell, day, heading, type Tile, type Tone, table, top, verdict, worst } from './blocks.ts';
+import { current, type Entry, ended as over, plans, WEEK } from './cycle.ts';
 import { html } from './page.ts';
 import { fresh, type Json, json, list, num, standing, text } from './record.ts';
 import type { S3 } from './s3.ts';
@@ -14,8 +15,6 @@ export const LEDGER = 'ops/checks/issue-ledger/latest.json';
 export const PLAN = 'ops/checks/issue-ledger/rows.json';
 /** The ledger runs hourly; past two hours its plan is not known. */
 export const PLAN_MAX_MS = 2 * 3_600_000;
-/** The week's plans: each issue on a plan milestone, whether it was added after the plan started and its state. */
-export const WEEK = 'ops/checks/issue-ledger/cycle.json';
 const WEEK_MS = 7 * 86_400_000;
 const NOW_SHOWN = 2;
 
@@ -77,36 +76,27 @@ const percent = (part: number, whole: number): string => (whole ? `${Math.round(
  * counted apart, so the score cannot be raised by adding easy work or lowered by dropping hard work.
  */
 export function week(found: Json | undefined, titles: Map<string, string>, now: Date): { tile: Tile; html: string } {
-  const record = fresh(found, now, PLAN_MAX_MS, "week's plan record", { rows: 'list' });
-  const rows = list(record.value.rows).filter((row) => row.table === 'cycle');
+  const read = plans(found, now, PLAN_MAX_MS);
   // The plan in force is the newest that has started; next week's, made early, waits for its start.
-  const begun = rows.map((row) => time(row.starts)).filter((at) => at > 0 && at <= now.getTime());
-  const starts = begun.length ? Math.max(...begun) : undefined;
-  const plan = rows.filter((row) => time(row.starts) === starts);
-  if (record.problem || starts === undefined || plan.length === 0) {
-    const why = record.problem ?? "No week's plan has started.";
+  const { plan } = current(read, now);
+  if (read.problem || plan === undefined) {
+    const why = read.problem ?? "No week's plan has started.";
     return {
       tile: { label: "Week's plan score", value: '–', note: why, tone: 'unknown' },
       html: `${heading("This week's plan")}<p class="note">${html(`Not known: ${why}`)}</p>`,
     };
   }
-  const expected = plan.filter((row) => row.added !== true);
-  const added = plan.filter((row) => row.added === true);
-  const finished = (some: Json[]): number => some.filter((row) => row.state === 'finished').length;
-  const dropped = (some: Json[]): number => some.filter((row) => row.state === 'not planned').length;
-  const name = text(plan[0]?.milestone);
-  // Dates are read and written again, never passed through as given.
-  const dueAt = time(plan[0]?.due);
-  const due = dueAt ? new Date(dueAt).toISOString().slice(0, 10) : '';
-  const ended = dueAt > 0 && dueAt < now.getTime();
-  const groups = new Map<string, Json[]>();
-  for (const row of plan) {
-    const key = text(row.track);
-    groups.set(key, [...(groups.get(key) ?? []), row]);
-  }
+  const { name, starts, due, entries } = plan;
+  const expected = entries.filter((row) => !row.added);
+  const added = entries.filter((row) => row.added);
+  const finished = (some: Entry[]): number => some.filter((row) => row.state === 'finished').length;
+  const dropped = (some: Entry[]): number => some.filter((row) => row.state === 'not planned').length;
+  const ended = over(plan, now);
+  const groups = new Map<string, Entry[]>();
+  for (const row of entries) groups.set(row.track, [...(groups.get(row.track) ?? []), row]);
   const trackRows = [...groups.entries()]
     .map(([key, some]) => {
-      const mine = some.filter((row) => row.added !== true);
+      const mine = some.filter((row) => !row.added);
       const done = finished(mine);
       return {
         key,

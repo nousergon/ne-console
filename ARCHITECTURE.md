@@ -24,6 +24,7 @@ One row per module. A new module adds its row.
 | `src/gen.ts`              | Gen: answering, conversation tests on the newest build, release, backup and calls                                                      |
 | `src/router.ts`           | Router: model calls by program and model, latency, spend and routes that cannot be used                                                |
 | `src/plan.ts`             | Plan: each track's items done, in progress and next, and the week's plan score by track, from the ledger                               |
+| `src/cycle.ts`            | The week's plans from the ledger's cycle record, read strictly once: any row its contract does not allow makes the record not known    |
 | `src/work.ts`             | Work: a read-only board of every issue in flight by track and step, from the ledger, Shipru, Praxis and Gen; slices for Gen and Praxis |
 | `src/path.ts`             | One item's path from its Work card: its ledger moves and Shipru runs, from the ledger's paths and Shipru's record                      |
 | `src/delivery.ts`         | Delivery: open plan items, items landed and lines of code                                                                              |
@@ -31,7 +32,6 @@ One row per module. A new module adds its row.
 | `src/platform.ts`         | Platform: failed units, disk, CPU and memory by service, alert delivery and the box's checks                                           |
 | `src/faults.ts`           | Open faults by treatment and age, from the alert catalog load and its verdict; shown on Platform                                       |
 | `src/media.ts`            | Media: the week's five readings and five videos or podcasts                                                                            |
-| `src/wiki.ts`             | The agents' wiki: the shared pages, each agent's folder and any page, from one hourly snapshot, read-only                              |
 | `src/record.ts`           | Read one check's record in S3 (verdict and rows), read a JSON file or record, say when it can't be trusted, and read JSON loosely      |
 | `src/s3.ts`               | Read S3 with the instance's own credentials: signed list, folder list and get, nothing else                                            |
 | `grafana/`                | Grafana's settings, data source and dashboards over the Postgres console views; no page links to it any more                           |

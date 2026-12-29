@@ -30,7 +30,6 @@ test('the menu holds the approved pages and nothing else (the Shipru vs Praxis p
       'Costs',
       'Platform',
       'Media',
-      'Wiki',
     ],
   );
 });
