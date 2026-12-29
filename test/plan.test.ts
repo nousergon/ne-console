@@ -73,21 +73,7 @@ test('a dropped item neither counts as planned nor as done', () => {
       },
       week: {
         generated_utc: at,
-        rows: [
-          {
-            table: 'cycle',
-            milestone: '7-day plan 2026-12-28',
-            starts: '2026-12-28T16:00:00Z',
-            due: '2027-01-04T07:59:59Z',
-            item: 'a#3',
-            title: 'a#3',
-            url: 'https://github.com/example/a/issues/3',
-            track: 'plans#1',
-            state: 'open',
-            added: false,
-            milestoned_at: '2026-12-28T16:05:00Z',
-          },
-        ],
+        rows: [{ table: 'cycle', starts: '2026-12-28T16:00:00Z', track: 'plans#1', state: 'open', added: false }],
       },
     },
     now,
@@ -164,11 +150,9 @@ test("the week's score counts an issue closed as not planned as expected and lea
     due: '2027-01-04T07:59:59Z',
     item,
     title: item,
-    url: `https://github.com/example/a/issues/${item.slice(2)}`,
     track: of,
     state,
     added,
-    milestoned_at: '2026-12-28T16:05:00Z',
   });
   const html = page(
     {
@@ -194,125 +178,6 @@ test("the week's score counts an issue closed as not planned as expected and lea
   assert.doesNotMatch(html, /next &lt;b&gt;week/);
 });
 
-test("left this week lists only open expected issues of the plan in force, grouped in the week table's track order", () => {
-  const cycle = (item: string, track: string, state: string, extra: Record<string, unknown> = {}) => ({
-    table: 'cycle',
-    milestone: '7-day plan 2026-12-28',
-    starts: '2026-12-28T16:00:00Z',
-    due: '2027-01-04T07:59:59Z',
-    item,
-    title: `Title ${item}`,
-    url: `https://github.com/example/a/issues/${item.slice(2)}`,
-    track,
-    state,
-    added: false,
-    milestoned_at: '2026-12-28T16:05:00Z',
-    ...extra,
-  });
-  const html = page(
-    {
-      ledger,
-      plan: {
-        generated_utc: at,
-        rows: [
-          { ...track('plans#1', '2027-01-03'), title: 'Track one' },
-          item('a#1', 'plans#1', 'in progress', 1),
-          { ...track('plans#2', '2027-01-03'), title: 'Track two' },
-          item('a#3', 'plans#2', 'in progress', 1),
-        ],
-      },
-      week: {
-        generated_utc: at,
-        rows: [
-          cycle('a#1', 'plans#1', 'finished', { title: 'Finished one' }),
-          cycle('a#2', 'plans#1', 'open', { title: 'Open <one>' }),
-          cycle('a#3', 'plans#2', 'open', {
-            title: 'Open two',
-            milestoned_at: '2026-12-28T23:30:00-08:00',
-          }),
-          cycle('a#4', 'plans#2', 'open', { title: 'Added open', added: true }),
-          cycle('a#5', '', 'open', { title: 'Open no track' }),
-          cycle('a#6', 'plans#1', 'not planned', { title: 'Not planned' }),
-          cycle('a#7', 'plans#1', 'open', { title: 'Added track', added: true }),
-          cycle('a#9', 'plans#1', 'open', {
-            title: 'Next week open',
-            milestone: 'next week',
-            starts: '2027-01-04T17:00:00Z',
-          }),
-        ],
-      },
-    },
-    now,
-  );
-  const start = html.indexOf('<h2>Left this week</h2>');
-  assert.ok(start >= 0);
-  const left = html.slice(start, html.indexOf('</table>', start) + '</table>'.length);
-  const place = (title: string) => left.indexOf(title);
-  assert.ok(place('Open two') >= 0 && place('Open two') < place('Open &#60;one&#62;'));
-  assert.ok(place('Open &#60;one&#62;') < place('Open no track'));
-  assert.match(left, /<a href="https:\/\/github\.com\/example\/a\/issues\/2"[^>]*>Open &#60;one&#62;<\/a>/);
-  assert.match(left, /No track<\/td><td><a[^>]*>Open no track<\/a><\/td><td>2026-12-28<\/td>/);
-  assert.match(left, /<td>2026-12-29<\/td>/);
-  assert.doesNotMatch(left, /T16:05:00Z|T23:30:00-08:00/);
-  for (const gone of ['Finished one', 'Added open', 'Added track', 'Not planned', 'Next week open']) {
-    assert.ok(!left.includes(gone), gone);
-  }
-  const empty = page(
-    {
-      ledger,
-      plan: { generated_utc: at, rows: [track('plans#1', '')] },
-      week: {
-        generated_utc: at,
-        rows: [cycle('a#1', 'plans#1', 'finished')],
-      },
-    },
-    now,
-  );
-  assert.match(empty, /<h2>Left this week<\/h2><p>Every expected issue is finished\.<\/p>/);
-});
-
-test('a partial or malformed cycle row never reads as a known issue list or every issue finished', () => {
-  const cycle = (extra: Record<string, unknown> = {}) => ({
-    table: 'cycle',
-    milestone: '7-day plan 2026-12-28',
-    starts: '2026-12-28T16:00:00Z',
-    due: '2027-01-04T07:59:59Z',
-    item: 'a#1',
-    title: 'Open one',
-    url: 'https://github.com/example/a/issues/1',
-    track: 'plans#1',
-    state: 'open',
-    added: false,
-    milestoned_at: '2026-12-28T16:05:00Z',
-    ...extra,
-  });
-  const cases: Record<string, unknown>[] = [
-    { added: undefined },
-    { added: 'false' },
-    { state: undefined },
-    { state: 'in review' },
-    { item: '' },
-    { title: undefined },
-    { url: undefined },
-    { url: 'http://example.test/a/1' },
-    { milestoned_at: undefined },
-    { milestoned_at: 'not a date' },
-  ];
-  for (const extra of cases) {
-    const html = page(
-      {
-        ledger,
-        plan: { generated_utc: at, rows: [track('plans#1', '2027-01-03')] },
-        week: { generated_utc: at, rows: [cycle(extra)] },
-      },
-      now,
-    );
-    assert.match(html, /This week(?:&#39;|')s plan<\/h2><p class="note">Not known/);
-    assert.doesNotMatch(html, /Left this week|Every expected issue is finished\./);
-    assert.doesNotMatch(html, /Open one/);
-  }
-});
-
 test("a plan past its due date with no later one started reads as ended, and a ledger value can't add markup", () => {
   const html = page(
     {
@@ -326,13 +191,9 @@ test("a plan past its due date with no later one started reads as ended, and a l
             milestone: '<script>x</script>',
             starts: '2026-12-14T17:00:00Z',
             due: '2026-12-21T07:59:59Z',
-            item: 'a#1',
-            title: 'a#1',
-            url: 'https://github.com/example/a/issues/1',
             track: '',
             state: 'finished',
             added: false,
-            milestoned_at: '2026-12-14T17:05:00Z',
           },
         ],
       },

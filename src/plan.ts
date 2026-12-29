@@ -70,18 +70,6 @@ function tracks(rows: Json[], now: Date): Track[] {
 }
 
 const percent = (part: number, whole: number): string => (whole ? `${Math.round((100 * part) / whole)}%` : '–');
-const CYCLE_STATES = new Set(['open', 'finished', 'not planned']);
-/** A cycle row is usable only when every field the week and its left list read is present and well formed. */
-const cycleRow = (row: Json): boolean =>
-  typeof row.added === 'boolean' &&
-  CYCLE_STATES.has(text(row.state)) &&
-  text(row.item).trim() !== '' &&
-  text(row.title).trim() !== '' &&
-  /^https:\/\//.test(text(row.url)) &&
-  time(row.milestoned_at) > 0 &&
-  (row.track === null || row.track === undefined || typeof row.track === 'string');
-/** Expected issues are the ones on the plan's milestone when it started, so added must be exactly false. */
-const expectedIssue = (row: Json): boolean => row.added === false;
 
 /**
  * The newest week's plan and its score: expected issues are those on the plan's milestone when it started, and the
@@ -95,18 +83,15 @@ export function week(found: Json | undefined, titles: Map<string, string>, now: 
   const begun = rows.map((row) => time(row.starts)).filter((at) => at > 0 && at <= now.getTime());
   const starts = begun.length ? Math.max(...begun) : undefined;
   const plan = rows.filter((row) => time(row.starts) === starts);
-  const notKnown = (why: string): { tile: Tile; html: string } => ({
-    tile: { label: "Week's plan score", value: '–', note: why, tone: 'unknown' },
-    html: `${heading("This week's plan")}<p class="note">${html(`Not known: ${why}`)}</p>`,
-  });
   if (record.problem || starts === undefined || plan.length === 0) {
-    return notKnown(record.problem ?? "No week's plan has started.");
+    const why = record.problem ?? "No week's plan has started.";
+    return {
+      tile: { label: "Week's plan score", value: '–', note: why, tone: 'unknown' },
+      html: `${heading("This week's plan")}<p class="note">${html(`Not known: ${why}`)}</p>`,
+    };
   }
-  if (plan.some((row) => !cycleRow(row))) {
-    return notKnown("The week's plan record has incomplete issue rows.");
-  }
-  const expected = plan.filter(expectedIssue);
-  const added = plan.filter((row) => !expectedIssue(row));
+  const expected = plan.filter((row) => row.added !== true);
+  const added = plan.filter((row) => row.added === true);
   const finished = (some: Json[]): number => some.filter((row) => row.state === 'finished').length;
   const dropped = (some: Json[]): number => some.filter((row) => row.state === 'not planned').length;
   const name = text(plan[0]?.milestone);
@@ -121,7 +106,7 @@ export function week(found: Json | undefined, titles: Map<string, string>, now: 
   }
   const trackRows = [...groups.entries()]
     .map(([key, some]) => {
-      const mine = some.filter(expectedIssue);
+      const mine = some.filter((row) => row.added !== true);
       const done = finished(mine);
       return {
         key,
@@ -139,19 +124,6 @@ export function week(found: Json | undefined, titles: Map<string, string>, now: 
     })
     .sort((a, b) => (a.key ? 0 : 1) - (b.key ? 0 : 1) || a.share - b.share);
   const done = finished(expected);
-  const leftRows = trackRows
-    .flatMap(({ key }) => plan.filter((row) => text(row.track) === key && expectedIssue(row) && row.state === 'open'))
-    .map((row) => {
-      const key = text(row.track);
-      const since = time(row.milestoned_at);
-      return {
-        cells: [
-          key ? (titles.get(key) ?? key) : 'No track',
-          link(row, named(row)),
-          since ? new Date(since).toISOString().slice(0, 10) : '–',
-        ] as Cell[],
-      };
-    });
   return {
     tile: {
       label: "Week's plan score",
@@ -162,10 +134,6 @@ export function week(found: Json | undefined, titles: Map<string, string>, now: 
       ['Track', 'Expected', 'Finished', 'Score', 'Not planned', 'Added'],
       trackRows.map(({ cells, tone }) => ({ cells, tone })),
       '',
-    )}${heading('Left this week')}${table(
-      ['Track', 'Issue', 'On the plan since'],
-      leftRows,
-      'Every expected issue is finished.',
     )}`,
   };
 }
