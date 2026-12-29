@@ -19,10 +19,10 @@ import { page as plan, read as tracks } from './plan.ts';
 import { read as box, page as platform } from './platform.ts';
 import { read as builder, page as praxis } from './praxis.ts';
 import { components } from './products.ts';
-import { record } from './record.ts';
+import { json, record } from './record.ts';
 import { page as router, read as routes } from './router.ts';
 import { bucket, type S3 } from './s3.ts';
-import { page as shipru } from './shipru.ts';
+import { SHARE, shareDays, page as shipru } from './shipru.ts';
 import { text } from './text.ts';
 import { meters } from './usage.ts';
 import { page as board, holder, read as inFlight, slice } from './work.ts';
@@ -148,13 +148,15 @@ const OWN: Record<string, (records: Records, at: Date, log: Log, query: URLSearc
     return praxis(found, components(parts, ['Praxis'], at), at);
   },
   shipru: async (records, at, log) => {
-    const [found, parts, flight] = await Promise.all([
+    const [found, parts, flight, share] = await Promise.all([
       recent(records, 'praxis', at, () => builder(records.s3, records.sources.shipru)),
       recent(records, 'components', at, () => record(records.s3, records.components, 'table of components')),
       recent(records, 'work', at, () => inFlight(records.s3, records.sources.shipru)),
+      recent(records, 'share', at, () => json(records.s3, SHARE)),
     ]);
-    log('shipru', { read: Object.keys(found.shipru).length > 0 });
-    return shipru(found.shipru, slice(flight, 'Shipru', at), components(parts, ['Shipru'], at), at);
+    const shareOk = shareDays(share, at).problem === undefined;
+    log('shipru', { read: Object.keys(found.shipru).length > 0 && shareOk, share: shareOk });
+    return shipru(found.shipru, slice(flight, 'Shipru', at), components(parts, ['Shipru'], at), share, at);
   },
   compare: async (records, at, log) => {
     const [found, past] = await Promise.all([

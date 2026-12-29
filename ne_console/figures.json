@@ -558,6 +558,13 @@
       "sql": "select count(*) from (select json_extract(j,'$.item') as item, json_extract(j,'$.stage') as stage, json_extract(j,'$.ended') as ended, json_extract(j,'$.drafts') as drafts, max(json_extract(j,'$.taken')) from shipru where json_extract(j,'$.table')='issue' group by json_extract(j,'$.item')) where (stage='stopped' or (stage='withdrawn' and coalesce(drafts,0)>0)) and julianday('now')-julianday(ended)<=1"
     },
     {
+      "page": "shipru",
+      "label": "Share of merged changes today",
+      "unit": "pct",
+      "check": "judged",
+      "why": "the Shipru page validates the share record's 14-day window and three-hour generated_utc freshness, showing Not known when it cannot be used"
+    },
+    {
       "page": "work",
       "label": "Landed, last 24 hours",
       "unit": "count",
