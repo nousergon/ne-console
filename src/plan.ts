@@ -70,6 +70,55 @@ function tracks(rows: Json[], now: Date): Track[] {
 }
 
 const percent = (part: number, whole: number): string => (whole ? `${Math.round((100 * part) / whole)}%` : '–');
+const CYCLE_STATES = new Set(['open', 'finished', 'not planned']);
+const STAMP = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$/;
+/** A ledger timestamp, parsed strictly so an impossible date is refused instead of rolling into another day. */
+const stamp = (value: unknown): number | undefined => {
+  const match = STAMP.exec(text(value));
+  if (!match) return undefined;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const date = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+  if (month < 1 || month > 12 || date < 1 || date > 31 || hour > 23 || minute > 59 || second > 59) return undefined;
+  const check = new Date(0);
+  check.setUTCFullYear(year, month - 1, date);
+  check.setUTCHours(hour, minute, second, 0);
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== date ||
+    check.getUTCHours() !== hour ||
+    check.getUTCMinutes() !== minute ||
+    check.getUTCSeconds() !== second
+  )
+    return undefined;
+  const fraction = match[7] ? Number(match[7].slice(0, 3).padEnd(3, '0')) : 0;
+  let offset = 0;
+  if (match[8] !== 'Z') {
+    const zone = match[8] ?? '';
+    const offH = Number(zone.slice(1, 3));
+    const offM = Number(zone.slice(4, 6));
+    if (offH > 23 || offM > 59) return undefined;
+    offset = (zone[0] === '+' ? 1 : -1) * (offH * 60 + offM) * 60_000;
+  }
+  return check.getTime() + fraction - offset;
+};
+/** An issue's link, accepted only when it parses as an absolute https URL with a host. */
+const httpsUrl = (value: unknown): string | undefined => {
+  try {
+    const url = new URL(text(value));
+    return url.protocol === 'https:' && url.hostname !== '' ? url.href : undefined;
+  } catch {
+    return undefined;
+  }
+};
+/** Expected issues are the ones on the plan's milestone when it started: added must be exactly false. */
+const expectedIssue = (row: Json): boolean => row.added === false;
+const trackTitle = (key: string, titles: Map<string, string>): string =>
+  key ? (titles.get(key) ?? `Unknown track: ${key}`) : '';
 
 /**
  * The newest week's plan and its score: expected issues are those on the plan's milestone when it started, and the
@@ -78,26 +127,51 @@ const percent = (part: number, whole: number): string => (whole ? `${Math.round(
  */
 export function week(found: Json | undefined, titles: Map<string, string>, now: Date): { tile: Tile; html: string } {
   const record = fresh(found, now, PLAN_MAX_MS, "week's plan record", { rows: 'list' });
-  const rows = list(record.value.rows).filter((row) => row.table === 'cycle');
-  // The plan in force is the newest that has started; next week's, made early, waits for its start.
-  const begun = rows.map((row) => time(row.starts)).filter((at) => at > 0 && at <= now.getTime());
-  const starts = begun.length ? Math.max(...begun) : undefined;
-  const plan = rows.filter((row) => time(row.starts) === starts);
-  if (record.problem || starts === undefined || plan.length === 0) {
-    const why = record.problem ?? "No week's plan has started.";
-    return {
-      tile: { label: "Week's plan score", value: '–', note: why, tone: 'unknown' },
-      html: `${heading("This week's plan")}<p class="note">${html(`Not known: ${why}`)}</p>`,
-    };
+  const notKnown = (why: string): { tile: Tile; html: string } => ({
+    tile: { label: "Week's plan score", value: '–', note: why, tone: 'unknown' },
+    html: `${heading("This week's plan")}<p class="note">${html(`Not known: ${why}`)}</p>`,
+  });
+  if (record.problem) return notKnown(record.problem);
+  const timed: { row: Json; starts: number }[] = [];
+  for (const row of list(record.value.rows)) {
+    const starts = stamp(row.starts);
+    if (row.table !== 'cycle' || starts === undefined) {
+      return notKnown("The week's plan record has an incomplete issue row.");
+    }
+    timed.push({ row, starts });
   }
-  const expected = plan.filter((row) => row.added !== true);
-  const added = plan.filter((row) => row.added === true);
+  // The plan in force is the newest that has started; next week's, made early, waits for its start.
+  const begun = timed.map(({ starts }) => starts).filter((at) => at <= now.getTime());
+  const starts = begun.length ? Math.max(...begun) : undefined;
+  if (starts === undefined) return notKnown("No week's plan has started.");
+  const plan = timed.filter(({ starts: at }) => at === starts).map(({ row }) => row);
+  if (
+    plan.some(
+      (row) =>
+        text(row.milestone).trim() === '' ||
+        stamp(row.due) === undefined ||
+        !(row.track === null || typeof row.track === 'string') ||
+        !CYCLE_STATES.has(text(row.state)) ||
+        typeof row.added !== 'boolean',
+    )
+  ) {
+    return notKnown("The week's plan record has an incomplete issue row.");
+  }
+  const seen = new Set<string>();
+  for (const row of plan) {
+    const item = text(row.item).trim();
+    if (!item) continue;
+    if (seen.has(item)) return notKnown("The week's plan record lists an issue more than once.");
+    seen.add(item);
+  }
+  const expected = plan.filter(expectedIssue);
+  const added = plan.filter((row) => !expectedIssue(row));
   const finished = (some: Json[]): number => some.filter((row) => row.state === 'finished').length;
   const dropped = (some: Json[]): number => some.filter((row) => row.state === 'not planned').length;
   const name = text(plan[0]?.milestone);
   // Dates are read and written again, never passed through as given.
-  const dueAt = time(plan[0]?.due);
-  const due = dueAt ? new Date(dueAt).toISOString().slice(0, 10) : '';
+  const dueAt = stamp(plan[0]?.due) ?? 0;
+  const due = dueAt ? day(new Date(dueAt)) : '';
   const ended = dueAt > 0 && dueAt < now.getTime();
   const groups = new Map<string, Json[]>();
   for (const row of plan) {
@@ -106,12 +180,12 @@ export function week(found: Json | undefined, titles: Map<string, string>, now: 
   }
   const trackRows = [...groups.entries()]
     .map(([key, some]) => {
-      const mine = some.filter((row) => row.added !== true);
+      const mine = some.filter(expectedIssue);
       const done = finished(mine);
       return {
         key,
         cells: [
-          key ? (titles.get(key) ?? key) : 'No track: its parent is not a track',
+          key ? trackTitle(key, titles) : 'No track: its parent is not a track',
           String(mine.length),
           String(done),
           percent(done, mine.length),
@@ -123,6 +197,39 @@ export function week(found: Json | undefined, titles: Map<string, string>, now: 
       };
     })
     .sort((a, b) => (a.key ? 0 : 1) - (b.key ? 0 : 1) || a.share - b.share);
+  const openExpected = plan.filter((row) => expectedIssue(row) && row.state === 'open');
+  const leftIssues: { row: Json; title: string; url: string; since: number }[] = [];
+  let leftProblem: string | undefined;
+  for (const row of openExpected) {
+    const title = text(row.title);
+    const url = httpsUrl(row.url);
+    const since = stamp(row.milestoned_at);
+    if (text(row.item).trim() === '' || title.trim() === '' || url === undefined || since === undefined) {
+      leftProblem = 'Some expected issues lack an item, title, link or milestone date.';
+      break;
+    }
+    leftIssues.push({ row, title, url, since });
+  }
+  const leftRows = leftProblem
+    ? []
+    : trackRows.flatMap(({ key }) =>
+        leftIssues
+          .filter(({ row }) => text(row.track) === key)
+          .map((issue) => ({
+            cells: [
+              key ? trackTitle(key, titles) : 'No track',
+              { text: issue.title, href: issue.url },
+              day(new Date(issue.since)),
+            ] as Cell[],
+          })),
+      );
+  const leftHtml = leftProblem
+    ? `<p class="note">${html(`Not known what is left: ${leftProblem}`)}</p>`
+    : `${heading('Left this week')}${table(
+        ['Track', 'Issue', 'On the plan since'],
+        leftRows,
+        'Every expected issue is finished.',
+      )}`;
   const done = finished(expected);
   return {
     tile: {
@@ -134,7 +241,7 @@ export function week(found: Json | undefined, titles: Map<string, string>, now: 
       ['Track', 'Expected', 'Finished', 'Score', 'Not planned', 'Added'],
       trackRows.map(({ cells, tone }) => ({ cells, tone })),
       '',
-    )}`,
+    )}${leftHtml}`,
   };
 }
 
