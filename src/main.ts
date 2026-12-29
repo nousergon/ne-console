@@ -101,13 +101,14 @@ const OWN: Record<string, (records: Records, at: Date, log: Log, query: URLSearc
     // One card's path, opened from the board.
     const item = itemKey(query.get('item'));
     if (item !== undefined) {
+      query.delete('track');
       const paths = await recent(records, 'paths', at, () => moves(records.s3));
       log('path', { read: Object.keys(paths).length > 0 });
       return path(paths, found.ledger, found.shipru, item, at);
     }
     const who = holder(query.get('who'));
     log('work', { sources: Object.values(found).filter((one) => Object.keys(one).length > 0).length, who });
-    return board(found, at, who);
+    return board(found, at, who, query);
   },
   delivery: async (records, at, log) => {
     const [found, { praxis, shipru }] = await Promise.all([
@@ -225,9 +226,7 @@ async function answer(
   // The proxy passes the full path, base included.
   const [full = '/', search = ''] = (request.url ?? '/').split('?', 2);
   const url = full.startsWith(`${base}/`) ? full.slice(base.length) : full === base ? '/' : undefined;
-  // A page's view, such as one holder on Work. Re-encoded, so it is safe to put back in a link or a script.
   const query = new URLSearchParams(search);
-  const view = query.size ? `?${query}` : '';
   if (url === undefined) return void response.writeHead(404).end('No such page');
   if (url === '/') return void response.writeHead(302, { location: `${base}/p/home` }).end();
   if (url === '/healthz') return void response.writeHead(200, { 'content-type': 'text/plain' }).end('ok');
@@ -263,6 +262,8 @@ async function answer(
   const current = MENU.items.find((item) => item.slug === slug);
   let own: string | undefined;
   if (content !== undefined) {
+    // Re-encode the view after the page has dropped any filters it cannot use.
+    const view = query.size ? `?${query}` : '';
     const script = `setInterval(async()=>{try{const a=await fetch(${JSON.stringify(`${base}/own/${slug}${view}`)});if(a.ok)document.getElementById('own').innerHTML=await a.text()}catch{}},${REFRESH_MS})`;
     own = `<section id="own">${content}</section><script>${script}</script>`;
   }
