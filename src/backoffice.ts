@@ -136,7 +136,7 @@ function item(row: Json, current: boolean): string {
       ? fields(row, FIX) + fields(object(row.tier3), CASH)
       : fields(object(row.rule_clear), RULE) + fields(row, { approval_journal: 'Confirming would post' });
   const lines = fields(row, CHECK) + details + fields(row, FOUND);
-  return `<h3>${value(row.headline ?? row.proposal_id ?? 'Waiting item')}</h3>${lines ? `<ul>${lines}</ul>` : ''}${current ? decisions(row) : ''}`;
+  return `<div><h3>${value(row.headline ?? row.proposal_id ?? 'Waiting item')}</h3>${lines ? `<ul>${lines}</ul>` : ''}${current ? decisions(row) : ''}</div>`;
 }
 
 const age = (row: Json): number => num(row.age_trading_days) ?? -1;

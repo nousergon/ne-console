@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { runInNewContext } from 'node:vm';
 import { DECISIONS, page, read, WAITING } from '../src/backoffice.ts';
+import { serve } from '../src/main.ts';
 import type { S3 } from '../src/s3.ts';
 import { text } from '../src/text.ts';
 
@@ -170,6 +172,106 @@ test('an audit preserves every superseded identifier and refuses a partial list'
   }
   assert.match(out, /value="confirm"/);
   assert.doesNotMatch(await render([{ ...audit, supersedes: ['first', null] }]), /<form/);
+});
+
+test('polling keeps an open correction and its focus while refreshing the queue and removing stale forms', async () => {
+  const server = serve(() => {}, '/next', {
+    sources: {},
+    trading: store({ generated_at: new Date().toISOString(), queue: [cash] }),
+  });
+  const html = await new Promise<string>((end) => {
+    server.emit('request', { url: '/next/p/back-office' }, { writeHead: () => ({ end }) });
+  });
+  const original = /<div><h3>[^<]*<\/h3>[\s\S]*?<\/details><\/div>/.exec(html)?.[0];
+  const script = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1];
+  assert.ok(original && script);
+
+  // Model the DOM operations that matter: changing `open` changes serialization,
+  // and disconnecting a focused element blurs it.
+  const focus = {};
+  const fragments = new Map<string, Child[]>();
+  const document = {
+    activeElement: null as object | null,
+    getElementById: () => own,
+    createElement: () => ({
+      content: { children: [] as Child[] },
+      set innerHTML(body: string) {
+        const children = fragments.get(body);
+        assert.ok(children);
+        this.content.children = children;
+      },
+    }),
+  };
+  type Child = {
+    outerHTML: string;
+    contains(node: object | null): boolean;
+    parentNode: object | null;
+    nextElementSibling: Child | null;
+    remove(): void;
+  };
+  const own = {
+    children: [] as Child[],
+    insertBefore(child: Child, before: Child | null) {
+      child.remove();
+      this.children.splice(before ? this.children.indexOf(before) : this.children.length, 0, child);
+    },
+  };
+  function element(outerHTML: string, control?: object): Child {
+    return {
+      outerHTML,
+      contains: (node: object | null) => node === control,
+      get parentNode() {
+        return own.children.includes(this) ? own : null;
+      },
+      get nextElementSibling() {
+        return own.children[own.children.indexOf(this) + 1] ?? null;
+      },
+      remove() {
+        if (!this.parentNode) return;
+        own.children.splice(own.children.indexOf(this), 1);
+        if (this.contains(document.activeElement)) document.activeElement = null;
+      },
+    };
+  }
+  const row = element(original, focus);
+  const other = element('<div><h3>Another proposal</h3></div>');
+  own.children.push(row, other);
+  let poll: () => Promise<void> = async () => assert.fail('No refresh scheduled');
+  let incoming = [element(other.outerHTML), element(original)];
+  let ready = Promise.resolve();
+  runInNewContext(script, {
+    document,
+    setInterval: (tick: typeof poll) => {
+      poll = tick;
+    },
+    fetch: async () => {
+      const body = incoming.map((child) => child.outerHTML).join('');
+      fragments.set(body, incoming);
+      await ready;
+      return new Response(body);
+    },
+  });
+  row.outerHTML = original.replace('<details>', '<details open="">');
+  document.activeElement = focus;
+  await poll();
+  assert.equal(own.children[0], other);
+  assert.equal(own.children[1], row);
+  assert.equal(document.activeElement, focus);
+  assert.match(row.outerHTML, /<details open/);
+
+  // An older poll may finish after a newer one has removed the form.
+  const delayed = Promise.withResolvers<void>();
+  incoming = [element(original)];
+  ready = delayed.promise;
+  const older = poll();
+  const stale = element('<p>Out of date</p>');
+  incoming = [stale];
+  ready = Promise.resolve();
+  await poll();
+  assert.deepEqual(own.children, [stale]);
+  delayed.resolve();
+  await older;
+  assert.deepEqual(own.children, [stale]);
 });
 
 test('an untrusted queue or a missing decision identity cannot authorize a post', async () => {
