@@ -24,44 +24,24 @@ const marked = (words: string, attributes: string): string => {
   return named ? `${words} [${named}]` : words;
 };
 
-function* blocks(page: string) {
-  const body = page.replace(/<(script|style|svg)\b[\s\S]*?<\/\1>/g, '');
-  const block =
-    /<(p|h2|h3|li|summary|pre)\b([^>]*)>([\s\S]*?)<\/\1>|<div class="tile"([^>]*)>([\s\S]*?)(<\/div>|$)|<table>([\s\S]*?)<\/table>/g;
-  for (const found of body.matchAll(block)) {
-    const inner = found[5];
-    if (inner === undefined) {
-      yield { found, tile: undefined };
-    } else {
-      // The tile renderer in blocks.ts escapes each field before putting it in these tags.
-      const [, value, label, note = ''] =
-        /^<b>([^<]*)<\/b><span>([^<]*)<\/span>(?:<small>([^<]*)<\/small>)?$/.exec(inner) ?? [];
-      if (!found[6] || value === undefined || label === undefined) throw new Error('Malformed tile');
-      yield { found, tile: { value: clean(value), label: clean(label), note: clean(note) } };
-    }
-  }
-}
-
-export function tiles(page: string): { label: string; value: string }[] {
-  const out = [];
-  for (const { tile } of blocks(page)) {
-    if (tile) out.push({ value: tile.value, label: tile.label });
-  }
-  return out;
-}
-
 export function text(page: string): string {
   const out: string[] = [];
+  const body = page.replace(/<(script|style|svg)\b[\s\S]*?<\/\1>/g, '');
+  const block =
+    /<(p|h2|h3|li|summary|pre)\b([^>]*)>([\s\S]*?)<\/\1>|<div class="tile"([^>]*)>([\s\S]*?)<\/div>|<table>([\s\S]*?)<\/table>/g;
   let endsWithPre = false;
-  for (const { found, tile } of blocks(page)) {
-    const [, tag, attributes = '', inner = '', tileAttributes, , , rows] = found;
+  for (const found of body.matchAll(block)) {
+    const [, tag, attributes = '', inner = '', tileAttributes, tile, rows] = found;
     endsWithPre = tag === 'pre';
     if (endsWithPre) {
       // Like the browser, drop the one newline supplied by the markup, not whitespace from the record.
       out.push(decode(inner.replace(/^\n/, '')));
-    } else if (tile) {
-      const { value, label, note } = tile;
-      out.push(`- ${label}: ${value}${note ? ` (${note})` : ''} [${colour(tileAttributes ?? '') ?? 'GREY'}]`);
+    } else if (tile !== undefined) {
+      const part = (name: string): string => clean(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(tile)?.[1] ?? '');
+      const note = part('small');
+      out.push(
+        `- ${part('span')}: ${part('b')}${note ? ` (${note})` : ''} [${colour(tileAttributes ?? '') ?? 'GREY'}]`,
+      );
     } else if (rows !== undefined) {
       const lines = [...rows.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/g)].map((row) =>
         [...(row[1] ?? '').matchAll(/<t[hd]\b([^>]*)>([\s\S]*?)<\/t[hd]>/g)].map((one) =>

@@ -25,6 +25,7 @@ test('the menu holds the approved pages and nothing else (Work and Shipru added 
       'Plan',
       'Work',
       'Delivery',
+      'Back office',
       'Costs',
       'Platform',
       'Wiki',
@@ -79,7 +80,7 @@ test('every page listed on /text answers, and every built page is listed, except
   // exported, so read its builders from the source. The moved pages (now, actions) land on Home.
   const source = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
   const own = source.slice(source.indexOf('const OWN'), source.indexOf('\n};', source.indexOf('const OWN')));
-  const builders = [...own.matchAll(/^ {2}([a-z0-9-]+): async/gm)].map((match) => match[1] ?? '');
+  const builders = [...own.matchAll(/^ {2}(['"]?)([a-z0-9-]+)\1: async/gm)].map((match) => match[2] ?? '');
   const moved = new Set(['now', 'actions']);
   assert.deepEqual(builders.filter((slug) => !moved.has(slug)).sort(), MENU.items.map((item) => item.slug).sort());
 });
@@ -95,45 +96,4 @@ test('a page read as text keeps its colours in words and its record text, and ru
   assert.match(out, /- Spend: – \(not read\) \[AMBER, not known\]/);
   assert.match(out, /\| ok \/ fine \[GREEN\] \|/);
   assert.doesNotMatch(out, /x\(\)/);
-});
-
-test('tile notes and colours cannot become part of the JSON value', async () => {
-  const { text, tiles } = await import('../src/text.ts');
-  const page =
-    '<div class="tile"><b>ready (now)</b><span>A &#38; B</span><small>of (3)</small></div>' +
-    '<div class="tile"><b>&#60;5</b><span>Count</span></div>';
-  assert.deepEqual(tiles(page), [
-    { label: 'A & B', value: 'ready (now)' },
-    { label: 'Count', value: '<5' },
-  ]);
-  assert.equal(text(page), '- A & B: ready (now) (of (3)) [GREY]\n- Count: <5 [GREY]\n');
-});
-
-test('the tile route serves uncached page values in order and distinguishes no tiles from no page', async () => {
-  const { server, url } = await started('/next');
-  try {
-    const response = await fetch(`${url}/next/tiles/platform`);
-    assert.equal(response.status, 200);
-    assert.equal(response.headers.get('content-type'), 'application/json');
-    assert.equal(response.headers.get('cache-control'), 'no-store');
-    assert.deepEqual(await response.json(), [
-      { label: 'Units failed', value: '–' },
-      { label: 'Disk used', value: '–' },
-      { label: 'CPU used by services', value: '–' },
-      { label: 'Memory held by services', value: '–' },
-      { label: 'Alert delivery', value: 'not known' },
-    ]);
-    const empty = await fetch(`${url}/next/tiles/wiki`);
-    assert.equal(empty.status, 200);
-    assert.deepEqual(await empty.json(), []);
-    assert.equal((await fetch(`${url}/next/tiles/missing`)).status, 404);
-  } finally {
-    server.close();
-  }
-});
-
-test('a missing tile value or closing tag cannot pass as a successful reading', async () => {
-  const { tiles } = await import('../src/text.ts');
-  assert.throws(() => tiles('<div class="tile"><span>Count</span></div>'), /Malformed tile/);
-  assert.throws(() => tiles('<div class="tile"><b>11</b><span>Count</span>'), /Malformed tile/);
 });

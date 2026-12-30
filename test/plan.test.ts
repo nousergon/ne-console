@@ -195,6 +195,36 @@ test("the week's score counts an issue closed as not planned as expected and lea
   assert.doesNotMatch(html, /Previous plan/);
 });
 
+test('finished issues include added work and sort by close time within a Pacific day', () => {
+  const html = page(
+    {
+      ledger,
+      plan: { generated_utc: at, rows: [{ ...track('plans#1', ''), title: 'First & foremost' }] },
+      week: {
+        generated_utc: at,
+        rows: [
+          cycle(1, { state: 'finished', closed_at: '2026-12-28T17:30:00Z' }),
+          cycle(2, { state: 'not planned', closed_at: at }),
+          cycle(3, {
+            state: 'finished',
+            closed_at: at,
+            added: true,
+            milestoned_at: '2026-12-28T17:00:00Z',
+            track: null,
+          }),
+          cycle(4),
+        ],
+      },
+    },
+    now,
+  );
+  const finished = /<h2>Finished this week<\/h2><table>(.*?)<\/table>/.exec(html)?.[1] ?? '';
+  const rows = [...finished.matchAll(/<tr><td>(.*?)<\/tr>/g)];
+  assert.equal(rows.length, 2);
+  assert.match(rows[0]?.[1] ?? '', /issues\/3"[^>]*>a#3<\/a><\/td><td>No track<\/td><td>2026-12-28<\/td><td>yes<\/td>/);
+  assert.match(rows[1]?.[1] ?? '', /a#1<\/a><\/td><td>First &#38; foremost<\/td><td>2026-12-28<\/td><td>no<\/td>/);
+});
+
 test("the added table matches the current plan's count and never presents an incomplete list as known", () => {
   const render = (...rows: Json[]) =>
     page(
@@ -456,10 +486,11 @@ test('an incomplete week is never scored or listed, and a complete week lists on
     /<h2>Left this week<\/h2><p>Every expected issue is finished\.<\/p>/,
   );
 
+  assert.match(show([cycle(1, null)]), /<h2>Finished this week<\/h2><p>Nothing is finished yet\.<\/p>/);
   const notKnown = (html: string) => {
     assert.notEqual(tone(html), GOOD);
     assert.match(html, /Not known: The (?:week&#39;s )?plan record/);
-    assert.doesNotMatch(html, /Left this week|expected finished|&#60;Issue/);
+    assert.doesNotMatch(html, /Left this week|Finished this week|expected finished|&#60;Issue/);
   };
   for (const fields of [{ title: undefined }, { title: '   ' }, { url: undefined }, { track: undefined }]) {
     notKnown(show([...latest, { ...cycle(8, first.track), ...fields }]));

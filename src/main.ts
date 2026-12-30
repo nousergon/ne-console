@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { fileURLToPath } from 'node:url';
+import { page as backOffice, read as waitingReviews } from './backoffice.ts';
 import { read as changeFile, block as changeLog } from './changes.ts';
 import { page as costs, read as ledger } from './costs.ts';
 import { page as crucible, read as trading } from './crucible.ts';
@@ -21,8 +22,8 @@ import { components } from './products.ts';
 import { json, record } from './record.ts';
 import { page as router, read as routes } from './router.ts';
 import { bucket, type S3 } from './s3.ts';
-import { page as shipru } from './shipru.ts';
-import { text, tiles } from './text.ts';
+import { SHARE, shareDays, page as shipru } from './shipru.ts';
+import { text } from './text.ts';
 import { meters } from './usage.ts';
 import { read as snapshot, page as wiki } from './wiki.ts';
 import { page as board, holder, read as inFlight, slice } from './work.ts';
@@ -148,13 +149,15 @@ const OWN: Record<string, (records: Records, at: Date, log: Log, query: URLSearc
     return media(found, at);
   },
   shipru: async (records, at, log) => {
-    const [found, parts, flight] = await Promise.all([
+    const [found, parts, flight, ledgerShare] = await Promise.all([
       recent(records, 'shipru', at, () => json(records.s3, records.sources.shipru)),
       recent(records, 'components', at, () => record(records.s3, records.components, 'table of components')),
       recent(records, 'work', at, () => inFlight(records.s3, records.sources.shipru)),
+      recent(records, 'share', at, () => json(records.s3, SHARE)),
     ]);
-    log('shipru', { read: Object.keys(found).length > 0 });
-    return shipru(found, slice(flight, 'Shipru', at), components(parts, ['Shipru'], at), at);
+    const share = shareDays(ledgerShare, at);
+    log('shipru', { read: Object.keys(found).length > 0, share: !share.problem });
+    return shipru(found, slice(flight, 'Shipru', at), components(parts, ['Shipru'], at), at, share);
   },
   platform: async (records, at, log) => {
     const [found, parts] = await Promise.all([
@@ -166,6 +169,12 @@ const OWN: Record<string, (records: Records, at: Date, log: Log, query: URLSearc
       failed: found.units.filter((row) => row.active_state === 'failed').length,
     });
     return platform(found, components(parts, ['Platform'], at), at, `<h2>Console changes</h2>${changeLog(LOG)}`);
+  },
+  'back-office': async (records, at, log, query) => {
+    for (const key of [...query.keys()]) query.delete(key);
+    const found = await recent(records, 'back-office', at, () => waitingReviews(records.trading));
+    log('back-office', { read: !('problem' in found) });
+    return backOffice(found, at);
   },
   costs: async (records, at, log) => {
     const found = await recent(records, 'costs', at, () => ledger(records.s3));
@@ -213,23 +222,15 @@ async function answer(
     return void response
       .writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
       .end(`${MENU.items.map((item) => item.slug).join('\n')}\n`);
-  const [, format, name] = /^\/(text|tiles)\/([a-z0-9-]+)$/.exec(url) ?? [];
-  if (name !== undefined) {
-    const build = Object.hasOwn(OWN, name) ? OWN[name] : undefined;
+  const plain = /^\/text\/([a-z0-9-]+)$/.exec(url)?.[1];
+  if (plain !== undefined) {
+    const build = Object.hasOwn(OWN, plain) ? OWN[plain] : undefined;
     if (build === undefined) return void response.writeHead(404).end('No such page');
+    const title = MENU.items.find((item) => item.slug === plain)?.title ?? plain;
     const at = new Date();
-    const page = await build(records, at, log, query);
-    if (format === 'tiles') {
-      const body = JSON.stringify(tiles(page));
-      return void response
-        .writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
-        .end(body);
-    }
-    const title = MENU.items.find((item) => item.slug === name)?.title ?? name;
-    const body = `# ${title}\nRead ${at.toISOString()}\n\n${text(page)}`;
     return void response
       .writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
-      .end(body);
+      .end(`# ${title}\nRead ${at.toISOString()}\n\n${text(await build(records, at, log, query))}`);
   }
   const slug = /^\/p\/([a-z0-9-]+)$/.exec(url)?.[1];
   if (slug === undefined) return void response.writeHead(404).end('No such page');
