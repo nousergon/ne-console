@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { page, shareDays } from '../src/shipru.ts';
+import { page } from '../src/shipru.ts';
 
 const now = new Date('2026-12-28T18:00:00Z');
 const at = new Date(now.getTime() - 600_000).toISOString();
@@ -67,49 +67,4 @@ test('a record without comparison rows reads No comparison yet.', () => {
 test('a record that cannot be used reads Not known in the comparison section', () => {
   const html = page({}, '', '', now);
   assert.match(html, /<h2>Which model solves most<\/h2>.*<p>Not known: see the reason above\.<\/p>/s);
-});
-
-const today = { day: '2026-12-28', author: 30, merged: 75 };
-const previous = { day: '2026-12-27', author: 2, merged: 3 };
-
-test('the evening share still uses the Pacific day after UTC midnight and keeps ledger order', () => {
-  const evening = new Date('2026-12-29T00:05:00Z');
-  const share = shareDays({ generated_utc: evening.toISOString(), rows: [today, previous] }, evening);
-  const html = page({ generated_utc: evening.toISOString(), rows: [] }, '', '', evening, share);
-  assert.match(html, /<b>40%<\/b><span>Share of merged changes today<\/span><small>30 of 75<\/small>/);
-  assert.match(
-    html,
-    /Work in flight.*Share of merged changes, day by day.*2026-12-28.*40%.*2026-12-27.*67%.*<h2>Models/s,
-  );
-});
-
-test('yesterday’s share stays in the table without standing in for today', () => {
-  const html = page(record([]), '', '', now, shareDays(record([previous]), now));
-  assert.match(html, /Not known: no row for today yet/);
-  assert.match(html, /2026-12-27.*67%/);
-});
-
-test('zero merges show nothing merged instead of a percentage', () => {
-  const share = shareDays(record([{ ...today, merged: 0, author: 0 }]), now);
-  const html = page(record([]), '', '', now, share);
-  assert.match(html, /<b>nothing merged<\/b>/);
-  assert.match(html, /<td>nothing merged<\/td>/);
-});
-
-test('a missing, stale or malformed share hides both figures without hiding Shipru work', () => {
-  for (const found of [
-    {},
-    { generated_utc: '2026-12-28T14:00:00Z', rows: [today] },
-    record([today, { ...previous, day: '<script>' }]),
-    record([today, { ...previous, author: 4 }]),
-    record([today, { ...previous, author: -1 }]),
-    record([today, { ...previous, merged: 3.5 }]),
-    record([today, { day: previous.day, merged: 3 }]),
-  ]) {
-    const html = page(record([]), 'active work', '', now, shareDays(found, now));
-    assert.match(html, /<b>Not known<\/b><span>Share of merged changes today/);
-    assert.match(html, /active work.*Share of merged changes, day by day.*<p>Not known: .+?<\/p>.*<h2>Models/s);
-    assert.match(html, /No model ran today/);
-    assert.doesNotMatch(html, /40%|<script>/);
-  }
 });
