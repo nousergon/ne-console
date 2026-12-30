@@ -323,3 +323,31 @@ test('a reconciliation key that is not a real calendar date is skipped and count
   assert.match(html, /Skipped 1 key that is not a real calendar date\./);
   assert.doesNotMatch(html, /INVALID/);
 });
+
+test('returns by window keep every benchmark in label order and show dashes for missing cells', async () => {
+  const html = await render({
+    [KEYS.perf]: JSON.stringify({
+      generated_at: now,
+      benchmark_labels: { vs_spy: 'S&P 500 (SPY)', vs_iwm: 'Russell 2000 (IWM)', vs_new: '<script>' },
+      windows: [
+        { cells: { absolute: { return_pct: 5 }, vs_iwm: { benchmark_pct: 7.5 }, vs_spy: { benchmark_pct: 3 } } },
+        { cells: { absolute: { return_pct: 4 }, vs_spy: { benchmark_pct: 3 }, vs_new: { benchmark_pct: 0 } } },
+      ],
+    }),
+  });
+  assert.match(
+    html,
+    /S&#38;P 500 \(SPY\)<\/th><th>Ahead by<\/th><th>Russell 2000 \(IWM\)<\/th><th>Ahead by<\/th><th>&#60;script&#62;<\/th><th>Ahead by<\/th><th>Status/,
+  );
+  assert.ok(html.includes('<td>+5.0%</td><td>+3.0%</td><td>+2.0 pts</td><td>+7.5%</td><td>-2.5 pts</td>'));
+  assert.ok(
+    html.includes('<td>+4.0%</td><td>+3.0%</td><td>+1.0 pts</td><td>–</td><td>–</td><td>0.0%</td><td>+4.0 pts</td>'),
+  );
+});
+
+test('returns by window are not known without benchmark_labels', async () => {
+  const html = await render({
+    [KEYS.perf]: JSON.stringify({ generated_at: now, windows: [{ cells: { absolute: { return_pct: 5 } } }] }),
+  });
+  assert.match(html, /Returns by window<\/h2><p>Not known: benchmark labels/);
+});

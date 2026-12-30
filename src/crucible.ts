@@ -6,7 +6,7 @@
 import { heading, pct, plain, type Tile, type Tone, table, top, usd, worst } from './blocks.ts';
 import { line } from './chart.ts';
 import { html } from './page.ts';
-import { instant, type Json, num, object, stale, text } from './record.ts';
+import { instant, type Json, list, num, object, stale, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 /** Where the records are, relative to their buckets. Layouts, not deployment facts. */
@@ -461,25 +461,36 @@ export function page(found: Read, components: string, now: Date, nameLimitPct?: 
     ),
     line('Below the running peak (%)', [{ name: 'Crucible', points: series(perf?.underwater_pct) }], '%'),
   ].join('');
-  const windows = (Array.isArray(perf?.windows) ? (perf.windows as unknown[]) : []).map(object);
+  const benchmarks = Object.entries(labels);
+  const known = !Array.isArray(labels) && benchmarks.length > 0 && benchmarks.every(([, label]) => text(label).trim());
+  const windows = known ? list(perf?.windows) : [];
   const returns = table(
-    ['Window', 'From', 'Crucible', 'S&P 500', 'Ahead by', 'Nasdaq 100', 'Status'],
+    ['Window', 'From', 'Crucible', ...benchmarks.flatMap(([, label]) => [text(label), 'Ahead by']), 'Status'],
     windows.map((one) => {
       const cells = object(one.cells);
-      const status = text(object(cells.absolute).status);
+      const absolute = object(cells.absolute);
+      const value = num(absolute.return_pct);
       return {
         cells: [
           text(one.label),
           text(one.base_date),
-          pct(num(object(cells.absolute).return_pct), true),
-          pct(num(object(cells.vs_spy).benchmark_pct), true),
-          pct(num(object(cells.vs_spy).excess_pct), true),
-          pct(num(object(cells.vs_qqq).benchmark_pct), true),
-          status.replace(/_/g, ' '),
+          pct(value, true),
+          ...benchmarks.flatMap(([key]) => {
+            const benchmark = num(object(cells[key]).benchmark_pct);
+            const ahead = value !== undefined && benchmark !== undefined ? value - benchmark : undefined;
+            return [pct(benchmark, true), points(ahead)];
+          }),
+          text(absolute.status).replace(/_/g, ' '),
         ],
       };
     }),
-    perf ? 'No windows in the performance record.' : 'Not known: the performance record is missing or old.',
+    !perf
+      ? 'Not known: the performance record is missing or old.'
+      : !known
+        ? 'Not known: benchmark labels are missing or invalid.'
+        : Array.isArray(perf.windows)
+          ? 'No windows in the performance record.'
+          : 'Not known: performance windows are missing or invalid.',
   );
   const holdings = table(
     ['Name', 'Sector', 'Target weight', 'Change', 'Action'],
