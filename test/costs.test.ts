@@ -1,56 +1,93 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { COSTS, HEALTH, page, read } from '../src/costs.ts';
+import { COSTS, MONTHLY, page, read } from '../src/costs.ts';
+import type { S3 } from '../src/s3.ts';
 import { text } from '../src/text.ts';
 
-const now = new Date('2026-12-24T18:00:00Z');
-const generated_utc = '2026-12-24T17:00:00Z';
-const pass = { generated_utc, reconciliation: 'pass', aws_ledger_usd: 200, aws_reference_usd: 200, aws_gap_usd: 0 };
-
-async function view(record?: string, ledgerAvailable = true) {
-  const found = await read({
-    list: async () => [],
-    get: async (key) => {
-      if (key === COSTS && ledgerAvailable) return JSON.stringify({ generated_utc, rows: [{ line_id: 'total' }] });
-      if (key === HEALTH && record !== undefined) return record;
-      throw new Error('missing object');
+const now = new Date('2026-12-01T12:00:00Z');
+function store(files: Record<string, unknown>, reads: string[] = []): S3 {
+  return {
+    async list(prefix) {
+      return prefix === MONTHLY ? Object.keys(files).map((name) => ({ key: prefix + name, modified: now })) : [];
     },
-  });
-  return text(page(found, now)).split('\n');
+    async get(key) {
+      if (key === COSTS) return JSON.stringify({ generated_at: now, rows: [{ line_id: 'total', mtd_usd: 7 }] });
+      if (key.startsWith(MONTHLY)) {
+        const name = key.slice(MONTHLY.length);
+        reads.push(name);
+        const body = files[name];
+        if (body !== undefined) return typeof body === 'string' ? body : JSON.stringify(body);
+      }
+      throw new Error('S3 answered 404');
+    },
+  };
 }
 
-async function tile(record?: string) {
-  return (await view(record)).find((line) => line.startsWith('- Matches the AWS bill:'));
-}
-
-test('a failed reconciliation shows no in red and rounds the gap to whole dollars', async () => {
-  const totals = `ledger $${pass.aws_ledger_usd}, AWS $${pass.aws_reference_usd}`;
-  const gap = 12;
-  assert.equal(
-    await tile(JSON.stringify(pass)),
-    `- Matches the AWS bill: yes (${totals}, gap $${pass.aws_gap_usd}) [GREEN]`,
+test('closed months show the newest first and only the three largest lines, with service names escaped', async () => {
+  const found = await read(
+    store({
+      '2026-10.json': {
+        billing_period: '2026-10',
+        total: 200,
+        by_service: { CloudWatch: 5, Tax: 13.6, EC2: 90, S3: 20 },
+      },
+      '2026-11.json': { total: 80, by_service: { '<script>': 10 } },
+    }),
   );
-  assert.equal(
-    await tile(JSON.stringify({ ...pass, reconciliation: 'fail', aws_gap_usd: gap + 0.25 })),
-    `- Matches the AWS bill: no (${totals}, gap $${gap}) [RED]`,
+  const out = page(found, now);
+  assert.match(out, /&#60;script&#62; \$10/);
+  assert.match(
+    text(out),
+    /\| 2026-11 \| \$80 \| <script> \$10 \|\n\| 2026-10 \| \$200 \| EC2 \$90, S3 \$20, Tax \$14 \|/,
   );
 });
 
-test('a missing, unreadable, incomplete or stale AWS bill check never shows yes', async () => {
-  const cases = [
-    [undefined, 'could not be read'],
-    ['not JSON', 'could not be read'],
-    [JSON.stringify({ ...pass, aws_gap_usd: undefined }), 'lacks aws_gap_usd'],
-    [JSON.stringify({ ...pass, reconciliation: 'other' }), 'has no valid reconciliation'],
-    [JSON.stringify({ ...pass, generated_utc: undefined, ran_at: generated_utc }), 'has no valid generated_utc'],
-    [JSON.stringify({ ...pass, generated_utc: '2026-12-23T12:00:00Z', ran_at: generated_utc }), 'is out of date'],
-  ] as const;
-  for (const [record, reason] of cases)
-    assert.equal(await tile(record), `- Matches the AWS bill: unknown (The AWS bill check ${reason}.) [GREY]`);
+test('unreadable closed months keep their reasons and cannot contribute figures', async () => {
+  const found = await read(
+    store({
+      '2026-09.json': 'broken JSON',
+      '2026-08.json': { total: '80', by_service: { Tax: 50 } },
+      '2026-07.json': undefined,
+    }),
+  );
+  const out = text(page(found, now));
+  assert.match(out, /Spent this month: \$7 /);
+  assert.match(out, /2026-09 \| Not known: the record could not be read/);
+  assert.match(out, /2026-08 \| Not known: the record has no numeric total/);
+  assert.match(out, /2026-07 \| Not known: the record could not be read/);
+  assert.match(out, /## Closed months\nNot known: no closed month can be read/);
+  assert.doesNotMatch(out, /404|broken JSON|\$(0|50|80)\b/);
 });
 
-test('an unreadable ledger table does not hide the unknown AWS bill match from the verdict', async () => {
-  const [verdict, bill] = await view(undefined, false);
-  assert.match(verdict ?? '', /Not known: matches the aws bill\./);
-  assert.equal(bill, '- Matches the AWS bill: unknown (The AWS bill check could not be read.) [GREY]');
+test('unrelated keys and invalid months cannot displace the newest 24 closed months', async () => {
+  const reads: string[] = [];
+  const files: Record<string, unknown> = {
+    'notes.json': {},
+    '2026-13.json': {},
+    '2026-00.json': {},
+    '2023-12.json': {},
+  };
+  for (const year of [2024, 2025]) {
+    for (let month = 1; month <= 12; month++)
+      files[`${year}-${String(month).padStart(2, '0')}.json`] = { total: month };
+  }
+  await read(store(files, reads));
+  assert.equal(reads.length, 24);
+  assert.equal(reads[0], '2025-12.json');
+  assert.equal(reads.at(-1), '2024-01.json');
+});
+
+test('an empty or failed listing leaves closed months unknown without hiding current spend', async () => {
+  const s3 = store({});
+  for (const list of [
+    s3.list,
+    async () => {
+      throw new Error('S3 answered 403');
+    },
+  ]) {
+    const out = text(page(await read({ ...s3, list }), now));
+    assert.match(out, /Spent this month: \$7 /);
+    assert.match(out, /## Closed months\nNot known: no closed month can be read/);
+    assert.doesNotMatch(out, /403/);
+  }
 });

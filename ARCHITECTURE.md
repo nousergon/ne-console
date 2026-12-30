@@ -29,7 +29,7 @@ One row per module. A new module adds its row.
 | `src/path.ts`             | One item's path from its Work card: its ledger moves and Shipru runs, from the ledger's paths and Shipru's record                   |
 | `src/delivery.ts`         | Delivery: open plan items, items landed and lines of code                                                                           |
 | `src/backoffice.ts`       | Back office: read-only waiting breaks, audits and other proposals from the trader's queue                                           |
-| `src/costs.ts`            | Costs: month against budget, lines over, subscription weeks used and paid CI minutes                                                |
+| `src/costs.ts`            | Costs: month against budget, lines over, closed months and their largest lines, subscription weeks used and paid CI minutes         |
 | `src/platform.ts`         | Platform: failed units, disk, CPU and memory by service, alert delivery and the box's checks                                        |
 | `src/changes.ts`          | The console's change log on Platform: the newest merges, written from git history by `npm run build`                                |
 | `src/faults.ts`           | Open faults by treatment and age, from the alert catalog load and its verdict; shown on Platform                                    |
