@@ -142,3 +142,39 @@ test('an incomplete fill marks its row red while a complete fill marks it green 
   assert.match(view, /\| 2026-12-23 \[GREEN\] \| DONE \|/);
   assert.match(view, /\| 2026-12-23 \[RED\] \| PART \|/);
 });
+
+test('returns follow the benchmark labels in order and show two dashes for a missing benchmark', async () => {
+  const html = await render({
+    [KEYS.perf]: JSON.stringify({
+      generated_at: now,
+      benchmark_labels: { vs_spy: 'S&P 500 (SPY)', vs_iwm: 'Russell 2000 (IWM)', vs_new: '<script>' },
+      windows: [
+        { cells: { absolute: { return_pct: 5 }, vs_spy: { benchmark_pct: 3 }, vs_iwm: { benchmark_pct: 7.5 } } },
+        { cells: { absolute: { return_pct: 0 }, vs_new: { benchmark_pct: 1 } } },
+      ],
+    }),
+  });
+  assert.ok(
+    html.includes(
+      '<th>S&#38;P 500 (SPY)</th><th>Ahead by</th><th>Russell 2000 (IWM)</th><th>Ahead by</th><th>&#60;script&#62;</th><th>Ahead by</th><th>Status</th>',
+    ),
+  );
+  assert.ok(
+    html.includes('<td>+5.0%</td><td>+3.0%</td><td>+2.0 pts</td><td>+7.5%</td><td>-2.5 pts</td><td>–</td><td>–</td>'),
+  );
+  assert.ok(html.includes('<td>0.0%</td><td>–</td><td>–</td><td>–</td><td>–</td><td>+1.0%</td><td>-1.0 pts</td>'));
+});
+
+test('returns by window are not known without benchmark_labels', async () => {
+  const html = await render({
+    [KEYS.perf]: JSON.stringify({ generated_at: now, windows: [{ cells: { absolute: { return_pct: 5 } } }] }),
+  });
+  assert.match(html, /<h2>Returns by window<\/h2><p>Not known/);
+});
+
+test('missing windows do not read as an empty list of returns', async () => {
+  const html = await render({
+    [KEYS.perf]: JSON.stringify({ generated_at: now, benchmark_labels: { vs_new: 'New benchmark' } }),
+  });
+  assert.match(html, /<h2>Returns by window<\/h2><p>Not known/);
+});
