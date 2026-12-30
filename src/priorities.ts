@@ -73,7 +73,10 @@ function line(said: string): string {
   return out.join('');
 }
 
-function block(one: Track, entries: Entry[] | undefined): string {
+/** A focus track's week: its issues on the plan in force, or why they are not known. A waiting track has none. */
+type Week = { entries: Entry[] } | { unknown: string } | undefined;
+
+function block(one: Track, week: Week): string {
   const name = one.url.startsWith('https://')
     ? `<a href="${html(one.url)}" target="_blank" rel="noopener">${html(one.title)}</a>`
     : html(one.title);
@@ -90,7 +93,10 @@ function block(one: Track, entries: Entry[] | undefined): string {
     if (done) bullets += `<p class="note">${html(`${done} done or dropped.`)}</p>`;
   }
   let work = '';
-  if (entries !== undefined) {
+  if (week !== undefined && 'unknown' in week) {
+    work = `<p class="note">${html(`Not known: this week's issues, because ${week.unknown}`)}</p>`;
+  } else if (week !== undefined) {
+    const { entries } = week;
     const expected = entries.filter((row) => !row.added);
     const finished = expected.filter((row) => row.state === 'finished').length;
     const score = expected.length ? `${Math.round((100 * finished) / expected.length)}%` : '–';
@@ -103,12 +109,15 @@ function block(one: Track, entries: Entry[] | undefined): string {
       'No issue on this week\u2019s plan for this track yet.',
     )}`;
   }
-  return `<h3>${name}</h3>${goal}${bullets}${work}`;
+  const unsure = one.focus === undefined ? '<p class="note">Not known: whether this track is in focus.</p>' : '';
+  return `<h3>${name}</h3>${unsure}${goal}${bullets}${work}`;
 }
 
 export function page(found: Read, now: Date): string {
   if (found.problem) return top(found.problem, 'unknown', []);
   const plan = fresh(found.plan, now, PLAN_MAX_MS, 'plan record', { rows: 'list' });
+  // Without a current track record nothing below can be said: no count, no list, only the reason.
+  if (plan.problem) return top('The priorities are not known.', 'unknown', [], { problems: [plan.problem] });
   const all = list(plan.value.rows)
     .filter((row) => row.table === 'track' && text(row.state) === 'open')
     .map(track)
@@ -121,44 +130,40 @@ export function page(found: Read, now: Date): string {
   const waiting = all.filter((one) => one.focus !== true);
   const noGoal = all.filter((one) => !one.goal).length;
   const offTrack = inForce ? inForce.entries.filter((row) => !focus.some((one) => one.key === row.track)).length : 0;
+  const weekUnknown = week.problem ?? (inForce ? undefined : "no week's plan has started");
+  const weekOf = (one: Track): Week =>
+    weekUnknown !== undefined ? { unknown: weekUnknown.replace(/\.$/, '') } : { entries: byTrack?.get(one.key) ?? [] };
 
   const tiles: Tile[] = [
     {
       label: 'Focus tracks this week',
-      value: plan.problem || !focusKnown ? '–' : String(focus.length),
+      value: !focusKnown ? '–' : String(focus.length),
       note: `target ${FOCUS.least} to ${FOCUS.most}`,
-      tone:
-        plan.problem || !focusKnown
-          ? 'unknown'
-          : focus.length < FOCUS.least || focus.length > FOCUS.most
-            ? 'bad'
-            : 'good',
+      tone: !focusKnown ? 'unknown' : focus.length < FOCUS.least || focus.length > FOCUS.most ? 'bad' : 'good',
     },
     {
       label: 'Open tracks without a goal',
-      value: plan.problem ? '–' : String(noGoal),
+      value: String(noGoal),
       note: `of ${all.length} open tracks`,
-      tone: plan.problem ? 'unknown' : noGoal ? 'bad' : 'good',
+      tone: noGoal ? 'bad' : 'good',
     },
     {
       label: "Week's issues outside the focus tracks",
-      value: plan.problem || week.problem || !inForce ? '–' : String(offTrack),
+      value: weekUnknown !== undefined || !focusKnown ? '–' : String(offTrack),
       note: inForce
-        ? `of ${inForce.entries.length} on ${inForce.name}`
-        : (week.problem ?? "no week's plan has started"),
-      tone: plan.problem || week.problem || !inForce ? 'unknown' : offTrack ? 'bad' : 'good',
+        ? `of ${inForce.entries.length} on ${inForce.name}${focusKnown ? '' : '; which tracks are in focus is not known'}`
+        : (weekUnknown ?? ''),
+      tone: weekUnknown !== undefined || !focusKnown ? 'unknown' : offTrack ? 'bad' : 'good',
     },
   ];
-  const tone: Tone = plan.problem ? 'unknown' : 'good';
-  const said = plan.problem
-    ? 'The priorities are not known.'
-    : `${all.length} open track${all.length === 1 ? '' : 's'}; ${focusKnown ? `${focus.length} in focus this week` : 'which are in focus is not known'}.`;
+  const tone: Tone = 'good';
+  const said = `${all.length} open track${all.length === 1 ? '' : 's'}; ${focusKnown ? `${focus.length} in focus this week` : 'which are in focus is not known'}.`;
   return [
-    top(said, tone, tiles, { problems: [plan.problem, week.problem] }),
+    top(said, tone, tiles, { problems: [week.problem] }),
     '<p class="note">Each track is one goal. The week focuses on 3 to 5 tracks, and only their work gets issues; the other tracks wait, their priorities written in the track itself. Red means a week without 3 to 5 focus tracks, a track without a goal, or an issue on the week\u2019s plan outside its focus tracks.</p>',
     heading('This week\u2019s focus'),
     focus.length
-      ? focus.map((one) => block(one, byTrack?.get(one.key) ?? [])).join('')
+      ? focus.map((one) => block(one, weekOf(one))).join('')
       : `<p>${html(focusKnown ? 'No track is marked as this week\u2019s focus.' : 'Not known: the record does not say which tracks are in focus.')}</p>`,
     heading('Waiting tracks'),
     waiting.length ? waiting.map((one) => block(one, undefined)).join('') : '<p>No other open track.</p>',

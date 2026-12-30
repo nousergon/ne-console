@@ -95,3 +95,19 @@ test('a track without goal, priorities or focus field reads as not known or miss
   assert.match(out, /- Open tracks without a goal: 1 \(of 1 open tracks\) \[RED\]/);
   assert.match(text(page({ plan: {}, week: {} }, now)), /The priorities are not known/);
 });
+
+test('an unread week or track record, or an unknown focus, is never shown as an empty week or a counted list', () => {
+  const tracks = [track('plans#1', 1, { focus: true }), track('plans#2', 2, { focus: undefined })];
+  const stale = text(page({ plan: { generated_utc: at, rows: tracks }, week: {} }, now));
+  assert.match(stale, /Not known: this week's issues, because/);
+  assert.doesNotMatch(stale, /expected issues finished/);
+  const unsure = view(tracks, [cycle(1, 'plans#2')]);
+  assert.match(
+    unsure,
+    /- Week's issues outside the focus tracks: – \(of 1 on 7-day plan 2026-12-28; which tracks are in focus is not known\) \[AMBER, not known\]/,
+  );
+  assert.match(unsure, /Not known: whether this track is in focus/);
+  const old = text(page({ plan: { generated_utc: '2026-12-29T00:00:00Z', rows: tracks }, week: {} }, now));
+  assert.match(old, /The priorities are not known/);
+  assert.doesNotMatch(old, /open tracks|Waiting tracks|Track plans/);
+});
