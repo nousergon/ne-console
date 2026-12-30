@@ -5,7 +5,7 @@
  */
 import { type Cell, heading, table, utcMinute, verdict } from './blocks.ts';
 import { html } from './page.ts';
-import { fresh, type Json, json, list, num, text } from './record.ts';
+import { fresh, itemReview, type Json, json, list, num, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 /** Every move of each plan item and each recently moved one, written by the hourly issue ledger. */
@@ -60,10 +60,28 @@ export function page(paths: Json, ledger: Json, shipru: Json, key: string, now: 
       ? `${key}: ${counted.join(', ')}.`
       : `Nothing on the ledger or in Shipru's record names ${key}.`;
   const field = (value: unknown): string => text(value) || (plan.problem ? 'not known' : '–');
+  const state = field(item?.state);
+  const review = itemReview(item);
+  let current: Cell = state;
+  if (review === null) current = `${state}, review status not known`;
+  if (review) {
+    const label = `${state}, in review since ${utcMinute(review.since)}`;
+    const link = URL.parse(review.url);
+    current =
+      link?.protocol === 'https:' &&
+      link.origin === 'https://github.com' &&
+      !link.username &&
+      !link.password &&
+      !/[<>]/.test(review.url)
+        ? { text: label, href: link.href }
+        : link?.password
+          ? label
+          : `${label} (${review.url})`;
+  }
   return [
     verdict(known.length ? `${said} Not known in full: ${known.join('; ')}` : said, known.length ? 'unknown' : 'plain'),
     `<p class="note"><a href="?">Back to the board</a> · ${html(`The ledger's moves come from the issue's own history on GitHub; Shipru's runs come from its record. Times are UTC.`)}</p>`,
-    `${heading('Issue')}${table(['Issue', 'Track', 'Now'], [{ cells: [name, field(item?.track), field(item?.state)] }], '')}`,
+    `${heading('Issue')}${table(['Issue', 'Track', 'Now'], [{ cells: [name, field(item?.track), current] }], '')}`,
     `${heading('On the ledger')}${table(
       ['When', 'From', 'To', 'Who', 'Waits for', 'Evidence'],
       mine.map((row) => ({

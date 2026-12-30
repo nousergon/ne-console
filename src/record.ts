@@ -184,6 +184,16 @@ export function head(found: Record_, now: Date, what: string): string {
     : `<p class="as-of">Checked ${html(clock(found.ranAt))}, read ${html(clock(now))}</p>`;
 }
 
+/** A plan item's open review. Undefined means no review (including older rows); null means unknown. */
+export function itemReview(row: Json | undefined): { since: number; url: string } | null | undefined {
+  const { review_since, review_url } = row ?? {};
+  if ((review_since === undefined && review_url === undefined) || (review_since === null && review_url === null))
+    return undefined;
+  const since = instant(review_since);
+  const url = text(review_url);
+  return since === undefined || !url.trim() ? null : { since, url };
+}
+
 /**
  * A plan item as it stands once GitHub's blockers are read: the issue ledger lists each item's `blocked_by` with each
  * blocker's live state. An open blocker makes an item that is not being worked on wait for it; when every blocker has
