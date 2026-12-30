@@ -27,18 +27,17 @@ const marked = (words: string, attributes: string): string => {
 function* blocks(page: string) {
   const body = page.replace(/<(script|style|svg)\b[\s\S]*?<\/\1>/g, '');
   const block =
-    /<(p|h2|h3|li|summary|pre)\b([^>]*)>([\s\S]*?)<\/\1>|<div class="tile"([^>]*)>([\s\S]*?)<\/div>|<table>([\s\S]*?)<\/table>/g;
+    /<(p|h2|h3|li|summary|pre)\b([^>]*)>([\s\S]*?)<\/\1>|<div class="tile"([^>]*)>([\s\S]*?)(<\/div>|$)|<table>([\s\S]*?)<\/table>/g;
   for (const found of body.matchAll(block)) {
-    const tile = found[5];
-    if (tile === undefined) {
+    const inner = found[5];
+    if (inner === undefined) {
       yield { found, tile: undefined };
     } else {
-      const part = (name: string): string => {
-        const inner = new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(tile)?.[1];
-        if (inner === undefined && name !== 'small') throw new Error('Missing tile field');
-        return clean(inner ?? '');
-      };
-      yield { found, tile: { label: part('span'), value: part('b'), note: part('small') } };
+      // The tile renderer in blocks.ts escapes each field before putting it in these tags.
+      const [, value, label, note = ''] =
+        /^<b>([^<]*)<\/b><span>([^<]*)<\/span>(?:<small>([^<]*)<\/small>)?$/.exec(inner) ?? [];
+      if (!found[6] || value === undefined || label === undefined) throw new Error('Malformed tile');
+      yield { found, tile: { value: clean(value), label: clean(label), note: clean(note) } };
     }
   }
 }
@@ -46,7 +45,7 @@ function* blocks(page: string) {
 export function tiles(page: string): { label: string; value: string }[] {
   const out = [];
   for (const { tile } of blocks(page)) {
-    if (tile) out.push({ label: tile.label, value: tile.value });
+    if (tile) out.push({ value: tile.value, label: tile.label });
   }
   return out;
 }
@@ -55,13 +54,13 @@ export function text(page: string): string {
   const out: string[] = [];
   let endsWithPre = false;
   for (const { found, tile } of blocks(page)) {
-    const [, tag, attributes = '', inner = '', tileAttributes, , rows] = found;
+    const [, tag, attributes = '', inner = '', tileAttributes, , , rows] = found;
     endsWithPre = tag === 'pre';
     if (endsWithPre) {
       // Like the browser, drop the one newline supplied by the markup, not whitespace from the record.
       out.push(decode(inner.replace(/^\n/, '')));
     } else if (tile) {
-      const { label, value, note } = tile;
+      const { value, label, note } = tile;
       out.push(`- ${label}: ${value}${note ? ` (${note})` : ''} [${colour(tileAttributes ?? '') ?? 'GREY'}]`);
     } else if (rows !== undefined) {
       const lines = [...rows.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/g)].map((row) =>

@@ -109,20 +109,31 @@ test('tile notes and colours cannot become part of the JSON value', async () => 
   assert.equal(text(page), '- A & B: ready (now) (of (3)) [GREY]\n- Count: <5 [GREY]\n');
 });
 
-test('a page without tiles gives uncached JSON under the base path and a missing page gives 404', async () => {
+test('the tile route serves uncached page values in order and distinguishes no tiles from no page', async () => {
   const { server, url } = await started('/next');
   try {
-    const response = await fetch(`${url}/next/tiles/wiki`);
+    const response = await fetch(`${url}/next/tiles/platform`);
+    assert.equal(response.status, 200);
     assert.equal(response.headers.get('content-type'), 'application/json');
     assert.equal(response.headers.get('cache-control'), 'no-store');
-    assert.deepEqual(await response.json(), []);
+    assert.deepEqual(await response.json(), [
+      { label: 'Units failed', value: '–' },
+      { label: 'Disk used', value: '–' },
+      { label: 'CPU used by services', value: '–' },
+      { label: 'Memory held by services', value: '–' },
+      { label: 'Alert delivery', value: 'not known' },
+    ]);
+    const empty = await fetch(`${url}/next/tiles/wiki`);
+    assert.equal(empty.status, 200);
+    assert.deepEqual(await empty.json(), []);
     assert.equal((await fetch(`${url}/next/tiles/missing`)).status, 404);
   } finally {
     server.close();
   }
 });
 
-test('a missing tile value cannot pass as an empty reading', async () => {
+test('a missing tile value or closing tag cannot pass as a successful reading', async () => {
   const { tiles } = await import('../src/text.ts');
-  assert.throws(() => tiles('<div class="tile"><span>Count</span></div>'), /Missing tile field/);
+  assert.throws(() => tiles('<div class="tile"><span>Count</span></div>'), /Malformed tile/);
+  assert.throws(() => tiles('<div class="tile"><b>11</b><span>Count</span>'), /Malformed tile/);
 });

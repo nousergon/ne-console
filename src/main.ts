@@ -219,14 +219,17 @@ async function answer(
     if (build === undefined) return void response.writeHead(404).end('No such page');
     const at = new Date();
     const page = await build(records, at, log, query);
-    if (format === 'tiles')
+    if (format === 'tiles') {
+      const body = JSON.stringify(tiles(page));
       return void response
         .writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
-        .end(JSON.stringify(tiles(page)));
+        .end(body);
+    }
     const title = MENU.items.find((item) => item.slug === name)?.title ?? name;
+    const body = `# ${title}\nRead ${at.toISOString()}\n\n${text(page)}`;
     return void response
       .writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
-      .end(`# ${title}\nRead ${at.toISOString()}\n\n${text(page)}`);
+      .end(body);
   }
   const slug = /^\/p\/([a-z0-9-]+)$/.exec(url)?.[1];
   if (slug === undefined) return void response.writeHead(404).end('No such page');
