@@ -4,7 +4,20 @@
  */
 import { ago, checks as checkTable, type Tile, type Tone, table, top, worst } from './blocks.ts';
 import { ROWS as FAULTS, CHECK as FAULTS_CHECK, type Faults, block as faultBlock } from './faults.ts';
-import { DAILY_MAX_MS, fresh, type Json, json, list, num, object, sameRun, stale, text, verdictOf } from './record.ts';
+import {
+  DAILY_MAX_MS,
+  fresh,
+  instant,
+  type Json,
+  json,
+  list,
+  num,
+  object,
+  sameRun,
+  stale,
+  text,
+  verdictOf,
+} from './record.ts';
 import type { S3 } from './s3.ts';
 
 export const UNITS = 'ops/checks/box-units/units.json';
@@ -12,6 +25,7 @@ export const UNITS = 'ops/checks/box-units/units.json';
 export const CHECKS = ['box-units', 'box_memory_headroom', 'box-size', 'alert-delivery'] as const;
 const TOP = 8;
 const UNITS_MAX_MS = 45 * 60_000;
+const INACTIVE_DAYS = 7;
 
 export type Read = {
   units: Json[];
@@ -34,6 +48,51 @@ export async function read(s3: S3 | undefined): Promise<Read> {
     checks: CHECKS.map((id, at) => ({ id, found: checks[at] ?? {} })),
     faults: { rows: faultRows, check: faultCheck },
   };
+}
+
+// Unit dates can also be bare days or UTC timestamps without seconds.
+function unitTime(value: unknown): number | undefined {
+  if (typeof value === 'string') {
+    if (value.length === 10) return instant(`${value}T00:00:00Z`);
+    if (value.length === 17 && value.endsWith('Z')) return instant(`${value.slice(0, -1)}:00Z`);
+  }
+  return instant(value);
+}
+
+function notRun(units: Json[], generated: string | undefined): string {
+  const at = unitTime(generated);
+  if (at === undefined) return '<p>Candidates are not known because the units table is unavailable or incomplete.</p>';
+  const candidates: { row: Json; last: number }[] = [];
+  let unread = 0;
+  for (const row of units) {
+    if (row.kind !== 'timer' && row.kind !== 'service') continue;
+    if (row.enabled_state !== 'enabled') continue;
+    if (row.started_by !== '' && !(Array.isArray(row.started_by) && row.started_by.length === 0)) continue;
+    let last = -Infinity;
+    for (const date of [row.last_trigger, row.changed]) {
+      if (date === null || date === undefined || date === '') continue;
+      last = Math.max(last, unitTime(date) ?? NaN);
+    }
+    if (Number.isNaN(last)) unread++;
+    else if (at - last > INACTIVE_DAYS * 86_400_000) candidates.push({ row, last });
+  }
+  const note = unread ? ` Left out ${unread} with unreadable dates.` : '';
+  return (
+    `<p class="note">These are candidates for removal, not faults.${note}</p>` +
+    table(
+      ['Unit', 'Kind', 'Last run'],
+      candidates
+        .sort((a, b) => a.last - b.last)
+        .map(({ row, last }) => ({
+          cells: [
+            text(row.unit),
+            text(row.kind),
+            last === -Infinity ? 'never' : new Date(last).toISOString().slice(0, 10),
+          ],
+        })),
+      'None',
+    )
+  );
 }
 
 const mib = (bytes: number | undefined): string => (bytes === undefined ? '–' : `${Math.round(bytes / 1_048_576)} MiB`);
@@ -187,6 +246,7 @@ export function page(found: Read, components: string, now: Date, changes = ''): 
     `<h2>Open faults, by treatment and age</h2>${faults.html}`,
     `<h2>Box checks (${found.checks.length - badChecks.length} of ${found.checks.length} ok)</h2>${checks}`,
     `<h2>Busiest services</h2>${busiest}`,
+    `<h2>Not run in ${INACTIVE_DAYS} days</h2>${notRun(units, known ? found.unitsAt : undefined)}`,
     components,
     changes,
   ].join('');
