@@ -16,7 +16,7 @@ One row per module. A new module adds its row.
 | `src/overnight.ts`        | Home's overnight block: faults opened since 7 PM PT and merges by repository                                                        |
 | `src/usage.ts`            | Home's weekly model limits used, from each subscription meter's record                                                              |
 | `src/products.ts`         | Component rows by page: Home's one row per page, and each page's own components                                                     |
-| `src/crucible.ts`         | Crucible: trading day, returns against benchmarks, models in use, holdings, orders, broker checks                                   |
+| `src/crucible.ts`         | Crucible: the latest trading day, returns against benchmarks, models in use, holdings, orders, broker checks                        |
 | `src/data.ts`             | Data: feeds that ran when due, a 14-day feed grid and board progress                                                                |
 | `src/shipru.ts`           | Shipru: landed, held now, stopped with each next step, its work in flight and its models                                            |
 | `src/gen.ts`              | Gen: answering, conversation tests on the newest build, release, backup and calls                                                   |
