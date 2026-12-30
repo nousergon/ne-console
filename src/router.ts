@@ -1,6 +1,6 @@
 /**
  * Router: how many model calls went out, for which program, on which model, how fast and at what cost, and which
- * routes cannot be used. Reads the daily usage table (the router's own log and Praxis's traces), its daily verdict
+ * routes cannot be used. Reads the daily usage table (the router's own log), its daily verdict
  * and the funded-routes check.
  */
 import { heading, type Tile, type Tone, table, top, usageDay, usageEnd, verdict } from './blocks.ts';

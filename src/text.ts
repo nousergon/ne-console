@@ -28,10 +28,15 @@ export function text(page: string): string {
   const out: string[] = [];
   const body = page.replace(/<(script|style|svg)\b[\s\S]*?<\/\1>/g, '');
   const block =
-    /<(p|h2|h3|li|summary)\b([^>]*)>([\s\S]*?)<\/\1>|<div class="tile"([^>]*)>([\s\S]*?)<\/div>|<table>([\s\S]*?)<\/table>/g;
+    /<(p|h2|h3|li|summary|pre)\b([^>]*)>([\s\S]*?)<\/\1>|<div class="tile"([^>]*)>([\s\S]*?)<\/div>|<table>([\s\S]*?)<\/table>/g;
+  let endsWithPre = false;
   for (const found of body.matchAll(block)) {
     const [, tag, attributes = '', inner = '', tileAttributes, tile, rows] = found;
-    if (tile !== undefined) {
+    endsWithPre = tag === 'pre';
+    if (endsWithPre) {
+      // Like the browser, drop the one newline supplied by the markup, not whitespace from the record.
+      out.push(decode(inner.replace(/^\n/, '')));
+    } else if (tile !== undefined) {
       const part = (name: string): string => clean(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(tile)?.[1] ?? '');
       const note = part('small');
       out.push(
@@ -48,12 +53,14 @@ export function text(page: string): string {
         if (index === 0) out.push(`|${' --- |'.repeat(cells.length)}`);
       });
     } else if (tag === 'h2' || tag === 'h3') {
-      out.push('', `${tag === 'h2' ? '##' : '###'} ${clean(inner)}`);
+      if (out.length) out.push('');
+      out.push(`${tag === 'h2' ? '##' : '###'} ${clean(inner)}`);
     } else {
       const words = clean(inner);
       const named = colour(attributes);
       if (words) out.push(`${tag === 'li' ? '- ' : ''}${named ? `[${named}] ` : ''}${words}`);
     }
   }
-  return `${out.join('\n').trim()}\n`;
+  const lines = out.join('\n');
+  return endsWithPre ? lines : `${lines.trimEnd()}\n`;
 }

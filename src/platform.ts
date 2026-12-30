@@ -37,7 +37,7 @@ export async function read(s3: S3 | undefined): Promise<Read> {
 }
 
 const mib = (bytes: number | undefined): string => (bytes === undefined ? '–' : `${Math.round(bytes / 1_048_576)} MiB`);
-export function page(found: Read, components: string, now: Date): string {
+export function page(found: Read, components: string, now: Date, changes = ''): string {
   // The units table is written every 15 minutes; past 45 it is out of date, the box can't be seen and none of its
   // rows is used.
   const unitsStale = stale({ generated_utc: found.unitsAt }, now, UNITS_MAX_MS, 'units table');
@@ -188,5 +188,6 @@ export function page(found: Read, components: string, now: Date): string {
     `<h2>Box checks (${found.checks.length - badChecks.length} of ${found.checks.length} ok)</h2>${checks}`,
     `<h2>Busiest services</h2>${busiest}`,
     components,
+    changes,
   ].join('');
 }

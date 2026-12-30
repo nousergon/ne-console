@@ -1,20 +1,14 @@
 /**
- * Shipru, the runner taking over from Praxis: what it landed, what it holds now, what stopped and why, and which models
- * did the work. The issue ledger supplies its share of merges; its work in flight is its slice of the Work board.
- * When Praxis retires, Praxis's page goes and this one stays.
+ * Shipru, the runner: what it landed, what it holds now, what stopped and why, and which models did the work. Reads
+ * Shipru's own record; its work in flight is its slice of the Work board.
  */
-import { heading, type Tile, table, top, usd } from './blocks.ts';
+import { type Tile, table, top, usd } from './blocks.ts';
 import { html } from './page.ts';
-import { fresh, type Json, list, num, text, time } from './record.ts';
+import { fresh, type Json, list, num, text } from './record.ts';
 
-/** Shipru writes every few minutes; past an hour its record says nothing about now. */
-const MAX_MS = 3_600_000;
+/** Shipru writes every few minutes; past an hour its record says nothing about now. Home and Delivery use the same. */
+export const SHIPRU_MAX_MS = 3_600_000;
 const DAY_MS = 86_400_000;
-
-export const SHARE = 'ops/checks/issue-ledger/share.json';
-const SHARE_MAX_MS = 3 * 3_600_000;
-const PACIFIC_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' });
-const PERCENT = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 0 });
 
 /**
  * Why Shipru stopped an issue, what happens next and who does it. A reason this page does not know is named, never
@@ -81,34 +75,8 @@ export function night(record: Json, from: number, now: Date): Night {
   };
 }
 
-type ShareRow = { day: string; merged: number; author: number };
-
-/** The hourly issue-ledger check owns the window. Use its order and validate only the fields we display. */
-function readShare(found: Json, now: Date): { rows: ShareRow[]; problem?: string } {
-  // This table's freshness comes from generated_utc alone.
-  const value = Object.keys(found).length ? { generated_utc: found.generated_utc, rows: found.rows } : found;
-  const read = fresh(value, now, SHARE_MAX_MS, 'share record', { rows: 'list' });
-  if (read.problem) return { rows: [], problem: read.problem };
-  const rows: ShareRow[] = [];
-  for (const row of list(read.value.rows)) {
-    const day = text(row.day);
-    const merged = num(row.merged);
-    const author = num(row.author);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || time(day)?.toISOString().slice(0, 10) !== day)
-      return { rows: [], problem: 'A share row has no valid day in YYYY-MM-DD form.' };
-    if (merged === undefined || !Number.isInteger(merged) || merged < 0)
-      return { rows: [], problem: 'A share row has no nonnegative whole count of all merges.' };
-    if (author === undefined || !Number.isInteger(author) || author < 0 || author > merged)
-      return { rows: [], problem: 'A share row has no nonnegative whole Shipru count within the all-merges count.' };
-    rows.push({ day, merged, author });
-  }
-  return { rows };
-}
-
-const shareOf = ({ author, merged }: ShareRow): string => (merged ? PERCENT.format(author / merged) : 'nothing merged');
-
-export function page(record: Json, shareRecord: Json, work: string, components: string, now: Date): string {
-  const read = fresh(record, now, MAX_MS, 'Shipru record', { rows: 'list' });
+export function page(record: Json, work: string, components: string, now: Date): string {
+  const read = fresh(record, now, SHIPRU_MAX_MS, 'Shipru record', { rows: 'list' });
   const rows = read.problem ? [] : list(read.value.rows);
   const issues = rows.filter((row) => row.table === 'issue');
   const ended = (row: Json, span: number): boolean => {
@@ -131,9 +99,6 @@ export function page(record: Json, shareRecord: Json, work: string, components: 
   const open = [...latest.values()].filter((row) => !text(row.ended) && text(row.stage) !== 'ready');
   const waiting = [...latest.values()].filter((row) => !text(row.ended) && text(row.stage) === 'ready');
   const unknown = read.problem ? 'not known' : undefined;
-  const share = readShare(shareRecord, now);
-  const first = share.rows[0];
-  const today = first?.day === PACIFIC_DAY.format(now) ? first : undefined;
   const numbers: Tile[] = [
     { label: 'Landed, last 24 hours', value: unknown ?? String(landed.length), note: 'merged into main' },
     { label: 'Being worked on now', value: unknown ?? String(open.length), note: 'drafting, checking or in review' },
@@ -143,11 +108,6 @@ export function page(record: Json, shareRecord: Json, work: string, components: 
       value: unknown ?? String(stopped.length),
       note: 'each has its next step below',
       tone: read.problem ? 'unknown' : stopped.length ? 'bad' : 'good',
-    },
-    {
-      label: 'Share of merged changes today',
-      value: today ? shareOf(today) : share.problem ? 'Not known' : 'Not known: no row for today yet',
-      ...(today?.merged ? { note: `${today.author} of ${today.merged}` } : {}),
     },
   ];
   const said = read.problem
@@ -206,16 +166,9 @@ export function page(record: Json, shareRecord: Json, work: string, components: 
   );
   return [
     top(said, 'plain', numbers, { problems: [read.problem] }),
-    '<p class="note">Shipru takes issues marked ready, drafts the change, checks it, has it reviewed and merges it. This page shows what it landed, what it holds now and what stopped. How it compares with Praxis on the same issues is on the Shipru vs Praxis page.</p>',
+    '<p class="note">Shipru takes issues marked ready, drafts the change, checks it, has it reviewed and merges it. This page shows what it landed, what it holds now and what stopped.</p>',
     `<h2>Stopped in the last 24 hours</h2>${stops}`,
     `<h2>Work in flight</h2>${work}`,
-    heading('Share of merged changes, day by day'),
-    `<p class="note">${html("Without the changes that only follow a release, and without the plan's own repository.")}</p>`,
-    table(
-      ['Day', 'By Shipru', 'All', 'Share'],
-      share.rows.map((row) => ({ cells: [row.day, String(row.author), String(row.merged), shareOf(row)] })),
-      `Not known: ${share.problem ?? 'No rows in the share record.'}`,
-    ),
     `<h2>Models</h2>${models}`,
     `<h2>Which model solves most</h2><p class="note">${html('Every night each model tries issues that were solved before. A task counts as solved when the tests of the real change pass.')}</p>${comparison}`,
     read.problem ? '' : `<p class="note">${html(text(read.value.summary))}</p>`,

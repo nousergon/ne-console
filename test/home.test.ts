@@ -13,7 +13,7 @@ test('home never says nothing waits or nothing is broken when its records could 
       components: unread,
       trading: { reconciliations: [], champions: [], problems: [] } as never,
       costs: { ledger: {}, minutes: {}, problem: 'unread' },
-      praxis: { praxis: {}, shipru: {}, problem: 'unread' },
+      shipru: {},
       usage: [],
       overnight: { merged: {}, faults: {}, actions: {} },
     },
@@ -39,7 +39,7 @@ test('home does not say no component needs someone while one cannot be told', ()
       },
       trading: { reconciliations: [], champions: [], problems: [] } as never,
       costs: { ledger: {}, minutes: {}, problem: 'unread' },
-      praxis: { praxis: {}, shipru: {}, problem: 'unread' },
+      shipru: {},
       usage: [],
       overnight: { merged: {}, faults: {}, actions: {} },
     },
@@ -47,43 +47,6 @@ test('home does not say no component needs someone while one cannot be told', ()
   );
   assert.doesNotMatch(html, /no job is failing/);
   assert.match(html, /1 have no reading yet/);
-});
-
-test('a stalled Praxis leads the first line of Home and of the Praxis page', async () => {
-  const { page: praxisPage } = await import('../src/praxis.ts');
-  const until = new Date(now.getTime() + 3_600_000);
-  const at = new Date(now.getTime() - 60_000).toISOString();
-  const builder = {
-    praxis: {
-      generated_utc: at,
-      cadence_minutes: 30,
-      rows: [
-        { table: 'day', day: '2026-12-24', landed: 54 },
-        {
-          table: 'alert',
-          alert: 'sweep-producer-failure:praxis-stalled',
-          message: 'stall_minutes is 355 (at least 180.0).',
-        },
-      ],
-    },
-    shipru: {},
-  };
-  const html = page(
-    {
-      waiting: { rows: [], status: 'ok', ranAt: now, validUntil: until },
-      lines: [],
-      components: { rows: [], status: 'ok', ranAt: now, validUntil: until },
-      trading: { reconciliations: [], champions: [], problems: [] } as never,
-      costs: { ledger: {}, minutes: {}, problem: 'unread' },
-      praxis: builder,
-      usage: [],
-      overnight: { merged: {}, faults: {}, actions: {} },
-    },
-    now,
-  );
-  const first = (body: string) => /<p class="verdict"[^>]*>([^<]*)/.exec(body)?.[1] ?? '';
-  assert.match(first(html), /^Praxis is stalled/);
-  assert.match(first(praxisPage(builder, '', now)), /^Praxis is stalled/);
 });
 
 test('a model limit is never shown from an old or stale meter, and never reads green', async () => {
@@ -113,7 +76,7 @@ test('a weekday with no order book for today is never shown as in', async () => 
   assert.equal(todayBook(found('2026-12-24'), new Date('2026-12-26T16:00:00Z')).tone, 'plain');
 });
 
-test("Home's night tile counts Shipru's landings, idle stretch and open reviews from a current record only, and drops Praxis once its record stops", () => {
+test("Home's night tile counts Shipru's landings, idle stretch and open reviews from a current record only", () => {
   const until = new Date(now.getTime() + 3_600_000);
   const at = (hours: number) => new Date(now.getTime() - hours * 3_600_000).toISOString();
   const run = (stage: string, taken: number, ended?: number) => ({
@@ -122,7 +85,7 @@ test("Home's night tile counts Shipru's landings, idle stretch and open reviews 
     taken: at(taken),
     ...(ended === undefined ? {} : { ended: at(ended) }),
   });
-  const home = (shipru: Record<string, unknown>, praxisAt = 0) =>
+  const home = (shipru: Record<string, unknown>) =>
     page(
       {
         waiting: { rows: [], status: 'ok', ranAt: now, validUntil: until },
@@ -130,17 +93,7 @@ test("Home's night tile counts Shipru's landings, idle stretch and open reviews 
         components: { rows: [], status: 'ok', ranAt: now, validUntil: until },
         trading: { reconciliations: [], champions: [], problems: [] } as never,
         costs: { ledger: {}, minutes: {}, problem: 'unread' },
-        praxis: {
-          praxis: {
-            generated_utc: at(praxisAt),
-            cadence_minutes: 30,
-            rows: [
-              { table: 'day', day: '2026-12-22', landed: 50 },
-              { table: 'day', day: '2026-12-23', landed: 2 },
-            ],
-          },
-          shipru,
-        },
+        shipru,
         usage: [],
         overnight: { merged: {}, faults: {}, actions: {} },
       },
@@ -157,14 +110,8 @@ test("Home's night tile counts Shipru's landings, idle stretch and open reviews 
   ];
   const tile = (html: string) => /<b>([^<]+)<\/b><span>Landed since [^<]+<\/span><small>([^<]+)<\/small>/.exec(html);
   const fresh = tile(home({ generated_utc: at(0), cadence_minutes: 30, rows }));
-  assert.equal(fresh?.[1], '4');
-  assert.match(
-    fresh?.[2] ?? '',
-    /^Shipru 2; Praxis 2; Shipru idle 10 h at most, from .*; 1 in review, the oldest 1 h$/,
-  );
-  const praxisStopped = tile(home({ generated_utc: at(0), cadence_minutes: 30, rows }, 5));
-  assert.equal(praxisStopped?.[1], '2');
-  assert.doesNotMatch(praxisStopped?.[2] ?? '', /Praxis/);
+  assert.equal(fresh?.[1], '2');
+  assert.match(fresh?.[2] ?? '', /^Shipru 2; Shipru idle 10 h at most, from .*; 1 in review, the oldest 1 h$/);
   const old = home({ generated_utc: at(5), cadence_minutes: 30, rows });
   assert.equal(tile(old)?.[1], '–');
   assert.match(old, /Shipru record/);
@@ -191,7 +138,7 @@ test('components judged by one check count as one fault on Home, not one per com
       },
       trading: { reconciliations: [], champions: [], problems: [] } as never,
       costs: { ledger: {}, minutes: {}, problem: 'unread' },
-      praxis: { praxis: {}, shipru: {}, problem: 'unread' },
+      shipru: {},
       usage: [],
       overnight: { merged: {}, faults: {}, actions: {} },
     },

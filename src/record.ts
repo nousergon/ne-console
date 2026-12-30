@@ -27,6 +27,18 @@ export const time = (value: unknown): Date | undefined => {
   const parsed = typeof value === 'string' ? new Date(value) : undefined;
   return parsed && !Number.isNaN(parsed.getTime()) ? parsed : undefined;
 };
+/** A full RFC 3339 instant as written by record producers: no bare dates or normalized invalid days. */
+const CLOCK = '(?:[01]\\d|2[0-3]):[0-5]\\d';
+const INSTANT = new RegExp(`^(\\d{4})-(\\d{2})-(\\d{2})T${CLOCK}:[0-5]\\d(?:\\.\\d+)?(?:Z|[+-]${CLOCK})$`);
+export const instant = (value: unknown): number | undefined => {
+  const found = typeof value === 'string' ? INSTANT.exec(value) : null;
+  if (!found) return undefined;
+  const [year, month, date] = [Number(found[1]), Number(found[2]), Number(found[3])];
+  const real = new Date(Date.UTC(year, month - 1, date));
+  if (real.getUTCMonth() !== month - 1 || real.getUTCDate() !== date) return undefined;
+  const at = Date.parse(value as string);
+  return Number.isNaN(at) ? undefined : at;
+};
 const settled = (found: PromiseSettledResult<string>): unknown => {
   try {
     return found.status === 'fulfilled' ? JSON.parse(found.value) : undefined;
@@ -48,7 +60,7 @@ export const json = async (s3: S3 | undefined, key: string | undefined): Promise
 const WRITTEN = ['ran_at', 'generated_utc', 'generated_at', 'observed_at', 'metrics_at'] as const;
 
 /**
- * Why a record can't be trusted at `now`, if it can't: it was not read, has no write time, is dated in the future, or is
+ * Why a record can't be trusted at `now`, if it can't: it was not read, says nothing of when it was written, or is
  * older than its own `valid_until`, twice its `cadence_minutes`, or else `maxMs`. Every page judges every record it
  * shows through this one rule, so a writer that stops leaves an "out of date" line, never its last good answer.
  */
@@ -56,7 +68,6 @@ export function stale(found: Json, now: Date, maxMs: number, what: string): stri
   if (Object.keys(found).length === 0) return `The ${what} could not be read.`;
   const until = time(found.valid_until);
   const written = WRITTEN.map((field) => time(found[field])).find((at) => at !== undefined);
-  if (written && written > now) return `The ${what} has a write time in the future.`;
   const cadence = num(found.cadence_minutes);
   const limit = until ?? (written && new Date(written.getTime() + (cadence ? 2 * cadence * 60_000 : maxMs)));
   if (limit === undefined) return `The ${what} does not say when it was written.`;

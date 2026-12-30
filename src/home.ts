@@ -11,10 +11,9 @@ import type { Line } from './now.ts';
 import { table as running } from './now.ts';
 import { type Read as Overnight, block as overnightBlock, since } from './overnight.ts';
 import { html } from './page.ts';
-import { builderState, PRAXIS_MAX_MS, type Read as Praxis } from './praxis.ts';
 import { count, products } from './products.ts';
-import { clock, fresh, list, num, problem, type Record_, text } from './record.ts';
-import { night as shipruNightOf } from './shipru.ts';
+import { clock, fresh, type Json, list, num, problem, type Record_, text } from './record.ts';
+import { SHIPRU_MAX_MS, night as shipruNightOf } from './shipru.ts';
 import { type Meters, tile as usageTile } from './usage.ts';
 
 export type Parts = {
@@ -23,7 +22,7 @@ export type Parts = {
   components: Record_;
   trading: Trading;
   costs: Costs;
-  praxis: Praxis;
+  shipru: Json;
   usage: Meters;
   overnight: Overnight;
 };
@@ -45,18 +44,14 @@ export function page(parts: Parts, now: Date): string {
   const faults = new Set(counted.flatMap((line) => line.checks)).size;
   const shared = broken > faults ? ` across ${broken} jobs` : '';
   const unknown = counted.reduce((sum, line) => sum + line.unknown.length, 0);
-  // The same records and the same rules as the Crucible, Costs and Praxis pages.
+  // The same records and the same rules as the Crucible and Costs pages.
   const { day, sent, filled, checked, clean, trouble: tradingTrouble, tone: tradingTone } = lastDay(parts.trading, now);
   const tradedWell = tradingTone === 'good';
   const ledger = fresh(parts.costs.ledger, now, LEDGER_MAX_MS, 'cost ledger', { rows: 'list' });
-  // The same day, count and stall rule as the Praxis page.
-  const builder = builderState(parts.praxis, now);
-  // Shipru's night from its own record while it is current; Praxis's beside it only while Praxis's record is current,
-  // so the tile changes over by itself when Praxis stops writing.
-  const shipru = fresh(parts.praxis.shipru, now, PRAXIS_MAX_MS, 'Shipru record', { rows: 'list' });
+  // Shipru's night from its own record while it is current.
+  const shipru = fresh(parts.shipru, now, SHIPRU_MAX_MS, 'Shipru record', { rows: 'list' });
   const from = since(now);
   const shipruNight = shipru.problem ? undefined : shipruNightOf(shipru.value, from, now);
-  const praxisOn = builder.problem === undefined;
   const total = list(ledger.value.rows).find((row) => row.line_id === 'total') ?? {};
   const spent = num(total.mtd_usd);
   const budget = num(total.budget_usd);
@@ -67,7 +62,6 @@ export function page(parts: Parts, now: Date): string {
     (row) => row.line_id !== 'total' && ['Over budget now', 'Going over'].includes(text(row.verdict)),
   ).length;
   const said = [
-    ...(praxisOn && builder.stalled ? [builder.stalled] : []),
     asksUnknown
       ? 'the asks could not be read'
       : unmet === 1
@@ -95,7 +89,7 @@ export function page(parts: Parts, now: Date): string {
   ];
   const tradingUnknown = tradingTone === 'unknown';
   const tone: Tone =
-    broken || tradingTone === 'bad' || over || (praxisOn && builder.tone === 'bad')
+    broken || tradingTone === 'bad' || over
       ? 'bad'
       : unmet || asksUnknown || partsUnknown || unknown || spendUnknown || tradingUnknown || shipruNight === undefined
         ? 'unknown'
@@ -124,11 +118,9 @@ export function page(parts: Parts, now: Date): string {
     },
     {
       label: `Landed since ${clock(new Date(from))}`,
-      value:
-        shipruNight === undefined ? '–' : String(shipruNight.landed + (praxisOn ? (builder.running?.landed ?? 0) : 0)),
+      value: shipruNight === undefined ? '–' : String(shipruNight.landed),
       note: [
         shipruNight === undefined ? 'Shipru not known' : `Shipru ${shipruNight.landed}`,
-        ...(praxisOn ? [`Praxis ${builder.running?.landed ?? 'not known'}`] : []),
         shipruNight === undefined
           ? undefined
           : shipruNight.idle
@@ -142,8 +134,8 @@ export function page(parts: Parts, now: Date): string {
       ]
         .filter(Boolean)
         .join('; '),
-      // A Shipru night that is not known makes the tile not known; a current Praxis stall makes it bad.
-      tone: praxisOn && builder.tone === 'bad' ? 'bad' : shipruNight === undefined ? 'unknown' : 'plain',
+      // A Shipru night that is not known makes the tile not known.
+      tone: shipruNight === undefined ? 'unknown' : 'plain',
     },
     {
       label: 'Faults needing someone',
@@ -164,7 +156,7 @@ export function page(parts: Parts, now: Date): string {
     part('Overnight', night.html),
     part(
       'Runners working now',
-      `<p class="note">One row per runner, the programs that take issues and do the work (Praxis, Shipru, Codex and the others), and what each is on now. It lists runners, not issues; the Work page lists the issues.</p>${running(parts.lines, now)}`,
+      `<p class="note">One row per runner, the programs that take issues and do the work (Shipru, Gen and the others), and what each is on now. It lists runners, not issues; the Work page lists the issues.</p>${running(parts.lines, now)}`,
     ),
     part(
       "Each page's jobs",

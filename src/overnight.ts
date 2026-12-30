@@ -6,7 +6,6 @@
 import { type Cell, table } from './blocks.ts';
 import { nextStep } from './faults.ts';
 import { html } from './page.ts';
-import { closes } from './praxis.ts';
 import { clock, type Json, json, list, object, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
@@ -26,7 +25,22 @@ export async function read(s3: S3 | undefined): Promise<Read> {
   return { merged, faults, actions };
 }
 
-/** The last 7 PM Pacific at or before `now`: when the night, and Praxis's day, began. */
+/**
+ * When the night labelled `day` (YYYY-MM-DD) closes: a night runs from 7 PM Pacific on that date to 7 PM Pacific the
+ * next, so it is labelled by the evening it starts. NaN for a value that is not a date.
+ */
+export function closes(day: string): number {
+  const start = Date.parse(`${day}T00:00:00Z`);
+  // Date.parse rolls an impossible date over (02-30 is 03-02): only a date that reads back the same is a date.
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || Number.isNaN(start) || new Date(start).toISOString().slice(0, 10) !== day)
+    return Number.NaN;
+  // 7 PM Pacific the next day is 02:00 or 03:00 UTC the day after, by daylight time; take the one Pacific calls 19:00.
+  const hour = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', hourCycle: 'h23' });
+  const at = [2, 3].map((h) => start + (2 * 24 + h) * 3_600_000).find((t) => hour.format(new Date(t)) === '19');
+  return at ?? start + (2 * 24 + 3) * 3_600_000;
+}
+
+/** The last 7 PM Pacific at or before `now`: when the night began. */
 export function since(now: Date): number {
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' }).format(now);
   const back = (days: number) =>
