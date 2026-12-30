@@ -142,3 +142,78 @@ test('an incomplete fill marks its row red while a complete fill marks it green 
   assert.match(view, /\| 2026-12-23 \[GREEN\] \| DONE \|/);
   assert.match(view, /\| 2026-12-23 \[RED\] \| PART \|/);
 });
+
+const report = (day: string) => `${KEYS.reports}${day}/attribution.json`;
+const weekly = (files: Record<string, string>) => {
+  const trading = store(files);
+  trading.folders = async (prefix) =>
+    Object.keys(files)
+      .filter((key) => key.startsWith(prefix))
+      .map((key) => key.slice(0, key.lastIndexOf('/') + 1));
+  return read(undefined, trading);
+};
+
+test('the newest weekly run stays current through the week and turns red at the next Sunday noon UTC', async () => {
+  const found = await weekly({
+    [report('2026-12-24')]: JSON.stringify({
+      trading_day: '2026-12-24',
+      generated_utc: '2026-12-26T13:26:16Z',
+      grade: 'UNVERIFIED',
+      grade_reason: 'Missing prices',
+    }),
+    [report('2026-12-18')]: '{}',
+    [report('acceptance')]: '{}',
+    [report('2026-12-32')]: '{}',
+  });
+  const view = (at: string) => page(found, '', new Date(at));
+  const current = view('2026-12-30T12:00:00Z');
+  assert.match(current, /<b>2026-12-24<\/b><span>Weekly run<\/span><small>UNVERIFIED: Missing prices<\/small>/);
+  assert.match(plain(current), /Weekly run: 2026-12-24 \(UNVERIFIED: Missing prices\) \[GREEN\]/);
+  assert.match(plain(view('2027-01-03T11:59:59Z')), /Weekly run: .*\[GREEN\]/);
+  assert.match(plain(view('2027-01-03T12:00:00Z')), /Weekly run: .*\[RED\]/);
+  assert.match(plain(view('2027-01-04T12:00:00Z')), /Weekly run: .*\[RED\]/);
+});
+
+test('a newest attribution.json that is not JSON shows not known with the reason instead of an older run', async () => {
+  const found = await weekly({
+    [report('2026-12-18')]: JSON.stringify({ generated_utc: '2026-12-20T13:00:00Z', grade: 'VERIFIED' }),
+    [report('2026-12-24')]: 'broken input',
+  });
+  const view = plain(page(found, '', now));
+  assert.match(view, /Weekly run: Not known .*attribution.json .*could not be read/);
+  assert.doesNotMatch(view, /broken input|VERIFIED/);
+});
+
+test('a weekly run without a dated folder, attribution file or valid generation time says what is missing', async () => {
+  const view = async (files: Record<string, string>) => plain(page(await weekly(files), '', now));
+  assert.match(await view({ [report('acceptance')]: '{}' }), /Weekly run: Not known .*No dated report folder/);
+  assert.match(await view({ [`${KEYS.reports}2026-12-18/other.json`]: '{}' }), /Weekly run: Not known .*missing/);
+  for (const generated_utc of [undefined, '2026-02-30T12:00:00Z']) {
+    assert.match(
+      await view({ [report('2026-12-18')]: JSON.stringify({ grade: 'VERIFIED', generated_utc }) }),
+      /Weekly run: Not known .*generated_utc/,
+    );
+  }
+});
+
+test('a verified run at Sunday noon shows the folder date and omits the grade reason', async () => {
+  const found = await weekly({
+    [report('2026-12-18')]: JSON.stringify({
+      trading_day: '2026-12-17',
+      generated_utc: '2026-12-20T12:00:00Z',
+      grade: 'VERIFIED',
+      grade_reason: 'All checks passed',
+    }),
+  });
+  assert.match(plain(page(found, '', now)), /Weekly run: 2026-12-18 \(VERIFIED\) \[GREEN\]/);
+});
+
+test('a missing grade or required reason never gives a green weekly run or hides a missed week', async () => {
+  for (const grade of [undefined, 'UNVERIFIED']) {
+    const found = await weekly({
+      [report('2026-12-18')]: JSON.stringify({ generated_utc: '2026-12-20T12:00:00Z', grade }),
+    });
+    assert.match(plain(page(found, '', now)), /Weekly run: .*not known\) \[AMBER, not known\]/);
+    assert.match(plain(page(found, '', new Date('2026-12-28T12:00:00Z'))), /Weekly run: .*\[RED\]/);
+  }
+});

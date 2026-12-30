@@ -6,7 +6,7 @@
 import { heading, pct, plain, type Tile, type Tone, table, top, usd, worst } from './blocks.ts';
 import { line } from './chart.ts';
 import { html } from './page.ts';
-import { type Json, num, object, stale, text } from './record.ts';
+import { instant, type Json, num, object, stale, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 /** Where the records are, relative to their buckets. Layouts, not deployment facts. */
@@ -16,6 +16,7 @@ export const KEYS = {
   books: 'crucible/trader/order_books/',
   reconciliations: 'crucible/trader/reconciliation/',
   champions: 'crucible/champions/',
+  reports: 'crucible/report/',
 };
 /** The model slots, each with its own champion record. */
 const SLOTS: Record<string, string> = { r: 'Research', m: 'Model', s: 'Sizing', u: 'Universe' };
@@ -28,6 +29,7 @@ const RECONCILIATIONS = 20;
 
 export type Read = {
   perf?: Json;
+  weekly?: { day?: string; record?: Json };
   orders?: Json;
   ordersDay?: string;
   ordersSkipped?: number;
@@ -38,9 +40,10 @@ export type Read = {
 };
 
 /** The ISO 8601 calendar day in a dated record key under `prefix`, or undefined when it is not a real date. Date.UTC fits this one fixed format without a date package. */
-function datedDay(key: string, prefix: string): string | undefined {
-  const name = key.startsWith(prefix) ? key.slice(prefix.length) : key;
-  const found = /^(\d{4})-(\d{2})-(\d{2})\.json$/.exec(name);
+function datedDay(key: string, prefix: string, suffix = '.json'): string | undefined {
+  if (!key.endsWith(suffix)) return undefined;
+  const name = key.slice(key.startsWith(prefix) ? prefix.length : 0, -suffix.length);
+  const found = /^(\d{4})-(\d{2})-(\d{2})$/.exec(name);
   if (!found) return undefined;
   const [year, month, date] = [Number(found[1]), Number(found[2]), Number(found[3])];
   const at = new Date(Date.UTC(year, month - 1, date));
@@ -91,12 +94,28 @@ async function newestDay(
   }
 }
 
+/** Pick the folder before reading the file so a missing report never exposes an older run. */
+async function weeklyReport(trading: S3 | undefined): Promise<Read['weekly']> {
+  if (!trading?.folders) return undefined;
+  const day = (await trading.folders(KEYS.reports))
+    .map((folder) => datedDay(folder, KEYS.reports, '/'))
+    .filter((day) => day !== undefined)
+    .sort()
+    .at(-1);
+  if (!day) return {};
+  try {
+    return { day, record: object(JSON.parse(await trading.get(`${KEYS.reports}${day}/attribution.json`))) };
+  } catch {
+    return { day };
+  }
+}
+
 /** Read every record the page shows. `research` holds the performance record, `trading` the trader's. */
 export async function read(research: S3 | undefined, trading: S3 | undefined): Promise<Read> {
   const found: Read = { reconciliations: [], champions: [], problems: [] };
   if (research === undefined) found.problems.push('The page has no research record store configured.');
   if (trading === undefined) found.problems.push('The page has no trading record store configured.');
-  const [perf, orders, books, reconciliations, champions] = await Promise.allSettled([
+  const [perf, orders, books, reconciliations, champions, weekly] = await Promise.allSettled([
     research === undefined
       ? Promise.reject(new Error('unread'))
       : research.get(KEYS.perf).then((text) => object(JSON.parse(text))),
@@ -115,6 +134,7 @@ export async function read(research: S3 | undefined, trading: S3 | undefined): P
               .catch(() => ({ slot })),
           ),
         ),
+    weeklyReport(trading),
   ]);
   if (perf.status === 'fulfilled') found.perf = perf.value;
   else if (research !== undefined) found.problems.push('The performance record could not be read.');
@@ -135,6 +155,7 @@ export async function read(research: S3 | undefined, trading: S3 | undefined): P
       `The check against the broker for ${text(found.reconciliations.at(-1)?.unread)} could not be read.`,
     );
   if (champions.status === 'fulfilled') found.champions = champions.value;
+  if (weekly.status === 'fulfilled' && weekly.value) found.weekly = weekly.value;
   return found;
 }
 
@@ -297,6 +318,33 @@ export function todayBook(found: Read, now: Date): Omit<Tile, 'label'> {
   };
 }
 
+function weeklyRun(report: Read['weekly'], now: Date): Tile {
+  const label = 'Weekly run';
+  const unknown = (note: string): Tile => ({ label, value: 'Not known', note, tone: 'unknown' });
+  if (!report) return unknown('The report folders could not be listed.');
+  const { day, record } = report;
+  if (!day) return unknown('No dated report folder was found.');
+  if (!record) return unknown('The newest attribution.json is missing or could not be read.');
+  const generated = instant(record.generated_utc);
+  if (generated === undefined || generated > now.getTime()) return unknown('Missing or invalid generated_utc.');
+  const grade = text(record.grade).trim();
+  const reason = text(record.grade_reason).trim();
+  const incomplete = !grade || (grade !== 'VERIFIED' && !reason);
+
+  // A Saturday run counts toward the Sunday noon UTC deadline.
+  const sunday = new Date(now);
+  sunday.setUTCDate(now.getUTCDate() - now.getUTCDay());
+  sunday.setUTCHours(12, 0, 0, 0);
+  if (sunday > now) sunday.setUTCDate(sunday.getUTCDate() - 7);
+  const saturday = Date.UTC(sunday.getUTCFullYear(), sunday.getUTCMonth(), sunday.getUTCDate() - 1);
+  return {
+    label,
+    value: day,
+    note: !grade ? 'Grade not known' : grade === 'VERIFIED' ? grade : `${grade}: ${reason || 'reason not known'}`,
+    tone: generated < saturday ? 'bad' : incomplete ? 'unknown' : 'good',
+  };
+}
+
 /** The page as HTML. `nameLimitPct` is the deployment's single-name limit, from its config; unset shows no limit. */
 export function page(found: Read, components: string, now: Date, nameLimitPct?: number): string {
   // An old performance record is not used: its returns read as not known.
@@ -369,6 +417,7 @@ export function page(found: Read, components: string, now: Date, nameLimitPct?: 
       value: shortfall !== undefined ? `${shortfall.toFixed(0)} bps` : '–',
       note: `${usd(num(session.shortfall_usd))} on ${usd(num(session.notional_usd))} traded`,
     },
+    weeklyRun(found.weekly, now),
   ];
   const growth = object(perf?.growth_pct);
   const labels = object(perf?.benchmark_labels);
