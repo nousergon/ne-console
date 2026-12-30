@@ -143,6 +143,13 @@
       "why": "the positions record; the limit in the label comes from the trading settings"
     },
     {
+      "page": "crucible",
+      "label": "Weekly run",
+      "unit": "text",
+      "check": "judged",
+      "why": "uses the newest dated report folder's date and judges its attribution timestamp against the weekly deadline; SQL over a fixed record cannot select that folder"
+    },
+    {
       "page": "data",
       "label": "Feeds that ran when due",
       "unit": "fraction",
