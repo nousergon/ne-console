@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { KEYS, page, read } from '../src/crucible.ts';
+import { KEYS, WEIGHT_CHART_BOOKS, WEIGHT_CHART_TARGETS, page, read } from '../src/crucible.ts';
 import type { S3 } from '../src/s3.ts';
 import { text as plain } from '../src/text.ts';
 
@@ -350,4 +350,112 @@ test('returns by window are not known without benchmark_labels', async () => {
     [KEYS.perf]: JSON.stringify({ generated_at: now, windows: [{ cells: { absolute: { return_pct: 5 } } }] }),
   });
   assert.match(html, /Returns by window<\/h2><p>Not known: benchmark labels/);
+});
+
+const bookKey = (day: string) => `${KEYS.books}${day}.json`;
+const book = (day: string, rows: unknown[]) =>
+  JSON.stringify({ session_date: day, built_at_et: `${day} 09:33:00 ET`, rows });
+const weightRow = (ticker: string, weight: number, action = 'buy') => ({
+  ticker,
+  action,
+  target_weight_pct: weight,
+  sector_label: 'Tech',
+  weight_change_pct: 0,
+});
+
+test('target weight by day shows the current ten largest targets over the last 20 order books', async () => {
+  const days = Array.from({ length: 20 }, (_, i) => `2026-12-${String(i + 1).padStart(2, '0')}`);
+  const rows = (day: string, count: number) =>
+    Array.from({ length: count }, (_, i) =>
+      weightRow(`T${i + 1}`, i === 0 ? 50 : 40 - i, 'buy'),
+    ).concat([{ ticker: 'OLD', action: 'buy', target_weight_pct: 1, sector_label: 'Tech', weight_change_pct: 0 }]);
+  // 25 books exist; only the last 20 (by key day) should be read/drawn.
+  const extra = Array.from({ length: 5 }, (_, i) => `2026-11-${String(10 + i).padStart(2, '0')}`);
+  const files: Record<string, string> = {};
+  for (const day of [...extra, ...days]) files[bookKey(day)] = book(day, rows(day, 12));
+  // Make the latest book name the "current" top 10: T1 largest, then T2..T10. T11/T12/OLD are smaller.
+  files[bookKey(days.at(-1)!)] = book(days.at(-1)!, [
+    ...Array.from({ length: 12 }, (_, i) => weightRow(`T${i + 1}`, 30 - i, 'buy')),
+    weightRow('OLD', 0.5, 'buy'),
+  ]);
+
+  const html = await render(files);
+  assert.match(html, /Target weight by day/);
+  // Drawn as a chart (enough days).
+  assert.match(html, /<svg[^>]*aria-label="Target weight by day"/);
+  // Current 10 largest from latest book are T1..T10 shown in the chart legend.
+  const chart = html.match(/<figure><figcaption>Target weight by day<\/figcaption>[\s\S]*?<\/figure>/)?.[0] ?? '';
+  assert.notEqual(chart, '');
+  for (let i = 1; i <= 10; i++) assert.match(chart, new RegExp(`>${`T${i}`} `));
+  assert.doesNotMatch(chart, />T11 /);
+  assert.doesNotMatch(chart, />T12 /);
+  assert.doesNotMatch(chart, />OLD /);
+  // Oldest 5 (outside last 20) are not on the axis.
+  assert.doesNotMatch(chart, /2026-11-10/);
+  // First of the last 20 is on the axis.
+  assert.match(chart, /2026-12-01/);
+});
+
+test('a day whose order book cannot be read is a gap, not zero, on the target-weight chart', async () => {
+  const days = Array.from({ length: 8 }, (_, i) => `2026-12-${String(10 + i).padStart(2, '0')}`);
+  const files: Record<string, string> = {};
+  for (const day of days) files[bookKey(day)] = book(day, [weightRow('AAA', 10), weightRow('BBB', 20)]);
+  const unread = '2026-12-14';
+  files[bookKey(unread)] = '{not json';
+
+  const html = await render(files);
+  assert.match(html, /Target weight by day/);
+  // The unread day's label is not plotted as an axis point (no other series has it) and no zero is fabricated.
+  assert.doesNotMatch(html, />2026-12-14</);
+  assert.doesNotMatch(html, /2026-12-14 0%/);
+  // Readable days still render.
+  assert.match(html, /2026-12-10/);
+  assert.match(html, /2026-12-17/);
+  // The series values are present (non-zero weights).
+  assert.match(html, /AAA 10%/);
+  assert.match(html, /BBB 20%/);
+});
+
+test('reading target-weight history uses one list and at most 20 book reads', async () => {
+  const days = Array.from({ length: 25 }, (_, i) => `2026-12-${String(i + 1).padStart(2, '0')}`);
+  const files: Record<string, string> = {};
+  for (const day of days) files[bookKey(day)] = book(day, [weightRow('AAA', 10)]);
+  let bookLists = 0;
+  let bookGets = 0;
+  const s3: S3 = {
+    list: async (prefix) => {
+      if (prefix === KEYS.books) bookLists += 1;
+      return Object.keys(files)
+        .filter((one) => one.startsWith(prefix))
+        .map((one) => ({ key: one, modified: now }));
+    },
+    folders: async () => [],
+    get: async (one) => {
+      if (one.startsWith(KEYS.books)) bookGets += 1;
+      const found = files[one];
+      if (found === undefined) throw new Error('missing');
+      return found;
+    },
+  };
+  const found = await read(s3, s3);
+  // Cap is named in code.
+  assert.equal(WEIGHT_CHART_BOOKS, 20);
+  assert.equal(WEIGHT_CHART_TARGETS, 10);
+  // One list call for the books prefix, at most 20 reads.
+  assert.equal(bookLists, 1);
+  assert.equal(bookGets, 20);
+  assert.equal(found.books.length, 20);
+  assert.equal(found.bookDays[0], '2026-12-06');
+  assert.equal(found.bookDays.at(-1), '2026-12-25');
+});
+
+test('an unreadable latest book leaves the weight chart without current targets', async () => {
+  const days = Array.from({ length: 8 }, (_, i) => `2026-12-${String(10 + i).padStart(2, '0')}`);
+  const files: Record<string, string> = {};
+  for (const day of days) files[bookKey(day)] = book(day, [weightRow('AAA', 10)]);
+  // Latest is unreadable: no "current" target list, so chart shows no points.
+  const s3 = store(files, [bookKey(days.at(-1)!)]);
+  const html = page(await read(s3, s3), '', now);
+  assert.match(html, /Target weight by day/);
+  assert.match(html, /No points yet\./);
 });

@@ -26,6 +26,10 @@ const TRADING_MAX_MS = 5 * 86_400_000;
 const LATEST_DAY_MAX_DAYS = 4;
 /** How many days of checks against the broker the page shows. */
 const RECONCILIATIONS = 20;
+/** Order books read for the target-weight chart (one list call and at most this many reads). */
+export const WEIGHT_CHART_BOOKS = 20;
+/** The largest current targets shown on the target-weight chart. */
+export const WEIGHT_CHART_TARGETS = 10;
 /** The broker-check columns shared by the newest reconciliation and the check history. */
 const RECON_COLUMNS = ['Positions matched', 'Cash difference', 'Planted faults caught'];
 const reconCells = (one: Json): string[] => {
@@ -44,6 +48,10 @@ export type Read = {
   ordersDay?: string;
   ordersSkipped?: number;
   book?: Json;
+  /** The last WEIGHT_CHART_BOOKS order books, oldest first (unread books keep their place). */
+  books: Json[];
+  /** Key day for each entry in `books`, oldest first. */
+  bookDays: string[];
   reconciliations: Json[];
   reconciliationDay?: string;
   reconciliationSkipped?: number;
@@ -69,7 +77,7 @@ async function recent(
   s3: S3,
   prefix: string,
   count: number,
-): Promise<{ records: Json[]; day?: string; skipped: number; unread: boolean }> {
+): Promise<{ records: Json[]; days: string[]; day?: string; skipped: number; unread: boolean }> {
   const listed = await s3.list(prefix);
   const dated = listed
     .map((item) => ({ key: item.key, day: datedDay(item.key, prefix) }))
@@ -90,7 +98,7 @@ async function recent(
     }
   });
   const day = dated.at(-1)?.day;
-  return { records, ...(day === undefined ? {} : { day }), skipped, unread };
+  return { records, days: keys.map((one) => one.day), ...(day === undefined ? {} : { day }), skipped, unread };
 }
 
 /** Choose the newest folder before reading, so an unreadable report never falls back to an older run. */
@@ -111,7 +119,7 @@ async function weeklyReport(trading: S3 | undefined): Promise<Read['weekly']> {
 
 /** Read every record the page shows. `research` holds the performance record, `trading` the trader's. */
 export async function read(research: S3 | undefined, trading: S3 | undefined): Promise<Read> {
-  const found: Read = { reconciliations: [], champions: [], problems: [] };
+  const found: Read = { reconciliations: [], champions: [], books: [], bookDays: [], problems: [] };
   if (research === undefined) found.problems.push('The page has no research record store configured.');
   if (trading === undefined) found.problems.push('The page has no trading record store configured.');
   const [perf, orders, books, reconciliations, champions, weekly] = await Promise.allSettled([
@@ -119,7 +127,8 @@ export async function read(research: S3 | undefined, trading: S3 | undefined): P
       ? Promise.reject(new Error('unread'))
       : research.get(KEYS.perf).then((text) => object(JSON.parse(text))),
     trading === undefined ? Promise.reject(new Error('unread')) : recent(trading, KEYS.orders, 1),
-    trading === undefined ? Promise.reject(new Error('unread')) : recent(trading, KEYS.books, 1),
+    // One list call and at most WEIGHT_CHART_BOOKS reads (the cap is named by the constant).
+    trading === undefined ? Promise.reject(new Error('unread')) : recent(trading, KEYS.books, WEIGHT_CHART_BOOKS),
     trading === undefined
       ? Promise.reject(new Error('unread'))
       : recent(trading, KEYS.reconciliations, RECONCILIATIONS),
@@ -144,7 +153,11 @@ export async function read(research: S3 | undefined, trading: S3 | undefined): P
   const session = latest && !latest.unread ? latest.records.at(-1) : undefined;
   if (session) found.orders = session;
   else if (trading !== undefined) found.problems.push('The latest session record could not be read.');
-  const book = usable(books.status === 'fulfilled' ? books.value.records.at(-1) : undefined);
+  if (books.status === 'fulfilled') {
+    found.books = books.value.records;
+    found.bookDays = books.value.days;
+  }
+  const book = usable(found.books.at(-1));
   if (book) found.book = book;
   else if (trading !== undefined) found.problems.push('The latest order book could not be read.');
   if (reconciliations.status === 'fulfilled') {
@@ -367,6 +380,38 @@ function weeklyRun(report: Read['weekly'], now: Date): Omit<Tile, 'label'> {
   };
 }
 
+/** The name shown for a holding row, matching the holdings table. */
+const holdingName = (row: Json): string => (text(row.action) === 'cash' ? 'Cash' : text(row.ticker));
+
+/** Target-weight series for the current largest holdings, over the last WEIGHT_CHART_BOOKS order books. */
+function targetWeightChart(found: Read): string {
+  const latest = found.book;
+  const latestRows = latest && Array.isArray(latest.rows) ? (latest.rows as unknown[]).map(object) : [];
+  const targets = latestRows
+    .filter((row) => (num(row.target_weight_pct) ?? 0) > 0)
+    .sort((a, b) => (num(b.target_weight_pct) ?? 0) - (num(a.target_weight_pct) ?? 0))
+    .slice(0, WEIGHT_CHART_TARGETS)
+    .map((row) => ({ name: holdingName(row), ticker: text(row.ticker), action: text(row.action) }));
+
+  const series = targets.map((target) => {
+    const points: [string, number][] = [];
+    found.books.forEach((record, at) => {
+      const day = found.bookDays[at] ?? '';
+      // A day whose book can't be read is a gap, not zero: emit no point.
+      if (!day || record.unread) return;
+      const rows = Array.isArray(record.rows) ? (record.rows as unknown[]).map(object) : undefined;
+      if (!rows) return;
+      const row = rows.find((one) => holdingName(one) === target.name && text(one.action) === target.action);
+      const weight = num(row?.target_weight_pct);
+      if (weight === undefined) return;
+      points.push([day, weight]);
+    });
+    return { name: target.name, points };
+  });
+
+  return line('Target weight by day', series, '%');
+}
+
 /** The page as HTML. `nameLimitPct` is the deployment's single-name limit, from its config; unset shows no limit. */
 export function page(found: Read, components: string, now: Date, nameLimitPct?: number): string {
   // An old performance record is not used: its returns read as not known.
@@ -460,6 +505,7 @@ export function page(found: Read, components: string, now: Date, nameLimitPct?: 
         })),
     ),
     line('Below the running peak (%)', [{ name: 'Crucible', points: series(perf?.underwater_pct) }], '%'),
+    targetWeightChart(found),
   ].join('');
   const benchmarks = Object.entries(labels);
   const known = !Array.isArray(labels) && benchmarks.length > 0 && benchmarks.every(([, label]) => text(label).trim());
