@@ -194,6 +194,46 @@ const OWN: Record<string, (records: Records, at: Date, log: Log, query: URLSearc
 const MOVED = new Set(['now', 'actions', 'praxis', 'compare']);
 const REFRESH_MS = 60_000;
 
+/** Reuse unchanged Back office rows, but remove forms for changed, removed or stale proposals. */
+const KEEP_DECISIONS = `
+let requested = 0, applied = 0;
+// Compare the server markup, not live markup, which changes when details open.
+const markup = new WeakMap();
+for (const child of own.children) markup.set(child, child.outerHTML);
+function update(request, body) {
+  if (request <= applied) return;
+  applied = request;
+  if (!body) {
+    own.innerHTML = '<p class="problem">Back office could not refresh. Decisions are unavailable.</p>';
+    return;
+  }
+  const template = document.createElement('template');
+  template.innerHTML = body;
+  const old = new Map();
+  for (const child of own.children) {
+    const key = markup.get(child);
+    if (!old.has(key)) old.set(key, []);
+    old.get(key).push(child);
+  }
+  const next = Array.from(template.content.children, child => {
+    const key = child.outerHTML;
+    const kept = old.get(key)?.shift();
+    if (kept) return kept;
+    markup.set(child, key);
+    return child;
+  });
+  for (const unused of old.values()) for (const child of unused) child.remove();
+  let before = null;
+  for (const child of next.reverse()) {
+    // Move siblings around the focused row, not the row itself: re-inserting it blurs the control.
+    if (!child.contains(document.activeElement) && (child.parentNode !== own || child.nextElementSibling !== before)) {
+      own.insertBefore(child, before);
+    }
+    before = child;
+  }
+}
+`;
+
 async function answer(
   request: IncomingMessage,
   response: ServerResponse,
@@ -242,7 +282,20 @@ async function answer(
   if (content !== undefined) {
     // Re-encode the view after the page has dropped any filters it cannot use.
     const view = query.size ? `?${query}` : '';
-    const script = `setInterval(async()=>{try{const a=await fetch(${JSON.stringify(`${base}/own/${slug}${view}`)});if(a.ok)document.getElementById('own').innerHTML=await a.text()}catch{}},${REFRESH_MS})`;
+    const url = JSON.stringify(`${base}/own/${slug}${view}`);
+    const script =
+      slug === 'back-office'
+        ? `{const own=document.getElementById('own');${KEEP_DECISIONS}
+setInterval(async()=>{
+  const request=++requested;
+  let body;
+  try {
+    const response=await fetch(${url});
+    if(response.ok) body=await response.text();
+  } catch {}
+  update(request,body);
+},${REFRESH_MS})}`
+        : `setInterval(async()=>{try{const a=await fetch(${url});if(a.ok)document.getElementById('own').innerHTML=await a.text()}catch{}},${REFRESH_MS})`;
     own = `<section id="own">${content}</section><script>${script}</script>`;
   }
   const status = current !== undefined ? 200 : 404;
