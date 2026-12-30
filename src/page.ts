@@ -27,10 +27,10 @@ section{padding:12px;overflow:auto}table{border-collapse:collapse}td,th{border-b
 pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .picks{padding-left:1.4em;max-width:60em}.picks li{margin:0 0 12px}.picks p{margin:4px 0 0;color:#333}.picks small{color:#666}
 .board table{table-layout:fixed;width:100%;min-width:1000px}.board th:first-child{width:120px}.board td{white-space:normal}.board td>b{display:block;color:#666;font-weight:600}.card{border:1px solid #e3e5ea;border-radius:6px;padding:4px 6px;margin:4px 0}.card small{display:block;color:#555}.card.blocked{border-left:4px solid #dc2626}
-.lead{position:relative;margin:8px 0;border:1px solid #ddd;border-radius:6px}.lead h3{margin-top:0}.lead .select{float:right}.lead .select:after{content:"";position:absolute;inset:0}.lead a:not(.select),.lead summary{position:relative}
+.leads{display:flex;flex-wrap:wrap;gap:8px}.lead{padding:6px 10px;border:1px solid #ddd;border-radius:6px;text-decoration:none}.lead.tinted{color:var(--edge)}.lead small{display:block}.lead[aria-checked=true]{outline:2px solid currentColor}
 a[role=switch]:before{content:"☐ "}a[role=switch][aria-checked=true]:before{content:"☑ "}
 .tinted{--edge:var(--day);background:color-mix(in srgb,var(--edge) 12%,white);box-shadow:inset 4px 0 var(--edge)}
-@media (prefers-color-scheme:dark){.tinted{--edge:var(--night)}.tinted:not(.late){background:color-mix(in srgb,var(--edge) 16%,#171921);color:#fff}.tinted:not(.late) a{color:#bcdcff}.card.tinted:not(.late) small{color:#eee}}
+@media (prefers-color-scheme:dark){.tinted{--edge:var(--night)}.tinted:not(.late){background:color-mix(in srgb,var(--edge) 16%,#171921);color:#fff}.lead.tinted:not(.late){color:var(--edge)}.tinted:not(.late) a{color:#bcdcff}.card.tinted:not(.late) small{color:#eee}}
 @media (max-width:700px){table{display:block;overflow-x:auto}td{white-space:normal;min-width:4em}td:first-child{min-width:7em}body{flex-direction:column}nav{width:auto;border:0;border-bottom:1px solid #ddd;
 display:flex;flex-wrap:wrap;gap:2px;padding:6px}nav h2{display:none}nav a{display:inline-block}}`;
 
