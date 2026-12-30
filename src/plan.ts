@@ -7,7 +7,7 @@ import { type Cell, day, heading, type Tile, type Tone, table, top, utcMinute, v
 import { line, type Series } from './chart.ts';
 import { current, days, type Entry, ended as over, type Plan, pacific, plans, WEEK } from './cycle.ts';
 import { html } from './page.ts';
-import { fresh, type Json, json, list, num, standing, text } from './record.ts';
+import { fresh, itemReview, type Json, json, list, num, standing, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 /** The ledger's verdict: whether its books balance. */
@@ -366,7 +366,10 @@ export function page(found: Read, now: Date): string {
           working.length
             ? `${working
                 .slice(0, NOW_SHOWN)
-                .map(named)
+                .map((item) => {
+                  const review = itemReview(item);
+                  return `${named(item)}${review ? ' (in review)' : review === null ? ' (review status not known)' : ''}`;
+                })
                 .join('; ')}${working.length > NOW_SHOWN ? ` and ${working.length - NOW_SHOWN} more` : ''}`
             : '–',
           next ? named(next) : '–',

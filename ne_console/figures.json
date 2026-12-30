@@ -85,6 +85,13 @@
     },
     {
       "page": "costs",
+      "label": "Matches the AWS bill",
+      "unit": "text",
+      "check": "judged",
+      "why": "the cost ledger's health record, used only when complete and current against the page's clock"
+    },
+    {
+      "page": "costs",
       "label": "Paid GitHub Actions minutes today, whole organisation",
       "unit": "text",
       "check": "script",
@@ -141,6 +148,13 @@
       "unit": "pct",
       "check": "judged",
       "why": "the positions record; the limit in the label comes from the trading settings"
+    },
+    {
+      "page": "crucible",
+      "label": "Weekly run",
+      "unit": "text",
+      "check": "judged",
+      "why": "uses the newest dated report folder's date and judges its attribution timestamp against the weekly deadline; SQL over a fixed record cannot select that folder"
     },
     {
       "page": "data",

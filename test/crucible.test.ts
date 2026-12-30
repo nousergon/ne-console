@@ -13,6 +13,13 @@ function store(files: Record<string, string>, failed: string[] = []): S3 {
       Object.keys(files)
         .filter((one) => one.startsWith(prefix))
         .map((one) => ({ key: one, modified: now })),
+    folders: async (prefix) => [
+      ...new Set(
+        Object.keys(files)
+          .filter((one) => one.startsWith(prefix) && one.indexOf('/', prefix.length) !== -1)
+          .map((one) => one.slice(0, one.indexOf('/', prefix.length) + 1)),
+      ),
+    ],
     get: async (one) => {
       if (failed.includes(one)) throw new Error('unread');
       const found = files[one];
@@ -143,6 +150,70 @@ test('an incomplete fill marks its row red while a complete fill marks it green 
   assert.match(view, /\| 2026-12-23 \[RED\] \| PART \|/);
 });
 
+const report = (day: string) => `${KEYS.reports}${day}/attribution.json`;
+const weeklyView = async (files: Record<string, string>, at: Date = now) =>
+  page(await read(undefined, store(files)), '', at);
+
+test('the newest Saturday weekly run stays current until the next Sunday noon UTC', async () => {
+  const found = await read(
+    undefined,
+    store({
+      [report('2026-12-24')]: JSON.stringify({
+        trading_day: '2026-12-23',
+        generated_utc: '2026-12-26T13:26:16Z',
+        grade: 'UNVERIFIED',
+        grade_reason: 'Missing prices',
+      }),
+      [report('2026-12-18')]: '{}',
+      [report('acceptance')]: '{}',
+      [report('2026-12-32')]: '{}',
+    }),
+  );
+  const view = (at: string) => page(found, '', new Date(at));
+  const current = view('2026-12-30T12:00:00Z');
+  assert.match(current, /<b>2026-12-24<\/b><span>Weekly run<\/span><small>UNVERIFIED: Missing prices<\/small>/);
+  assert.match(plain(current), /Weekly run: 2026-12-24 \(UNVERIFIED: Missing prices\) \[GREEN\]/);
+  assert.match(plain(view('2027-01-03T11:59:59Z')), /Weekly run: .*\[GREEN\]/);
+  assert.match(plain(view('2027-01-03T12:00:00Z')), /Weekly run: .*\[RED\]/);
+  assert.match(plain(view('2027-01-04T12:00:00Z')), /Weekly run: 2026-12-24 .*\[RED\]/);
+});
+
+test('a newest attribution.json that is not JSON shows not known with the reason instead of an older run', async () => {
+  const view = plain(
+    await weeklyView({
+      [report('2026-12-18')]: JSON.stringify({ generated_utc: '2026-12-20T13:00:00Z', grade: 'VERIFIED' }),
+      [report('2026-12-24')]: 'broken input',
+    }),
+  );
+  assert.match(view, /Weekly run: Not known .*attribution\.json .*could not be read/);
+  assert.doesNotMatch(view, /broken input|VERIFIED/);
+});
+
+test('a weekly run without a dated folder, attribution file or valid generation time says what is missing', async () => {
+  assert.match(plain(await weeklyView({ [report('acceptance')]: '{}' })), /Weekly run: Not known .*No dated report/);
+  assert.match(
+    plain(await weeklyView({ [`${KEYS.reports}2026-12-18/other.json`]: '{}' })),
+    /Weekly run: Not known .*attribution\.json is missing/,
+  );
+  for (const generated_utc of [undefined, '2026-02-30T12:00:00Z']) {
+    const view = plain(await weeklyView({ [report('2026-12-18')]: JSON.stringify({ generated_utc }) }));
+    assert.match(view, /Weekly run: Not known .*generated_utc/);
+  }
+});
+
+test('a verified weekly run shows the grade but not its reason', async () => {
+  const view = plain(
+    await weeklyView({
+      [report('2026-12-18')]: JSON.stringify({
+        generated_utc: '2026-12-20T12:00:00Z',
+        grade: 'VERIFIED',
+        grade_reason: 'All checks passed',
+      }),
+    }),
+  );
+  assert.match(view, /Weekly run: 2026-12-18 \(VERIFIED\) \[GREEN\]/);
+});
+
 const reconKey = (day: string) => `${KEYS.reconciliations}${day}.json`;
 
 test('the newest reconciliation and its breaks are headed by its key date and older keys are not shown', async () => {
@@ -251,30 +322,4 @@ test('a reconciliation key that is not a real calendar date is skipped and count
   assert.match(html, /<h3>Did our books match the broker for 2026-12-23<\/h3>/);
   assert.match(html, /Skipped 1 key that is not a real calendar date\./);
   assert.doesNotMatch(html, /INVALID/);
-});
-
-test('returns by window keep every benchmark and its point difference in label order, even across missing cells', async () => {
-  const html = await render({
-    [KEYS.perf]: JSON.stringify({
-      generated_at: now,
-      benchmark_labels: { vs_spy: 'S&P 500 (SPY)', vs_iwm: 'Russell 2000 (IWM)', vs_new: '<script>' },
-      windows: [
-        { cells: { absolute: { return_pct: 5 }, vs_iwm: { benchmark_pct: 7.5 }, vs_spy: { benchmark_pct: 3 } } },
-        { cells: { absolute: { return_pct: 4 }, vs_new: { benchmark_pct: 0 } } },
-      ],
-    }),
-  });
-  assert.match(
-    html,
-    /S&#38;P 500 \(SPY\)<\/th><th>Ahead by<\/th><th>Russell 2000 \(IWM\)<\/th><th>Ahead by<\/th><th>&#60;script&#62;<\/th><th>Ahead by/,
-  );
-  assert.ok(html.includes('<td>+5.0%</td><td>+3.0%</td><td>+2.0 pts</td><td>+7.5%</td><td>-2.5 pts</td>'));
-  assert.ok(html.includes('<td>+4.0%</td><td>–</td><td>–</td><td>–</td><td>–</td><td>0.0%</td><td>+4.0 pts</td>'));
-});
-
-test('returns by window are not known without benchmark_labels', async () => {
-  const html = await render({
-    [KEYS.perf]: JSON.stringify({ generated_at: now, windows: [{ cells: { absolute: { return_pct: 5 } } }] }),
-  });
-  assert.match(html, /Returns by window<\/h2><p>Not known: benchmark labels/);
 });

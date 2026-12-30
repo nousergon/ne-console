@@ -23,7 +23,7 @@ import { json, record } from './record.ts';
 import { page as router, read as routes } from './router.ts';
 import { bucket, type S3 } from './s3.ts';
 import { SHARE, shareDays, page as shipru } from './shipru.ts';
-import { text } from './text.ts';
+import { text, tiles } from './text.ts';
 import { meters } from './usage.ts';
 import { read as snapshot, page as wiki } from './wiki.ts';
 import { page as board, holder, read as inFlight, slice } from './work.ts';
@@ -222,15 +222,24 @@ async function answer(
     return void response
       .writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
       .end(`${MENU.items.map((item) => item.slug).join('\n')}\n`);
-  const plain = /^\/text\/([a-z0-9-]+)$/.exec(url)?.[1];
-  if (plain !== undefined) {
-    const build = Object.hasOwn(OWN, plain) ? OWN[plain] : undefined;
+  const view = /^\/(text|tiles)\/([a-z0-9-]+)$/.exec(url);
+  if (view?.[2] !== undefined) {
+    const [, format, slug] = view;
+    const build = Object.hasOwn(OWN, slug) ? OWN[slug] : undefined;
     if (build === undefined) return void response.writeHead(404).end('No such page');
-    const title = MENU.items.find((item) => item.slug === plain)?.title ?? plain;
     const at = new Date();
+    const content = await build(records, at, log, query);
+    if (format === 'tiles') {
+      const body = JSON.stringify(tiles(content));
+      return void response
+        .writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+        .end(body);
+    }
+    const title = MENU.items.find((item) => item.slug === slug)?.title ?? slug;
+    const body = `# ${title}\nRead ${at.toISOString()}\n\n${text(content)}`;
     return void response
       .writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
-      .end(`# ${title}\nRead ${at.toISOString()}\n\n${text(await build(records, at, log, query))}`);
+      .end(body);
   }
   const slug = /^\/p\/([a-z0-9-]+)$/.exec(url)?.[1];
   if (slug === undefined) return void response.writeHead(404).end('No such page');
