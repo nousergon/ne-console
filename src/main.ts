@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { fileURLToPath } from 'node:url';
+import { page as backOffice, read as waitingReviews } from './backoffice.ts';
 import { read as changeFile, block as changeLog } from './changes.ts';
 import { page as costs, read as ledger } from './costs.ts';
 import { page as crucible, read as trading } from './crucible.ts';
@@ -166,6 +167,12 @@ const OWN: Record<string, (records: Records, at: Date, log: Log, query: URLSearc
       failed: found.units.filter((row) => row.active_state === 'failed').length,
     });
     return platform(found, components(parts, ['Platform'], at), at, `<h2>Console changes</h2>${changeLog(LOG)}`);
+  },
+  'back-office': async (records, at, log, query) => {
+    for (const key of [...query.keys()]) query.delete(key);
+    const found = await recent(records, 'back-office', at, () => waitingReviews(records.trading));
+    log('back-office', { read: !('problem' in found) });
+    return backOffice(found, at);
   },
   costs: async (records, at, log) => {
     const found = await recent(records, 'costs', at, () => ledger(records.s3));
