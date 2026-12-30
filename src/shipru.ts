@@ -3,6 +3,7 @@
  * Shipru's own record; its work in flight is its slice of the Work board.
  */
 import { type Tile, table, top, usd } from './blocks.ts';
+import { notes } from './notes.ts';
 import { html } from './page.ts';
 import { pairs } from './pairs.ts';
 import { fresh, type Json, list, num, text } from './record.ts';
@@ -173,6 +174,7 @@ export function page(record: Json, work: string, components: string, now: Date):
     `<h2>Models</h2>${models}`,
     `<h2>Which model solves most</h2><p class="note">${html('Every night each model tries issues that were solved before. A task counts as solved when the tests of the real change pass.')}</p>${comparison}`,
     read.problem ? '' : pairs(rows),
+    read.problem ? '' : notes(rows),
     read.problem ? '' : `<p class="note">${html(text(read.value.summary))}</p>`,
     components,
   ].join('');
