@@ -238,34 +238,6 @@
       "sql": "select sum(json_extract(j,'$.calls')) from usage where json_extract(j,'$.category')='gen' and json_extract(j,'$.model')<>'ALL' and json_extract(j,'$.source')<>'ALL' and json_extract(j,'$.day')=(select max(json_extract(j,'$.day')) from usage where json_extract(j,'$.category')='gen')"
     },
     {
-      "page": "neo",
-      "label": "Answering",
-      "unit": "text",
-      "check": "judged",
-      "why": "a health state from Neo's own checks, read with its next step"
-    },
-    {
-      "page": "neo",
-      "label": "Conversation tests passed",
-      "unit": "fraction",
-      "check": "judged",
-      "why": "the test record's newest run; which run counts needs a judgement"
-    },
-    {
-      "page": "neo",
-      "label": "Newest build live",
-      "unit": "text",
-      "check": "judged",
-      "why": "the release check judges whether the passing build is live"
-    },
-    {
-      "page": "neo",
-      "label": "Calls a day",
-      "unit": "count",
-      "check": "judged",
-      "why": "the latest day with Neo calls may be late, so the page judges its freshness alongside the count"
-    },
-    {
       "page": "media",
       "label": "New candidates this week",
       "unit": "count",

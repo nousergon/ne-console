@@ -7,7 +7,7 @@ import { page as costs, read as ledger } from './costs.ts';
 import { page as crucible, read as trading } from './crucible.ts';
 import { page as data, read as feeds } from './data.ts';
 import { page as delivery, read as work } from './delivery.ts';
-import { AGENTS, page as agentPage, read as agentRead } from './gen.ts';
+import { page as gen, read as genRead } from './gen.ts';
 import { page as home } from './home.ts';
 import { page as media, read as readings } from './media.ts';
 import { MENU } from './menu.ts';
@@ -120,6 +120,15 @@ const OWN: Record<string, (records: Records, at: Date, log: Log, query: URLSearc
     log('delivery', { repos: found.lines.length });
     return delivery({ ...found, shipru }, at);
   },
+  gen: async (records, at, log) => {
+    const [found, parts] = await Promise.all([
+      recent(records, 'gen', at, () => genRead(records.s3)),
+      recent(records, 'components', at, () => record(records.s3, records.components, 'table of components')),
+    ]);
+    const flight = await recent(records, 'work', at, () => inFlight(records.s3, records.sources.shipru));
+    log('gen', { checks: found.checks.length, calls: found.usage.length });
+    return gen(found, components(parts, ['Gen'], at), at, slice(flight, 'Gen', at));
+  },
   router: async (records, at, log) => {
     const [found, parts] = await Promise.all([
       recent(records, 'router', at, () => routes(records.s3)),
@@ -172,22 +181,6 @@ const OWN: Record<string, (records: Records, at: Date, log: Log, query: URLSearc
     return crucible(found, components(parts, ['Crucible'], at), at, records.nameLimitPct);
   },
 };
-for (const agent of AGENTS) {
-  OWN[agent.slug] = async (records, at, log) => {
-    const [found, parts] = await Promise.all([
-      recent(records, agent.slug, at, () => agentRead(records.s3, agent)),
-      recent(records, 'components', at, () => record(records.s3, records.components, 'table of components')),
-    ]);
-    let work = '';
-    const who = holder(agent.slug);
-    if (who) {
-      const flight = await recent(records, 'work', at, () => inFlight(records.s3, records.sources.shipru));
-      work = slice(flight, who, at);
-    }
-    log(agent.slug, { checks: found.checks.length, calls: found.usage.length });
-    return agentPage(agent, found, components(parts, [agent.title], at), at, work);
-  };
-}
 /** Pages that Home replaced, and the retired Praxis pages: their saved links land on Home. */
 const MOVED = new Set(['now', 'actions', 'praxis', 'compare']);
 const REFRESH_MS = 60_000;
