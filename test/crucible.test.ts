@@ -142,3 +142,113 @@ test('an incomplete fill marks its row red while a complete fill marks it green 
   assert.match(view, /\| 2026-12-23 \[GREEN\] \| DONE \|/);
   assert.match(view, /\| 2026-12-23 \[RED\] \| PART \|/);
 });
+
+const reconKey = (day: string) => `${KEYS.reconciliations}${day}.json`;
+
+test('the newest reconciliation and its breaks are headed by its key date and older keys are not shown', async () => {
+  const html = await render({
+    [reconKey('2026-12-22')]: JSON.stringify({
+      trading_day: '2026-12-22',
+      clean: false,
+      discrepancies: [{ instrument: 'OLDER', asset_class: 'equity', field: 'quantity', side: 'broker', difference: 1 }],
+    }),
+    [reconKey('2026-12-23')]: JSON.stringify({
+      trading_day: '2026-12-23',
+      clean: false,
+      n_matched: 3,
+      n_comparable: 4,
+      cash_residual_usd: 12,
+      discrepancies: [{ instrument: 'AAPL', asset_class: 'equity', field: 'quantity', side: 'broker', difference: 5 }],
+    }),
+  });
+  assert.match(html, /<h3>Did our books match the broker for 2026-12-23<\/h3>/);
+  assert.match(html, /<td[^>]*>2026-12-23<\/td><td>did not match<\/td><td>3 of 4<\/td><td>\$12<\/td>/);
+  assert.match(html, /<td[^>]*>AAPL<\/td><td>equity<\/td><td>quantity<\/td><td>broker<\/td><td>5<\/td>/);
+  assert.doesNotMatch(html, /OLDER/);
+});
+
+test('a reconciliation whose trading_day is missing or differs from its key date shows its date as unknown', async () => {
+  const missing = await render({
+    [reconKey('2026-12-23')]: JSON.stringify({ clean: true, discrepancies: [] }),
+  });
+  assert.match(missing, /<h3>Did our books match the broker for 2026-12-23<\/h3>/);
+  assert.match(missing, /<td[^>]*>unknown<\/td><td>matched<\/td>/);
+  const differs = await render({
+    [reconKey('2026-12-23')]: JSON.stringify({ trading_day: '2026-12-22', clean: true, discrepancies: [] }),
+  });
+  assert.match(differs, /<h3>Did our books match the broker for 2026-12-23<\/h3>/);
+  assert.match(differs, /<td[^>]*>unknown<\/td><td>matched<\/td>/);
+});
+
+test('no breaks reads as matched only when the reconciliation record says it matched', async () => {
+  const matched = await render({
+    [reconKey('2026-12-23')]: JSON.stringify({ trading_day: '2026-12-23', clean: true, discrepancies: [] }),
+  });
+  assert.match(matched, /Matched: no breaks in the reconciliation record\./);
+  const differs = await render({
+    [reconKey('2026-12-23')]: JSON.stringify({ trading_day: '2026-12-23', clean: false, discrepancies: [] }),
+  });
+  assert.doesNotMatch(differs, /Matched: no breaks/);
+  assert.match(differs, /No breaks listed, but the record does not confirm a clean reconciliation\./);
+  const silent = await render({
+    [reconKey('2026-12-23')]: JSON.stringify({ trading_day: '2026-12-23', discrepancies: [] }),
+  });
+  assert.doesNotMatch(silent, /Matched: no breaks/);
+  assert.match(silent, /<td[^>]*>2026-12-23<\/td><td>unknown<\/td>/);
+});
+
+test('a missing or unreadable reconciliation record says not known, never matched', async () => {
+  const missing = await render({});
+  assert.match(missing, /Not known: the newest reconciliation record is missing or could not be read\./);
+  assert.doesNotMatch(missing, /Matched: no breaks|>matched</);
+  const unread = await render({ [reconKey('2026-12-23')]: '{}' }, [reconKey('2026-12-23')]);
+  assert.match(unread, /Not known: the newest reconciliation record for 2026-12-23 could not be read\./);
+  assert.doesNotMatch(unread, /Matched: no breaks|>matched</);
+});
+
+test('a script tag in a reconciliation instrument is escaped and no S3 link is shown', async () => {
+  const html = await render({
+    [reconKey('2026-12-23')]: JSON.stringify({
+      trading_day: '2026-12-23',
+      clean: false,
+      discrepancies: [
+        {
+          instrument: '<script>alert(1)</script>',
+          asset_class: 'equity',
+          field: 'quantity',
+          side: 'broker',
+          difference: 1,
+        },
+      ],
+    }),
+  });
+  assert.doesNotMatch(html, /<script>alert\(1\)<\/script>/);
+  assert.match(html, /&#60;script&#62;alert\(1\)&#60;\/script&#62;/);
+  assert.doesNotMatch(html, /href="[^"]*s3/);
+});
+
+test('a newest reconciliation older than 4 calendar days is marked out of date with the reason', async () => {
+  const stale = await render({
+    [reconKey('2026-12-19')]: JSON.stringify({ trading_day: '2026-12-19', clean: true, discrepancies: [] }),
+  });
+  assert.match(stale, /The latest reconciliation table is out of date: its newest record is for 2026-12-19/);
+  assert.match(stale, /more than 4 calendar days ago/);
+  const current = await render({
+    [reconKey('2026-12-20')]: JSON.stringify({ trading_day: '2026-12-20', clean: true, discrepancies: [] }),
+  });
+  assert.doesNotMatch(current, /The latest reconciliation table is out of date/);
+});
+
+test('a reconciliation key that is not a real calendar date is skipped and counted in a note', async () => {
+  const html = await render({
+    [reconKey('2026-02-30')]: JSON.stringify({
+      trading_day: '2026-02-30',
+      clean: false,
+      discrepancies: [{ instrument: 'INVALID' }],
+    }),
+    [reconKey('2026-12-23')]: JSON.stringify({ trading_day: '2026-12-23', clean: true, discrepancies: [] }),
+  });
+  assert.match(html, /<h3>Did our books match the broker for 2026-12-23<\/h3>/);
+  assert.match(html, /Skipped 1 key that is not a real calendar date\./);
+  assert.doesNotMatch(html, /INVALID/);
+});

@@ -22,7 +22,7 @@ import { components } from './products.ts';
 import { json, record } from './record.ts';
 import { page as router, read as routes } from './router.ts';
 import { bucket, type S3 } from './s3.ts';
-import { page as shipru } from './shipru.ts';
+import { SHARE, shareDays, page as shipru } from './shipru.ts';
 import { text } from './text.ts';
 import { meters } from './usage.ts';
 import { read as snapshot, page as wiki } from './wiki.ts';
@@ -149,13 +149,15 @@ const OWN: Record<string, (records: Records, at: Date, log: Log, query: URLSearc
     return media(found, at);
   },
   shipru: async (records, at, log) => {
-    const [found, parts, flight] = await Promise.all([
+    const [found, parts, flight, ledgerShare] = await Promise.all([
       recent(records, 'shipru', at, () => json(records.s3, records.sources.shipru)),
       recent(records, 'components', at, () => record(records.s3, records.components, 'table of components')),
       recent(records, 'work', at, () => inFlight(records.s3, records.sources.shipru)),
+      recent(records, 'share', at, () => json(records.s3, SHARE)),
     ]);
-    log('shipru', { read: Object.keys(found).length > 0 });
-    return shipru(found, slice(flight, 'Shipru', at), components(parts, ['Shipru'], at), at);
+    const share = shareDays(ledgerShare, at);
+    log('shipru', { read: Object.keys(found).length > 0, share: !share.problem });
+    return shipru(found, slice(flight, 'Shipru', at), components(parts, ['Shipru'], at), at, share);
   },
   platform: async (records, at, log) => {
     const [found, parts] = await Promise.all([
@@ -191,40 +193,6 @@ const OWN: Record<string, (records: Records, at: Date, log: Log, query: URLSearc
 /** Pages that Home replaced, and the retired Praxis pages: their saved links land on Home. */
 const MOVED = new Set(['now', 'actions', 'praxis', 'compare']);
 const REFRESH_MS = 60_000;
-
-/** Reuse unchanged Back office rows, but remove forms for changed, removed or stale proposals. */
-const KEEP_DECISIONS = `
-let requested = 0, applied = 0;
-// Compare the server markup, not live markup, which changes when details open.
-const markup = new WeakMap();
-for (const child of own.children) markup.set(child, child.outerHTML);
-function update(body) {
-  const template = document.createElement('template');
-  template.innerHTML = body;
-  const old = new Map();
-  for (const child of own.children) {
-    const key = markup.get(child);
-    if (!old.has(key)) old.set(key, []);
-    old.get(key).push(child);
-  }
-  const next = Array.from(template.content.children, child => {
-    const key = child.outerHTML;
-    const kept = old.get(key)?.shift();
-    if (kept) return kept;
-    markup.set(child, key);
-    return child;
-  });
-  for (const unused of old.values()) for (const child of unused) child.remove();
-  let before = null;
-  for (const child of next.reverse()) {
-    // Move siblings around the focused row, not the row itself: re-inserting it blurs the control.
-    if (!child.contains(document.activeElement) && (child.parentNode !== own || child.nextElementSibling !== before)) {
-      own.insertBefore(child, before);
-    }
-    before = child;
-  }
-}
-`;
 
 async function answer(
   request: IncomingMessage,
@@ -274,12 +242,7 @@ async function answer(
   if (content !== undefined) {
     // Re-encode the view after the page has dropped any filters it cannot use.
     const view = query.size ? `?${query}` : '';
-    const keepDecisions = slug === 'back-office';
-    const script = `{const own=document.getElementById('own');${keepDecisions ? KEEP_DECISIONS : ''}
-setInterval(async()=>{${keepDecisions ? 'const request=++requested;' : ''}try{
-const a=await fetch(${JSON.stringify(`${base}/own/${slug}${view}`)});
-if(a.ok){const body=await a.text();${keepDecisions ? 'if(request>applied){update(body);applied=request}' : 'own.innerHTML=body'}}
-}catch{}},${REFRESH_MS})}`;
+    const script = `setInterval(async()=>{try{const a=await fetch(${JSON.stringify(`${base}/own/${slug}${view}`)});if(a.ok)document.getElementById('own').innerHTML=await a.text()}catch{}},${REFRESH_MS})`;
     own = `<section id="own">${content}</section><script>${script}</script>`;
   }
   const status = current !== undefined ? 200 : 404;
