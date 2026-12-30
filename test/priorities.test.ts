@@ -111,3 +111,10 @@ test('an unread week or track record, or an unknown focus, is never shown as an 
   assert.match(old, /The priorities are not known/);
   assert.doesNotMatch(old, /open tracks|Waiting tracks|Track plans/);
 });
+
+test('once any track has priorities, an open track without them is hidden and counted', () => {
+  const out = view([track('plans#1', 1), track('plans#2', 2, { priorities: null })]);
+  assert.match(out, /Track plans#1/);
+  assert.doesNotMatch(out, /Track plans#2/);
+  assert.match(out, /1 open track has no priorities written and is not shown/);
+});

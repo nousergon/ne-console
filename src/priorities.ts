@@ -118,10 +118,14 @@ export function page(found: Read, now: Date): string {
   const plan = fresh(found.plan, now, PLAN_MAX_MS, 'plan record', { rows: 'list' });
   // Without a current track record nothing below can be said: no count, no list, only the reason.
   if (plan.problem) return top('The priorities are not known.', 'unknown', [], { problems: [plan.problem] });
-  const all = list(plan.value.rows)
-    .filter((row) => row.table === 'track' && text(row.state) === 'open')
+  const open = list(plan.value.rows).filter((row) => row.table === 'track' && text(row.state) === 'open');
+  // Once the ledger writes priorities at all, a track without them is on its way out and is not shown.
+  const written = open.some((row) => Array.isArray(row.priorities));
+  const all = open
+    .filter((row) => !written || Array.isArray(row.priorities))
     .map(track)
     .sort((a, b) => a.rank - b.rank || a.title.localeCompare(b.title));
+  const hidden = open.length - all.length;
   const week = plans(found.week, now, PLAN_MAX_MS);
   const { plan: inForce } = current(week, now);
   const byTrack = inForce ? Map.groupBy(inForce.entries, (row) => row.track) : undefined;
@@ -166,6 +170,9 @@ export function page(found: Read, now: Date): string {
       ? focus.map((one) => block(one, weekOf(one))).join('')
       : `<p>${html(focusKnown ? 'No track is marked as this week\u2019s focus.' : 'Not known: the record does not say which tracks are in focus.')}</p>`,
     heading('Waiting tracks'),
+    hidden
+      ? `<p class="note">${html(`${hidden} open track${hidden === 1 ? ' has' : 's have'} no priorities written and ${hidden === 1 ? 'is' : 'are'} not shown.`)}</p>`
+      : '',
     waiting.length ? waiting.map((one) => block(one, undefined)).join('') : '<p>No other open track.</p>',
   ].join('');
 }
