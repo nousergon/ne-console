@@ -24,6 +24,7 @@ import { bucket, type S3 } from './s3.ts';
 import { page as shipru } from './shipru.ts';
 import { text } from './text.ts';
 import { meters } from './usage.ts';
+import { read as snapshot, page as wiki } from './wiki.ts';
 import { page as board, holder, read as inFlight, slice } from './work.ts';
 
 export type Log = (event: string, fields?: Record<string, unknown>) => void;
@@ -135,6 +136,11 @@ const OWN: Record<string, (records: Records, at: Date, log: Log, query: URLSearc
     ]);
     log('router', { rows: found.rows.length });
     return router(found, components(parts, ['Router'], at), at);
+  },
+  wiki: async (records, at, log, query) => {
+    const found = await recent(records, 'wiki', at, () => snapshot(records.s3));
+    log('wiki', { read: !('problem' in found) });
+    return wiki(found, at, query);
   },
   media: async (records, at, log) => {
     const found = await recent(records, 'media', at, () => readings(records.s3), SLOW_MS);

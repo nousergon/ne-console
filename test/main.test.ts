@@ -15,7 +15,21 @@ async function started(base: string) {
 test('the menu holds the approved pages and nothing else (Work and Shipru added by the owner on 12-26; Praxis and Shipru vs Praxis removed on 12-29)', () => {
   assert.deepEqual(
     MENU.items.map((item) => item.title),
-    ['Home', 'Crucible', 'Data', 'Shipru', 'Gen', 'Router', 'Plan', 'Work', 'Delivery', 'Costs', 'Platform', 'Media'],
+    [
+      'Home',
+      'Crucible',
+      'Data',
+      'Shipru',
+      'Gen',
+      'Router',
+      'Plan',
+      'Work',
+      'Delivery',
+      'Costs',
+      'Platform',
+      'Wiki',
+      'Media',
+    ],
   );
 });
 

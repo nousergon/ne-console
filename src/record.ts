@@ -27,8 +27,7 @@ export const time = (value: unknown): Date | undefined => {
   const parsed = typeof value === 'string' ? new Date(value) : undefined;
   return parsed && !Number.isNaN(parsed.getTime()) ? parsed : undefined;
 };
-// A full RFC 3339 instant: a real calendar date, hours, minutes and seconds in range, and an offset. A bare date, a
-// time without seconds, hour 24, or anything else that JavaScript happens to parse is refused.
+/** A full RFC 3339 instant as written by record producers: no bare dates or normalized invalid days. */
 const CLOCK = '(?:[01]\\d|2[0-3]):[0-5]\\d';
 const INSTANT = new RegExp(`^(\\d{4})-(\\d{2})-(\\d{2})T${CLOCK}:[0-5]\\d(?:\\.\\d+)?(?:Z|[+-]${CLOCK})$`);
 export const instant = (value: unknown): number | undefined => {
@@ -183,16 +182,6 @@ export function head(found: Record_, now: Date, what: string): string {
   return wrong
     ? `<p class="problem">${html(wrong)}</p>`
     : `<p class="as-of">Checked ${html(clock(found.ranAt))}, read ${html(clock(now))}</p>`;
-}
-
-/** A plan item's open review. Undefined means no review (including older rows); null means unknown. */
-export function itemReview(row: Json | undefined): { since: number; url: string } | null | undefined {
-  const { review_since, review_url } = row ?? {};
-  if ((review_since === undefined && review_url === undefined) || (review_since === null && review_url === null))
-    return undefined;
-  const since = instant(review_since);
-  const url = text(review_url);
-  return since === undefined || !url.trim() ? null : { since, url };
 }
 
 /**

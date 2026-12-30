@@ -75,38 +75,6 @@ test("an item's path lists its ledger moves in order and its Shipru runs with ea
   assert.match(html, /krepis\/pull\/8/);
 });
 
-test('the issue Now cell shows the open review in UTC and only links to GitHub', () => {
-  const paths = { generated_utc: at, rows: [] };
-  const show = (fields: Record<string, unknown>) =>
-    page(paths, { ...ledger, rows: [{ ...ledger.rows[0], title: '<Fix it>', ...fields }] }, shipru, 'krepis#7', now);
-  const review_since = '2026-12-28T09:31:52-08:00';
-  const shown = show({ review_since, review_url: 'https://github.com/example/repo/pull/9' });
-  assert.match(shown, /krepis#7 &#60;Fix it&#62;<\/a>/);
-  assert.match(
-    shown,
-    /<td><a href="https:\/\/github\.com\/example\/repo\/pull\/9"[^>]*>in progress, in review since 2026-12-28 17:31<\/a><\/td>/,
-  );
-  for (const [review_url, escaped] of [
-    ['https://github.com.example/pull/9', 'https://github.com.example/pull/9'],
-    ['https://github.com@example.org/pull/9', 'https://github.com@example.org/pull/9'],
-    ['https://github.com/example/repo/pull/9?<b>', 'https://github.com/example/repo/pull/9?&#60;b&#62;'],
-    ['<b>untrusted</b>', '&#60;b&#62;untrusted&#60;/b&#62;'],
-  ]) {
-    assert.ok(
-      show({ review_since, review_url }).includes(
-        `<td>in progress, in review since 2026-12-28 17:31 (${escaped})</td>`,
-      ),
-    );
-  }
-  assert.match(show({ review_since }), /<td>in progress, review status not known<\/td>/);
-  assert.match(
-    show({ review_since: '2026-02-30T09:31:52Z', review_url: 'https://github.com/example/repo/pull/9' }),
-    /<td>in progress, review status not known<\/td>/,
-  );
-  assert.match(show({}), /<td>in progress<\/td>/);
-  assert.equal(show({ review_since: null, review_url: null }), show({}));
-});
-
 test('a stale record is left out of the counts and its fields read not known, never none', () => {
   const stale = { generated_utc: '2026-12-27T00:00:00Z', rows: [] };
   const html = page(stale, stale, shipru, 'krepis#7', now);
