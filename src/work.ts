@@ -1,11 +1,11 @@
 /**
  * Work: a read-only board of every piece of work in flight, whoever holds it. It reads the issue ledger's plan items,
- * Shipru's issue rows and Gen's lead rows on every view, maps each source's own stages onto five
+ * Shipru's issue rows and Gen's lead rows on every view, maps each source's own stages onto six
  * columns, and keeps no copy. A source that can't be read is named as not known, never shown as an empty column.
  */
 import { cell, heading, type Tile, top } from './blocks.ts';
 import { html } from './page.ts';
-import { clock, fresh, instant, type Json, json, list, num, standing, text } from './record.ts';
+import { clock, fresh, instant, type Json, json, list, NO_PULL, num, pullRequest, standing, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 /** The issue ledger's tracks and their items, written hourly. */
@@ -21,16 +21,18 @@ const STOPPED_MS = 7 * DAY_MS;
 const SOURCES = 3;
 /** To do shows its count and only the next few. */
 const NEXT = 3;
+const NEWEST = 10;
 /** Time colours stay off until each step has this many measured times. */
 export const MIN_SAMPLES = 20;
 
-export const STEPS = ['waiting', 'working', 'review', 'landed', 'stopped'] as const;
+export const STEPS = ['waiting', 'working', 'review', 'proof', 'landed', 'stopped'] as const;
 export type Step = (typeof STEPS)[number];
 const COLUMN: Record<Step, string> = {
   // Not started yet, whether ready or waiting for something; a card that waits says for what.
   waiting: 'To do',
   working: 'In progress',
   review: 'In review',
+  proof: 'Closed, waiting for proof',
   landed: 'Landed, last 24 hours',
   stopped: 'Stopped, last 7 days',
 };
@@ -113,9 +115,9 @@ const SHIPRU_STEPS: Record<string, Step> = {
 };
 const FOUND = new Set(['already_done']);
 
-type Source = { work: Work[]; problem?: string; samples?: Record<Timed, number[]> };
+type Source = { work: Work[]; written?: number | undefined; problem?: string; samples?: Record<Timed, number[]> };
 type Track = { title: string; rank: number | undefined };
-const ENDED: Step[] = ['landed', 'stopped'];
+const ENDED: Step[] = ['proof', 'landed', 'stopped'];
 
 const namedItem = (row: Json): boolean => Boolean(text(row.title) || text(row.item));
 
@@ -123,8 +125,9 @@ function ledger(found: Json, now: Date): Source & { titles: Map<string, Track>; 
   const read = fresh(found, now, MAX_MS.ledger, "issue ledger's plan", { rows: 'list' });
   if (read.problem) return { work: [], titles: new Map(), trackOf: new Map(), problem: read.problem };
   const rows = list(read.value.rows);
-  const items = rows.filter((row) => row.table === 'item').map(standing);
+  const items = rows.filter((row) => row.table === 'item');
   return {
+    written: instant(read.value.generated_utc),
     trackOf: new Map(
       items.filter((row) => text(row.item)).map((row) => [issue(text(row.item)).key, issue(text(row.track)).key]),
     ),
@@ -139,10 +142,16 @@ function ledger(found: Json, now: Date): Source & { titles: Map<string, Track>; 
           },
         ]),
     ),
-    work: items.flatMap((row): Work[] => {
-      const step = LEDGER_STEPS[text(row.state)];
+    work: items.flatMap((item): Work[] => {
+      const row = standing(item);
+      // An open blocker can replace the ledger's reason, but cannot reopen a closed issue.
+      const proof = item.state === 'waiting' && row.state === 'waiting' && text(item.waits_for).startsWith('proof');
+      const step = proof ? 'proof' : LEDGER_STEPS[text(row.state)];
+      const wait = text(row.waits_for);
       if (!step || !namedItem(row)) return [];
       const named = issue(text(row.item));
+      const moved = text(row.moved_at);
+      const since = proof ? (instant(moved) ?? instant(`${moved}T00:00:00Z`)) : at(moved);
       return [
         work({
           who: 'Direct',
@@ -152,13 +161,9 @@ function ledger(found: Json, now: Date): Source & { titles: Map<string, Track>; 
           url: text(row.url) || named.url,
           track: issue(text(row.track)).key,
           step,
-          since: at(row.moved_at),
-          ended: ENDED.includes(step) ? at(row.moved_at) : undefined,
-          blocked: list(row.blockers).length
-            ? text(row.waits_for)
-            : text(row.waits_for)
-              ? `waits for ${text(row.waits_for)}`
-              : undefined,
+          since,
+          ended: ENDED.includes(step) ? since : undefined,
+          blocked: !wait || proof ? undefined : list(row.blockers).length ? wait : `waits for ${wait}`,
           order: num(row.order),
         }),
       ];
@@ -169,7 +174,7 @@ function ledger(found: Json, now: Date): Source & { titles: Map<string, Track>; 
 function shipru(found: Json, now: Date): Source {
   const read = fresh(found, now, MAX_MS.runner, 'Shipru record', { rows: 'list' });
   if (read.problem) return { work: [], problem: read.problem };
-  const written = at(read.value.generated_utc);
+  const written = instant(read.value.generated_utc);
   const samples: Record<Timed, number[]> = { working: [], review: [] };
   const rows = list(read.value.rows).flatMap((row): Work[] => {
     const stage = text(row.stage);
@@ -202,13 +207,13 @@ function shipru(found: Json, now: Date): Source {
         since: ended ?? (written !== undefined && minutes !== undefined ? written - minutes * 60_000 : undefined),
         taken: at(row.taken),
         ended,
-        pull: text(row.pull).includes('/pull/') ? text(row.pull) : undefined,
+        pull: pullRequest(row.pull),
         blocked: text(row.trouble),
         found: FOUND.has(stage) || undefined,
       }),
     ];
   });
-  return { work: rows, samples };
+  return { work: rows, samples, written };
 }
 
 function gen(found: Json, now: Date): Source & { rows: Json[] } {
@@ -216,9 +221,10 @@ function gen(found: Json, now: Date): Source & { rows: Json[] } {
   if (read.problem) return { work: [], rows: [], problem: read.problem };
   const rows = list(read.value.rows);
   return {
+    written: instant(read.value.generated_utc),
     rows,
     work: rows.flatMap((row): Work[] => {
-      const step = STEPS.find((one) => one === text(row.step));
+      const step = STEPS.find((one) => one !== 'proof' && one === text(row.step));
       if (row.table !== 'lead_run' || !step) return [];
       // The item is set once the run opens its pull request; until then the run is known by its fire.
       const named = text(row.item) ? issue(text(row.item)) : { key: text(row.fire) || text(row.track), url: undefined };
@@ -236,7 +242,7 @@ function gen(found: Json, now: Date): Source & { rows: Json[] } {
           since: at(row.since) ?? ended,
           taken: at(row.taken),
           ended,
-          pull: text(row.pull),
+          pull: pullRequest(row.pull),
           note: text(row.reason),
         }),
       ];
@@ -267,11 +273,12 @@ export function limits(samples: Record<Timed, number[]>): Limits {
 
 /**
  * Every source's work, one card per issue. A runner's row wins over the plan's row for the same issue, except that an
- * issue the ledger has closed since the runner's row last moved is landed or stopped: Gen never writes landed itself.
+ * issue closed later by the ledger takes the ledger's step: Gen never writes landed itself.
  */
 export function gather(found: Read, now: Date) {
   const generator = gen(found.gen, now);
-  const runners = [generator, shipru(found.shipru, now)];
+  const runner = shipru(found.shipru, now);
+  const runners = [generator, runner];
   const plan = ledger(found.ledger, now);
   // The ledger owns the track of a plan item; work outside the plan keeps its runner's track.
   const closed = new Map(plan.work.filter((one) => ENDED.includes(one.step)).map((one) => [one.key, one]));
@@ -304,9 +311,10 @@ export function gather(found: Read, now: Date) {
     work: [...ran, ...plan.work.filter((one) => !held.has(one.key))],
     titles: plan.titles,
     generator,
+    runner,
     plan,
     problems: [...runners, plan].map((source) => source.problem).filter((one): one is string => one !== undefined),
-    samples: runners[1]?.samples ?? { working: [], review: [] },
+    samples: runner.samples ?? { working: [], review: [] },
   };
 }
 
@@ -469,10 +477,14 @@ function card(one: Work, now: Date, limit: Limit | undefined, track?: string, co
   const link = /#\d+$/.test(one.key)
     ? `<a href="work?${html(new URLSearchParams({ item: one.key }).toString())}">${html(name)}</a>`
     : linked(name, one.step === 'review' && one.pull ? one.pull : one.url);
+  const since = one.since === undefined ? 'time not recorded' : span(now.getTime() - one.since);
   const facts = [
     track,
     one.holder && one.holder !== one.who ? `${one.who}, ${one.holder}` : one.who,
-    one.since === undefined ? 'time not recorded' : span(now.getTime() - one.since),
+    one.step === 'proof'
+      ? `closed ${one.since === undefined ? 'date not known' : new Date(one.since).toISOString().slice(0, 10)}, no proof yet`
+      : since,
+    one.who !== 'Direct' && !one.pull && one.step !== 'proof' ? NO_PULL : undefined,
     slow,
     one.found ? 'found already done, nothing to change' : undefined,
     one.note,
@@ -519,6 +531,10 @@ function board(
           const lead = member?.(one.key);
           return card(one, now, rules[step], lead?.name, lead?.colour);
         });
+        if (step === 'proof' && cards.length > NEWEST) {
+          const more = cards.splice(NEWEST);
+          cards.push(`<details><summary>${more.length} more</summary>${more.join('')}</details>`);
+        }
         const more = step === 'waiting' && here.length > NEXT ? `<small>and ${here.length - NEXT} more</small>` : '';
         return `<td>${here.length ? `<b>${here.length}</b>` : ''}${cards.join('')}${more}</td>`;
       });
@@ -545,7 +561,7 @@ export function slice(found: Read, who: Who, now: Date): string {
 
 /** Work by holder and track. Keep the selected filters in the query the shell will use to refresh the board. */
 export function page(found: Read, now: Date, who?: Who, query = new URLSearchParams()): string {
-  const { work: gathered, titles, problems, samples, generator, plan } = gather(found, now);
+  const { work: gathered, titles, problems, samples, generator, runner, plan } = gather(found, now);
   const all = who ? gathered.filter((one) => one.who === who) : gathered;
   const rows = boardRows(
     all.map((one) => (GEN_ISSUE.test(one.track) ? { ...one, track: issue(one.track).key } : one)),
@@ -570,6 +586,11 @@ export function page(found: Read, now: Date, who?: Who, query = new URLSearchPar
   // With no record read, a zero would claim that nothing happened: every count is then not known.
   const none = problems.length === SOURCES;
   const count = (value: number): string => (none ? 'not known' : String(value));
+  const age = ({ written }: Source): string => {
+    if (written === undefined || written > now.getTime()) return 'not known';
+    const minutes = Math.floor((now.getTime() - written) / 60_000);
+    return `${minutes} minute${minutes === 1 ? '' : 's'} ago`;
+  };
   // An explicit empty list selects nobody. A broken link must not look like that choice.
   const keys = query.get('leads');
   const invalid =
@@ -643,7 +664,8 @@ export function page(found: Read, now: Date, who?: Who, query = new URLSearchPar
     heading("Gen's leads"),
     section.body,
     heading('Board'),
-    `<p class="note">${html(colours)} Blocked work stays in its column and says why. To do shows the next ${NEXT} of each track.</p>`,
+    `<p class="as-of">Issue ledger written ${age(plan)}; Shipru ${age(runner)}; Gen's leads ${age(generator)}</p>`,
+    `<p class="note">${html(colours)} Blocked work stays in its column and says why. To do shows the next ${NEXT} of each track. Proof is a merged pull request that closes the issue or a <code>${html('Proof: <link>')}</code> comment.</p>`,
     `<p class="note">Show: ${choices.join(' · ')}. Shipru and Gen are the runners; work outside every track comes first under All. Direct is a plan item that no runner holds: a person or a session works it, or it waits. Tracks follow the priority order.</p>`,
     invalid ? '<p class="problem">Invalid lead selection.</p>' : '',
     unavailable

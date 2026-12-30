@@ -86,20 +86,16 @@ test('the issue Now cell shows the open review in UTC and only links to GitHub',
     shown,
     /<td><a href="https:\/\/github\.com\/example\/repo\/pull\/9"[^>]*>in progress, in review since 2026-12-28 17:31<\/a><\/td>/,
   );
-  assert.match(
-    show({ review_since, review_url: 'https://user:password@github.com/example/repo/pull/9' }),
-    /<td>in progress, in review since 2026-12-28 17:31<\/td>/,
-  );
-  for (const [review_url, escaped] of [
-    ['https://github.com.example/pull/9', 'https://github.com.example/pull/9'],
-    ['https://github.com@example.org/pull/9', 'https://github.com@example.org/pull/9'],
-    ['https://github.com/example/repo/pull/9?<b>', 'https://github.com/example/repo/pull/9?&#60;b&#62;'],
-    ['<b>untrusted</b>', '&#60;b&#62;untrusted&#60;/b&#62;'],
+  for (const review_url of [
+    'https://user:password@github.com/example/repo/pull/9',
+    'https://github.com.example/pull/9',
+    'https://github.com@example.org/pull/9',
+    'https://github.com/example/repo/pull/9?<b>',
+    '<b>untrusted</b>',
   ]) {
-    assert.ok(
-      show({ review_since, review_url }).includes(
-        `<td>in progress, in review since 2026-12-28 17:31 (${escaped})</td>`,
-      ),
+    assert.match(
+      show({ review_since, review_url }),
+      /<td>in progress, in review since 2026-12-28 17:31, no pull request yet<\/td>/,
     );
   }
   assert.match(show({ review_since }), /<td>in progress, review status not known<\/td>/);
@@ -118,4 +114,24 @@ test('a stale record is left out of the counts and its fields read not known, ne
   assert.doesNotMatch(html, /moves? on the ledger|Nothing on the ledger/);
   assert.match(html, /<td>not known<\/td><td>not known<\/td>/);
   assert.match(html, /Not known: the paths record is not current/);
+});
+
+test('a Shipru branch search or lookalike URL cannot stand in for a pull request on either page', () => {
+  const url = 'https://github.com/acme/app/pull/12';
+  const show = (pull: string) => {
+    const runs = { ...shipru, rows: [{ ...shipru.rows[0], pull }] };
+    return [page({}, ledger, runs, 'krepis#7', now), board({ ledger, shipru: runs, gen: {} }, now)];
+  };
+  assert.ok(show(url)[0]?.includes(`href="${url}"`));
+  for (const pull of [
+    'https://github.com/acme/app/pulls?q=head:x',
+    url.replace('github.com', 'example.org'),
+    `${url}/files`,
+    `${url}?q=x`,
+  ]) {
+    for (const shown of show(pull)) {
+      assert.match(shown, /no pull request yet/);
+      assert.ok(!shown.includes(pull));
+    }
+  }
 });
