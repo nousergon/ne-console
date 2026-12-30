@@ -4,7 +4,7 @@ One row per module. A new module adds its row.
 
 | Module                    | The one thing it owns                                                                                                               |
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `src/main.ts`             | Route and refresh pages, keep unchanged Back office rows, share reads for 30 s (15 min if slow), log one JSON line per key step   |
+| `src/main.ts`             | Route and refresh pages, keep unchanged Back office rows, share reads for 30 s (15 min if slow), log one JSON line per key step     |
 | `src/menu.ts`             | The approved pages, in order                                                                                                        |
 | `src/page.ts`             | Render one page: the menu beside the page's content, and the shared style                                                           |
 | `src/text.ts`             | A page as plain text (colours in words, tables as rows, and literal preformatted text) for readers who cannot open the console      |
