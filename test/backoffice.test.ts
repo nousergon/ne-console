@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DECISIONS, page, read, WAITING } from '../src/backoffice.ts';
+import { runInNewContext } from 'node:vm';
+import { CHOICES, DECISIONS, page, read, WAITING } from '../src/backoffice.ts';
+import { serve } from '../src/main.ts';
 import type { S3 } from '../src/s3.ts';
 import { text } from '../src/text.ts';
 
@@ -156,4 +158,234 @@ test('a failed listing leaves the waiting queue visible and cannot claim there a
   assert.match(out, /No items are waiting/);
   assert.match(out, /decided list is not known/);
   assert.doesNotMatch(out, /No decision recorded|S3 answered/);
+});
+
+// Accepted by crucible_trader/exception_decision_writer.py. Keep independent of the page.
+const verdicts = { audit: ['confirm', 'reject'], break: ['agree', 'defer', 'correct'] };
+const natures = ['event', 'defect', 'detector'];
+const actions = [
+  'await_broker_corporate_action',
+  'book_corporate_action_manually',
+  'accept_partial_fill',
+  'investigate_cash',
+  'investigate_shares',
+  'investigate_position_count',
+  'investigate_order',
+  'rerun_after_feed',
+  'refresh_anchor',
+  'investigate_detector',
+];
+const proposal = { proposal_id: 'p"1', tenant: 'a&b', supersedes: 'previous' };
+const cash = { ...proposal, review: 'break', nature: 'event', action: 'close_suspense_cash' };
+
+test('decision forms cannot post extra fields, unsupported choices or a missing required note', async () => {
+  for (const [review, allowed] of Object.entries(verdicts)) {
+    const choices = CHOICES.filter((choice) => choice.review === review);
+    assert.deepEqual(
+      choices.map((choice) => choice.verdict),
+      allowed,
+    );
+    const out = await render([{ ...cash, review }]);
+    assert.doesNotMatch(out, /novalidate|formaction|formmethod/);
+    const sent = new Set<string>();
+    const corrections: string[] = [];
+    for (const [form] of out.matchAll(/<form\b[^>]*>[\s\S]*?<\/form>/g)) {
+      assert.match(form, /^<form method="post" action="\/back-office\/decide">/);
+      assert.match(form, /name="proposal_id" value="p&#34;1"/);
+      assert.match(form, /name="tenant" value="a&#38;b"/);
+      const verdict = /<button type="submit" name="verdict" value="([^"]+)">/.exec(form)?.[1];
+      assert.ok(verdict && allowed.includes(verdict));
+      sent.add(verdict);
+      const fields = ['proposal_id', 'tenant', 'verdict', 'note'];
+      if (review === 'audit') {
+        fields.push('supersedes');
+        assert.match(form, /name="supersedes" value="previous"/);
+      }
+      if (verdict === 'correct') {
+        fields.push('nature', 'action');
+        const nature = /name="nature" value="([^"]+)"/.exec(form)?.[1];
+        assert.ok(nature);
+        corrections.push(nature);
+        assert.match(form, /<select name="action" required>/);
+        assert.deepEqual(
+          [...form.matchAll(/<option value="([^"]+)">/g)].map((match) => match[1]),
+          actions,
+        );
+      }
+      assert.deepEqual([...form.matchAll(/ name="([^"]+)"/g)].map((match) => match[1]).sort(), fields.sort());
+      if (verdict === 'agree' || verdict === 'confirm') assert.match(form, /<input name="note">/);
+      else assert.ok(form.includes('<input name="note" required pattern=".*\\S.*">'));
+    }
+    assert.deepEqual([...sent], allowed);
+    assert.deepEqual(corrections, review === 'break' ? natures : []);
+  }
+});
+
+test('a correction cannot repeat the proposal but can change just the nature or just the action', async () => {
+  const out = await render([{ ...cash, proposed_nature: 'defect', proposed_action: 'investigate_cash' }]);
+  for (const nature of natures) {
+    const form = out.split('</form>').find((part) => part.includes(`name="nature" value="${nature}"`));
+    assert.ok(form);
+    assert.equal(form.includes('value="investigate_cash"'), nature !== 'defect');
+    assert.ok(form.includes('value="investigate_order"'));
+  }
+});
+
+test('a missing proposal field cannot bypass the unchanged correction check', async () => {
+  const out = await render([
+    { ...cash, action: null },
+    { ...cash, nature: '', action: 'investigate_cash' },
+  ]);
+  assert.doesNotMatch(out, /value="correct"/);
+  assert.match(out, /Correction unavailable/);
+});
+
+test('an audit preserves every superseded identifier and refuses a partial list', async () => {
+  const audit = { ...proposal, review: 'audit', supersedes: ['first', 'second'] };
+  const out = await render([audit]);
+  for (const [form] of out.matchAll(/<form\b[^>]*>[\s\S]*?<\/form>/g)) {
+    assert.deepEqual(
+      [...form.matchAll(/name="supersedes" value="([^"]+)"/g)].map((match) => match[1]),
+      audit.supersedes,
+    );
+  }
+  assert.match(out, /value="confirm"/);
+  assert.doesNotMatch(await render([{ ...audit, supersedes: ['first', null] }]), /<form/);
+});
+
+test('polling keeps an open correction and its focus while refreshing the queue and removing stale forms', async () => {
+  const server = serve(() => {}, '/next', {
+    sources: {},
+    trading: store({ generated_at: new Date().toISOString(), queue: [cash] }),
+  });
+  const html = await new Promise<string>((end) => {
+    server.emit('request', { url: '/next/p/back-office' }, { writeHead: () => ({ end }) });
+  });
+  const original = /<div><h3>[^<]*<\/h3>[\s\S]*?<\/details><\/div>/.exec(html)?.[0];
+  const script = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1];
+  assert.ok(original && script);
+
+  // Model the DOM operations that matter: changing `open` changes serialization,
+  // and disconnecting a focused element blurs it.
+  const focus = {};
+  const fragments = new Map<string, Child[]>();
+  const document = {
+    activeElement: null as object | null,
+    getElementById: () => own,
+    createElement: () => ({
+      content: { children: [] as Child[] },
+      set innerHTML(body: string) {
+        const children = fragments.get(body);
+        assert.ok(children);
+        this.content.children = children;
+      },
+    }),
+  };
+  type Child = {
+    outerHTML: string;
+    contains(node: object | null): boolean;
+    parentNode: object | null;
+    nextElementSibling: Child | null;
+    remove(): void;
+  };
+  const own = {
+    set innerHTML(body: string) {
+      this.children = [element(body)];
+    },
+    children: [] as Child[],
+    insertBefore(child: Child, before: Child | null) {
+      child.remove();
+      this.children.splice(before ? this.children.indexOf(before) : this.children.length, 0, child);
+    },
+  };
+  function element(outerHTML: string, control?: object): Child {
+    return {
+      outerHTML,
+      contains: (node: object | null) => node === control,
+      get parentNode() {
+        return own.children.includes(this) ? own : null;
+      },
+      get nextElementSibling() {
+        return own.children[own.children.indexOf(this) + 1] ?? null;
+      },
+      remove() {
+        if (!this.parentNode) return;
+        own.children.splice(own.children.indexOf(this), 1);
+        if (this.contains(document.activeElement)) document.activeElement = null;
+      },
+    };
+  }
+  const row = element(original, focus);
+  const other = element('<div><h3>Another proposal</h3></div>');
+  own.children.push(row, other);
+  let poll: () => Promise<void> = async () => assert.fail('No refresh scheduled');
+  let incoming = [element(other.outerHTML), element(original)];
+  let ready = Promise.resolve();
+  let status = 200;
+  let timedOut = false;
+  runInNewContext(script, {
+    document,
+    AbortSignal: {
+      timeout: (ms: number) =>
+        timedOut ? AbortSignal.abort(new DOMException('', 'TimeoutError')) : AbortSignal.timeout(ms),
+    },
+    setInterval: (tick: typeof poll) => {
+      poll = tick;
+    },
+    fetch: async (_url: string, options?: RequestInit) => {
+      options?.signal?.throwIfAborted();
+      const body = incoming.map((child) => child.outerHTML).join('');
+      fragments.set(body, incoming);
+      await ready;
+      return new Response(body, { status });
+    },
+  });
+  row.outerHTML = original.replace('<details>', '<details open="">');
+  document.activeElement = focus;
+  await poll();
+  assert.equal(own.children[0], other);
+  assert.equal(own.children[1], row);
+  assert.equal(document.activeElement, focus);
+  assert.match(row.outerHTML, /<details open/);
+
+  // An older poll may finish after a newer one has removed the form.
+  const delayed = Promise.withResolvers<void>();
+  incoming = [element(original)];
+  ready = delayed.promise;
+  const older = poll();
+  const stale = element('<p>Out of date</p>');
+  incoming = [stale];
+  ready = Promise.resolve();
+  await poll();
+  assert.deepEqual(own.children, [stale]);
+  delayed.resolve();
+  await older;
+  assert.deepEqual(own.children, [stale]);
+
+  incoming = [element(original)];
+  await poll();
+  assert.deepEqual(own.children, incoming);
+  status = 503;
+  await poll();
+  assert.equal(own.children.length, 1);
+  assert.match(own.children[0]?.outerHTML ?? '', /Decisions are unavailable/);
+  status = 200;
+  await poll();
+  assert.deepEqual(own.children, incoming);
+  timedOut = true;
+  await poll();
+  assert.match(own.children[0]?.outerHTML ?? '', /Decisions are unavailable/);
+});
+
+test('an untrusted queue or a missing decision identity cannot authorize a post', async () => {
+  for (const when of ['2025-12-01T12:00:00Z', '2026-01-02T12:00:00Z']) {
+    assert.doesNotMatch(await render([cash], when), /<form/);
+  }
+  assert.doesNotMatch(
+    await render([
+      { ...cash, tenant: '' },
+      { ...cash, review: 'audit', supersedes: null },
+    ]),
+    /<form/,
+  );
 });
