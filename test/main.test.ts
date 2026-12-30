@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { serve } from '../src/main.ts';
 import { MENU } from '../src/menu.ts';
 import { render } from '../src/page.ts';
+import { text, tiles } from '../src/text.ts';
 
 async function started(base: string) {
   const server = serve(() => {}, base);
@@ -85,8 +86,7 @@ test('every page listed on /text answers, and every built page is listed, except
   assert.deepEqual(builders.filter((slug) => !moved.has(slug)).sort(), MENU.items.map((item) => item.slug).sort());
 });
 
-test('a page read as text keeps its colours in words and its record text, and runs nothing', async () => {
-  const { text } = await import('../src/text.ts');
+test('a page read as text keeps its colours in words and its record text, and runs nothing', () => {
   const out = text(
     '<p class="verdict" style="background:#fdd8d8">2 &#60;b&#62;bad&#60;/b&#62; things.</p><script>x()</script>' +
       '<div class="tiles"><div class="tile" style="background:#fde9c8"><b>–</b><span>Spend</span><small>not read</small></div></div>' +
@@ -96,4 +96,45 @@ test('a page read as text keeps its colours in words and its record text, and ru
   assert.match(out, /- Spend: – \(not read\) \[AMBER, not known\]/);
   assert.match(out, /\| ok \/ fine \[GREEN\] \|/);
   assert.doesNotMatch(out, /x\(\)/);
+});
+
+test('tile data keeps punctuation and decodes entities without folding notes into values or changing the text', () => {
+  const page =
+    '<div class="tiles"><div class="tile" style="background:#d7f5dd"><b>ready (now)</b><span>Units &#38; checks:</span><small>of (3)</small></div></div>' +
+    '<h2>Other figures</h2><div class="tiles"><div class="tile" style="background:#f3f4f6"><b>[&#60;3]</b><span>Count</span></div></div>';
+  assert.deepEqual(tiles(page), [
+    { label: 'Units & checks:', value: 'ready (now)' },
+    { label: 'Count', value: '[<3]' },
+  ]);
+  assert.equal(
+    text(page),
+    '- Units & checks:: ready (now) (of (3)) [GREEN]\n\n## Other figures\n- Count: [<3] [GREY]\n',
+  );
+});
+
+test('a tile missing its value does not report an empty figure', () => {
+  assert.throws(() => tiles('<div class="tile"><span>Count</span></div>'));
+});
+
+test('the tile route under the base serves uncached JSON and distinguishes a tileless page from an unknown slug', async () => {
+  const { server, url } = await started('/next');
+  try {
+    const platform = await fetch(`${url}/next/tiles/platform`);
+    assert.equal(platform.status, 200);
+    assert.equal(platform.headers.get('content-type'), 'application/json');
+    assert.equal(platform.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await platform.json(), [
+      { label: 'Units failed', value: '–' },
+      { label: 'Disk used', value: '–' },
+      { label: 'CPU used by services', value: '–' },
+      { label: 'Memory held by services', value: '–' },
+      { label: 'Alert delivery', value: 'not known' },
+    ]);
+    const wiki = await fetch(`${url}/next/tiles/wiki`);
+    assert.equal(wiki.status, 200);
+    assert.deepEqual(await wiki.json(), []);
+    assert.equal((await fetch(`${url}/next/tiles/not-a-page`)).status, 404);
+  } finally {
+    server.close();
+  }
 });

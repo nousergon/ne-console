@@ -1,7 +1,8 @@
 /**
  * A page as plain text, for a reader who cannot open the console: its verdict and tiles with their colour in words,
  * headings, tables as Markdown rows, and notes. Charts are left out. It reads only the HTML this shell writes, so a
- * small tag walk is enough; record text is decoded back from the entities `html()` wrote.
+ * small tag walk is enough; record text is decoded back from the entities `html()` wrote. The tiles also serve the
+ * daily figures check directly.
  */
 
 const COLOUR: Record<string, string> = {
@@ -24,24 +25,45 @@ const marked = (words: string, attributes: string): string => {
   return named ? `${words} [${named}]` : words;
 };
 
-export function text(page: string): string {
-  const out: string[] = [];
+function* blocks(page: string) {
   const body = page.replace(/<(script|style|svg)\b[\s\S]*?<\/\1>/g, '');
   const block =
     /<(p|h2|h3|li|summary|pre)\b([^>]*)>([\s\S]*?)<\/\1>|<div class="tile"([^>]*)>([\s\S]*?)<\/div>|<table>([\s\S]*?)<\/table>/g;
+  for (const [, tag, attributes = '', inner = '', tileAttributes = '', markup, rows] of body.matchAll(block)) {
+    const tile = markup === undefined ? undefined : readTile(markup, tileAttributes);
+    yield { tag, attributes, inner, tile, rows };
+  }
+}
+
+function readTile(markup: string, attributes: string) {
+  const part = (name: string): string | undefined => {
+    const found = new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(markup)?.[1];
+    return found === undefined ? undefined : clean(found);
+  };
+  const value = part('b');
+  const label = part('span');
+  if (value === undefined || label === undefined) throw new Error('A tile is missing its label or value');
+  return { value, label, note: part('small'), colour: colour(attributes) ?? 'GREY' };
+}
+
+export function tiles(page: string): { label: string; value: string }[] {
+  const out = [];
+  for (const { tile } of blocks(page)) {
+    if (tile !== undefined) out.push({ value: tile.value, label: tile.label });
+  }
+  return out;
+}
+
+export function text(page: string): string {
+  const out: string[] = [];
   let endsWithPre = false;
-  for (const found of body.matchAll(block)) {
-    const [, tag, attributes = '', inner = '', tileAttributes, tile, rows] = found;
+  for (const { tag, attributes, inner, tile, rows } of blocks(page)) {
     endsWithPre = tag === 'pre';
     if (endsWithPre) {
       // Like the browser, drop the one newline supplied by the markup, not whitespace from the record.
       out.push(decode(inner.replace(/^\n/, '')));
     } else if (tile !== undefined) {
-      const part = (name: string): string => clean(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(tile)?.[1] ?? '');
-      const note = part('small');
-      out.push(
-        `- ${part('span')}: ${part('b')}${note ? ` (${note})` : ''} [${colour(tileAttributes ?? '') ?? 'GREY'}]`,
-      );
+      out.push(`- ${tile.label}: ${tile.value}${tile.note ? ` (${tile.note})` : ''} [${tile.colour}]`);
     } else if (rows !== undefined) {
       const lines = [...rows.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/g)].map((row) =>
         [...(row[1] ?? '').matchAll(/<t[hd]\b([^>]*)>([\s\S]*?)<\/t[hd]>/g)].map((one) =>
