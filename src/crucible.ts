@@ -13,6 +13,7 @@ import type { S3 } from './s3.ts';
 export const KEYS = {
   perf: 'ops/perf/latest.json',
   orders: 'crucible/trader/execution_shortfall/',
+  statements: 'crucible/trader/broker_statements/',
   books: 'crucible/trader/order_books/',
   reconciliations: 'crucible/trader/reconciliation/',
   champions: 'crucible/champions/',
@@ -41,6 +42,9 @@ export type Read = {
   orders?: Json;
   ordersDay?: string;
   ordersSkipped?: number;
+  statements?: Json;
+  statementsDay?: string;
+  statementsSkipped?: number;
   book?: Json;
   reconciliations: Json[];
   reconciliationDay?: string;
@@ -99,11 +103,12 @@ export async function read(research: S3 | undefined, trading: S3 | undefined): P
   const found: Read = { reconciliations: [], champions: [], problems: [] };
   if (research === undefined) found.problems.push('The page has no research record store configured.');
   if (trading === undefined) found.problems.push('The page has no trading record store configured.');
-  const [perf, orders, books, reconciliations, champions] = await Promise.allSettled([
+  const [perf, orders, statements, books, reconciliations, champions] = await Promise.allSettled([
     research === undefined
       ? Promise.reject(new Error('unread'))
       : research.get(KEYS.perf).then((text) => object(JSON.parse(text))),
     trading === undefined ? Promise.reject(new Error('unread')) : recent(trading, KEYS.orders, 1),
+    trading === undefined ? Promise.reject(new Error('unread')) : recent(trading, KEYS.statements, 1),
     trading === undefined ? Promise.reject(new Error('unread')) : recent(trading, KEYS.books, 1),
     trading === undefined
       ? Promise.reject(new Error('unread'))
@@ -128,6 +133,12 @@ export async function read(research: S3 | undefined, trading: S3 | undefined): P
   const session = latest && !latest.unread ? latest.records.at(-1) : undefined;
   if (session) found.orders = session;
   else if (trading !== undefined) found.problems.push('The latest session record could not be read.');
+  const statement = statements.status === 'fulfilled' ? statements.value : undefined;
+  if (statement?.day !== undefined) found.statementsDay = statement.day;
+  if (statement !== undefined) found.statementsSkipped = statement.skipped;
+  const statementRecord = usable(statement?.records.at(-1));
+  if (statementRecord) found.statements = statementRecord;
+  else if (trading !== undefined) found.problems.push('The broker statement could not be read.');
   const book = usable(books.status === 'fulfilled' ? books.value.records.at(-1) : undefined);
   if (book) found.book = book;
   else if (trading !== undefined) found.problems.push('The latest order book could not be read.');
@@ -142,6 +153,54 @@ export async function read(research: S3 | undefined, trading: S3 | undefined): P
     );
   if (champions.status === 'fulfilled') found.champions = champions.value;
   return found;
+}
+
+/** The broker statement's positions, as a list; an object keyed by symbol is also read as positions. */
+function positionsOf(record: Json | undefined): Json[] | undefined {
+  const raw = record?.positions;
+  if (Array.isArray(raw)) return raw.map(object);
+  if (typeof raw === 'object' && raw !== null) {
+    return Object.entries(raw as Record<string, unknown>).map(([symbol, value]) =>
+      typeof value === 'object' && value !== null ? { symbol, ...object(value) } : { symbol, shares: value },
+    );
+  }
+  return undefined;
+}
+
+/** A position row's share count, from the field names broker statements use. */
+function sharesOf(row: Json): number | undefined {
+  return num(row.shares) ?? num(row.quantity) ?? num(row.qty) ?? num(row.position);
+}
+
+/** The account's cash in a broker statement, from its usual field names. */
+function cashOf(record: Json | undefined): number | undefined {
+  if (record === undefined) return undefined;
+  const account = object(record.account);
+  const balances = object(record.balances);
+  const candidates: unknown[] = [
+    record.cash,
+    record.cash_usd,
+    record.cash_balance,
+    record.cash_balance_usd,
+    record.total_cash,
+    record.total_cash_usd,
+    account.cash,
+    account.cash_usd,
+    account.cash_balance,
+    account.cash_balance_usd,
+    account.total_cash,
+    balances.cash,
+    balances.cash_usd,
+    balances.total_cash,
+  ];
+  for (const candidate of candidates) {
+    const direct = num(candidate);
+    if (direct !== undefined) return direct;
+    const nested = object(candidate);
+    const amount = num(nested.amount) ?? num(nested.usd) ?? num(nested.value);
+    if (amount !== undefined) return amount;
+  }
+  return undefined;
 }
 
 /** Clean days against the broker, counted back from the newest. */
@@ -519,6 +578,35 @@ export function page(found: Read, components: string, now: Date, nameLimitPct?: 
         ? 'Not known: the latest trading day record has no orders list.'
         : `No orders were sent for ${keyDay}.`,
   );
+  const statementDay = found.statementsDay;
+  const statementSkipped = found.statementsSkipped ?? 0;
+  const statementRecord = found.statements;
+  const positionList = positionsOf(statementRecord);
+  const statementDayMatches = statementDay !== undefined && text(statementRecord?.trading_day) === statementDay;
+  const staleStatement =
+    statementDay !== undefined && calendarDaysBehind(statementDay, now) > LATEST_DAY_MAX_DAYS
+      ? `The broker holdings table is out of date: its newest statement is for ${statementDay}, more than ${LATEST_DAY_MAX_DAYS} calendar days ago.`
+      : undefined;
+  const brokerHoldings = table(
+    ['Trading day', 'Symbol', 'Shares'],
+    (positionList ?? []).map((row) => ({
+      cells: [
+        statementDayMatches && (text(row.trading_day) || text(row.date) || text(row.as_of)) === statementDay
+          ? statementDay
+          : 'unknown',
+        text(row.symbol) || text(row.ticker) || 'unknown',
+        String(sharesOf(row) ?? '–'),
+      ],
+    })),
+    statementDay === undefined || statementRecord === undefined
+      ? 'Not known: the broker statement is missing or could not be read.'
+      : positionList === undefined
+        ? 'Not known: the broker statement has no positions list.'
+        : statementDayMatches
+          ? `The broker reports no positions held for ${statementDay}.`
+          : 'The broker reports no positions, but the statement date is unknown.',
+  );
+  const cash = cashOf(statementRecord);
   const reconDay = found.reconciliationDay;
   const reconSkipped = found.reconciliationSkipped ?? 0;
   const reconRecord = found.reconciliations.at(-1);
@@ -585,6 +673,11 @@ export function page(found: Read, components: string, now: Date, nameLimitPct?: 
     skippedNote(skipped),
     `<h3>${html(`Orders sent for ${keyDay ?? 'an unknown day'}`)}</h3>`,
     latestDayTable,
+    `<h3>${html(`What the broker reports holding for ${statementDay ?? 'an unknown day'}`)}</h3>`,
+    staleStatement ? `<p class="problem">${html(staleStatement)}</p>` : '',
+    skippedNote(statementSkipped),
+    brokerHoldings,
+    `<p class="note">${html(`Cash: ${cash === undefined ? 'not known' : usd(cash)}`)}</p>`,
     staleRecon ? `<p class="problem">${html(staleRecon)}</p>` : '',
     skippedNote(reconSkipped),
     `<h3>${html(`Did our books match the broker for ${reconDay ?? 'an unknown day'}`)}</h3>`,

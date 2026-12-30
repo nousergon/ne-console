@@ -6,6 +6,7 @@ import { text as plain } from '../src/text.ts';
 
 const now = new Date('2026-12-24T18:00:00Z');
 const key = (day: string) => `${KEYS.orders}${day}.json`;
+const statementKey = (day: string) => `${KEYS.statements}${day}.json`;
 
 function store(files: Record<string, string>, failed: string[] = []): S3 {
   return {
@@ -125,6 +126,124 @@ test('orders are read when only the trading store is configured', async () => {
   const html = page(await read(undefined, s3), '', now);
   assert.match(html, /<h3>Orders sent for 2026-12-23<\/h3>/);
   assert.match(html, /SOLO/);
+});
+
+test('the newest broker statement reports holdings under the key date and its cash', async () => {
+  const html = await render({
+    [statementKey('2026-12-22')]: JSON.stringify({
+      trading_day: '2026-12-22',
+      positions: [{ trading_day: '2026-12-22', symbol: 'OLDER', shares: 1 }],
+    }),
+    [statementKey('2026-12-23')]: JSON.stringify({
+      trading_day: '2026-12-23',
+      cash: 2000,
+      positions: [{ trading_day: '2026-12-23', symbol: 'NEWEST', shares: 42 }],
+    }),
+  });
+  assert.match(html, /<h3>What the broker reports holding for 2026-12-23<\/h3>/);
+  assert.match(html, /<td[^>]*>2026-12-23<\/td><td>NEWEST<\/td><td>42<\/td>/);
+  assert.doesNotMatch(html, /OLDER/);
+  assert.match(html, /Cash: \$2,000/);
+});
+
+test('a holding row with a missing symbol or mismatched date shows what is missing as unknown', async () => {
+  const html = await render({
+    [statementKey('2026-12-23')]: JSON.stringify({
+      trading_day: '2026-12-23',
+      positions: [
+        { symbol: 'MISSING', shares: 1 },
+        { trading_day: '2026-12-22', symbol: 'DIFFERS', shares: 2 },
+        { trading_day: '2026-12-23', shares: 3 },
+        { date: '2026-12-23', symbol: 'DATED', shares: 4 },
+      ],
+    }),
+  });
+  assert.match(html, /<td[^>]*>unknown<\/td><td>MISSING<\/td><td>1<\/td>/);
+  assert.match(html, /<td[^>]*>unknown<\/td><td>DIFFERS<\/td><td>2<\/td>/);
+  assert.match(html, /<td[^>]*>2026-12-23<\/td><td>unknown<\/td><td>3<\/td>/);
+  assert.match(html, /<td[^>]*>2026-12-23<\/td><td>DATED<\/td><td>4<\/td>/);
+  assert.match(html, /<h3>What the broker reports holding for 2026-12-23<\/h3>/);
+});
+
+test('a statement whose trading_day is missing or differs shows dated rows as unknown', async () => {
+  const missing = await render({
+    [statementKey('2026-12-23')]: JSON.stringify({
+      positions: [{ trading_day: '2026-12-23', symbol: 'NO_STATEMENT_DAY', shares: 1 }],
+    }),
+  });
+  assert.match(missing, /<h3>What the broker reports holding for 2026-12-23<\/h3>/);
+  assert.match(missing, /<td[^>]*>unknown<\/td><td>NO_STATEMENT_DAY<\/td><td>1<\/td>/);
+  assert.doesNotMatch(missing, /<td[^>]*>2026-12-23<\/td><td>NO_STATEMENT_DAY<\/td>/);
+  const differs = await render({
+    [statementKey('2026-12-23')]: JSON.stringify({
+      trading_day: '2026-12-22',
+      positions: [{ trading_day: '2026-12-23', symbol: 'WRONG_STATEMENT_DAY', shares: 2 }],
+    }),
+  });
+  assert.match(differs, /<td[^>]*>unknown<\/td><td>WRONG_STATEMENT_DAY<\/td><td>2<\/td>/);
+  assert.doesNotMatch(differs, /<td[^>]*>2026-12-23<\/td><td>WRONG_STATEMENT_DAY<\/td>/);
+});
+
+test('an empty positions list with a missing or different statement date does not claim no positions for the key date', async () => {
+  const missing = await render({
+    [statementKey('2026-12-23')]: JSON.stringify({ positions: [] }),
+  });
+  assert.doesNotMatch(missing, /no positions held for 2026-12-23/);
+  assert.match(missing, /statement date is unknown/);
+  const differs = await render({
+    [statementKey('2026-12-23')]: JSON.stringify({ trading_day: '2026-12-22', positions: [] }),
+  });
+  assert.doesNotMatch(differs, /no positions held for 2026-12-23/);
+  assert.match(differs, /statement date is unknown/);
+});
+
+test('a missing or unreadable broker statement says the holdings table is not known', async () => {
+  const missing = await render({});
+  assert.match(missing, /Not known: the broker statement is missing or could not be read\./);
+  assert.match(missing, /The broker statement could not be read\./);
+  assert.match(missing, /Cash: not known/);
+  const unread = await render({ [statementKey('2026-12-23')]: JSON.stringify({ positions: [] }) }, [
+    statementKey('2026-12-23'),
+  ]);
+  assert.match(unread, /Not known: the broker statement is missing or could not be read\./);
+  assert.doesNotMatch(unread, /no positions held/);
+  const denied: S3 = {
+    list: async () => {
+      throw new Error('denied');
+    },
+    get: async () => '',
+  };
+  const blocked = page(await read(undefined, denied), '', now);
+  assert.match(blocked, /Not known: the broker statement is missing or could not be read\./);
+  assert.match(blocked, /The broker statement could not be read\./);
+});
+
+test('a newest broker statement older than 4 calendar days is marked out of date with the reason', async () => {
+  const stale = await render({
+    [statementKey('2026-12-19')]: JSON.stringify({ trading_day: '2026-12-19', positions: [] }),
+  });
+  assert.match(stale, /The broker holdings table is out of date: its newest statement is for 2026-12-19/);
+  assert.match(stale, /more than 4 calendar days ago/);
+  const current = await render({
+    [statementKey('2026-12-20')]: JSON.stringify({ trading_day: '2026-12-20', positions: [] }),
+  });
+  assert.doesNotMatch(current, /The broker holdings table is out of date/);
+});
+
+test('an invalid broker statement key is skipped and counted, and a script in a symbol is escaped', async () => {
+  const html = await render({
+    [statementKey('2026-02-30')]: JSON.stringify({ positions: [{ symbol: 'INVALID', shares: 1 }] }),
+    [statementKey('2026-12-23')]: JSON.stringify({
+      trading_day: '2026-12-23',
+      positions: [{ trading_day: '2026-12-23', symbol: '<script>alert(1)</script>', shares: 5 }],
+    }),
+  });
+  assert.match(html, /<h3>What the broker reports holding for 2026-12-23<\/h3>/);
+  assert.match(html, /Skipped 1 key that is not a real calendar date\./);
+  assert.doesNotMatch(html, /INVALID/);
+  assert.doesNotMatch(html, /<script>alert\(1\)<\/script>/);
+  assert.match(html, /&#60;script&#62;alert\(1\)&#60;\/script&#62;/);
+  assert.doesNotMatch(html, /href="[^"]*s3/);
 });
 
 test('an incomplete fill marks its row red while a complete fill marks it green in both views', async () => {
