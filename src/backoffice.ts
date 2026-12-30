@@ -1,24 +1,55 @@
-/** Back office: what waits for a decision or a check, from the trader's queue. */
-import { heading, verdict } from './blocks.ts';
+/** Back office: the trader's waiting queue and recent decisions. */
+import { heading, table, verdict } from './blocks.ts';
 import { html } from './page.ts';
-import { clock, instant, type Json, json, num, object } from './record.ts';
+import { clock, instant, type Json, json, num, object, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 export const WAITING = 'crucible/trader/exception_scores/current.json';
+export const DECISIONS = 'crucible/trader/exception_decisions/';
+const LIMIT = 200;
 const MAX_AGE_DAYS = 2;
 
-type Read = { made: number; queue: Json[] } | { problem: string };
+type Waiting = { made: number; queue: Json[] } | { problem: string };
 const isItem = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value);
 
-export async function read(s3: S3 | undefined): Promise<Read> {
+async function readWaiting(s3: S3 | undefined): Promise<Waiting> {
   const found = await json(s3, WAITING);
-  const fail = (why: string): Read => ({ problem: `What waits is not known: ${why}.` });
+  const fail = (why: string): Waiting => ({ problem: `What waits is not known: ${why}.` });
   const { queue } = found;
   if (!Object.keys(found).length) return fail('the waiting record could not be read');
   if (!Array.isArray(queue) || !queue.every(isItem)) return fail('the record has no valid queue');
   const made = instant(found.generated_at);
   if (made === undefined) return fail('the record has no valid generation time');
   return { made, queue };
+}
+
+async function readDecisions(s3: S3 | undefined) {
+  if (!s3) return undefined;
+  const listed = await s3.list(DECISIONS).catch(() => undefined);
+  if (!listed) return undefined;
+  const keys = listed
+    .map(({ key }) => key)
+    .filter((key) => {
+      if (!key.startsWith(DECISIONS)) return false;
+      const day = /^([^/]+)\/[^/]+\.json$/.exec(key.slice(DECISIONS.length))?.[1];
+      return instant(`${day}T00:00:00Z`) !== undefined;
+    })
+    .sort()
+    .reverse();
+  const rows = await Promise.all(
+    keys.slice(0, LIMIT).map(async (key) => {
+      const row = await json(s3, key);
+      const day = key.slice(DECISIONS.length, key.lastIndexOf('/'));
+      return { row, day, at: instant(row.decided_at) };
+    }),
+  );
+  return { total: keys.length, rows };
+}
+
+export async function read(s3: S3 | undefined) {
+  const [waiting, decisions] = await Promise.all([readWaiting(s3), readDecisions(s3)]);
+  const failed = 'problem' in waiting || !decisions || decisions.rows.some(({ at }) => at === undefined);
+  return { waiting, decisions, ...(failed ? { problem: true } : {}) };
 }
 
 const CHECK = {
@@ -67,7 +98,7 @@ function item(row: Json): string {
 
 const age = (row: Json): number => num(row.age_trading_days) ?? -1;
 
-export function page(found: Read, now: Date): string {
+function waitingPage(found: Waiting, now: Date): string {
   if ('problem' in found) return verdict(found.problem, 'unknown');
   const elapsed = now.getTime() - found.made;
   const when = clock(new Date(found.made));
@@ -93,4 +124,43 @@ export function page(found: Read, now: Date): string {
       ? heading('Other items waiting') + other.map((row) => `<pre>\n${html(JSON.stringify(row))}</pre>`).join('')
       : '')
   );
+}
+
+const COLUMNS = {
+  decided_at: 'Decided at',
+  decided_by: 'Decided by',
+  verdict: 'Verdict',
+  class: 'Class',
+  trading_day: 'Trading day',
+  proposed_nature: 'Proposed nature',
+  proposed_action: 'Proposed action',
+  decided_nature: 'Decided nature',
+  decided_action: 'Decided action',
+  note: 'Note',
+  proposal_id: 'Proposal ID',
+};
+
+type Read = Awaited<ReturnType<typeof read>>;
+
+function decidedPage(found: Read['decisions']): string {
+  if (!found) return verdict('The decided list is not known.', 'unknown');
+  const { rows, total } = found;
+  const count = total ? `<p>${html(`${rows.length} newest of ${total}`)}</p>` : '';
+  return (
+    count +
+    table(
+      Object.values(COLUMNS),
+      rows
+        .toSorted((a, b) => (b.at ?? -Infinity) - (a.at ?? -Infinity))
+        .map(({ row, day, at }) => {
+          if (at === undefined) return { cells: [`${day}: decision could not be read.`], tone: 'unknown' };
+          return { cells: Object.keys(COLUMNS).map((key) => text(row[key]) || '–') };
+        }),
+      'No decision recorded.',
+    )
+  );
+}
+
+export function page(found: Read, now: Date): string {
+  return waitingPage(found.waiting, now) + heading('Decided, newest first') + decidedPage(found.decisions);
 }
