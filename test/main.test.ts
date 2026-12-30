@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
-import { OWN, serve } from '../src/main.ts';
+import { serve } from '../src/main.ts';
 import { MENU } from '../src/menu.ts';
 import { render } from '../src/page.ts';
 
@@ -20,11 +21,11 @@ test('the menu holds the approved pages and nothing else (Work and Shipru added 
       'Data',
       'Shipru',
       'Gen',
-      'Neo',
       'Router',
       'Plan',
       'Work',
       'Delivery',
+      'Back office',
       'Costs',
       'Platform',
       'Wiki',
@@ -58,16 +59,16 @@ test('a saved Now or Actions link lands on Home, which replaced them', async () 
   assert.match(home, /no record store configured/);
 });
 
-test('the text index lists every built page under the base path, and each text view answers', async () => {
-  const { server, url } = await started('/next');
+test('every page listed on /text answers, and every built page is listed, except the moved pages', async () => {
+  const { server, url } = await started('');
   try {
-    const listed = (await (await fetch(`${url}/next/text`)).text()).trim().split('\n');
+    const listed = (await (await fetch(`${url}/text`)).text()).trim().split('\n');
     assert.deepEqual(
       listed,
       MENU.items.map((item) => item.slug),
     );
     for (const item of MENU.items) {
-      const response = await fetch(`${url}/next/text/${item.slug}`);
+      const response = await fetch(`${url}/text/${item.slug}`);
       const body = await response.text();
       assert.equal(response.status, 200, item.slug);
       assert.ok(body.startsWith(`# ${item.title}\n`), item.slug);
@@ -75,20 +76,13 @@ test('the text index lists every built page under the base path, and each text v
   } finally {
     server.close();
   }
-  assert.deepEqual(Object.keys(OWN).sort(), MENU.items.map((item) => item.slug).sort());
-});
-
-test('the Neo menu link opens its agent page under the base path', async () => {
-  const { server, url } = await started('/next');
-  try {
-    const response = await fetch(`${url}/next/p/neo`);
-    const body = await response.text();
-    assert.equal(response.status, 200);
-    assert.match(body, /href="\/next\/p\/neo"/);
-    assert.match(body, /Neo's checks/);
-  } finally {
-    server.close();
-  }
+  // A page added to OWN but not the menu is never read, and a menu entry without a builder answers 404. OWN is not
+  // exported, so read its builders from the source. The moved pages (now, actions) land on Home.
+  const source = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
+  const own = source.slice(source.indexOf('const OWN'), source.indexOf('\n};', source.indexOf('const OWN')));
+  const builders = [...own.matchAll(/^ {2}(['"]?)([a-z0-9-]+)\1: async/gm)].map((match) => match[2] ?? '');
+  const moved = new Set(['now', 'actions']);
+  assert.deepEqual(builders.filter((slug) => !moved.has(slug)).sort(), MENU.items.map((item) => item.slug).sort());
 });
 
 test('a page read as text keeps its colours in words and its record text, and runs nothing', async () => {

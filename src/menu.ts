@@ -3,8 +3,6 @@
  * a decision, so it is a line here, not a row in a table.
  */
 
-import { AGENTS } from './gen.ts';
-
 export type Item = { slug: string; title: string; group: 'Products' | 'Organisation' | '' };
 export type Menu = { items: Item[] };
 
@@ -14,11 +12,12 @@ export const MENU: Menu = {
     { slug: 'crucible', title: 'Crucible', group: 'Products' },
     { slug: 'data', title: 'Data', group: 'Products' },
     { slug: 'shipru', title: 'Shipru', group: 'Products' },
-    ...AGENTS.map(({ slug, title }): Item => ({ slug, title, group: 'Products' })),
+    { slug: 'gen', title: 'Gen', group: 'Products' },
     { slug: 'router', title: 'Router', group: 'Products' },
     { slug: 'plan', title: 'Plan', group: 'Organisation' },
     { slug: 'work', title: 'Work', group: 'Organisation' },
     { slug: 'delivery', title: 'Delivery', group: 'Organisation' },
+    { slug: 'back-office', title: 'Back office', group: 'Organisation' },
     { slug: 'costs', title: 'Costs', group: 'Organisation' },
     { slug: 'platform', title: 'Platform', group: 'Organisation' },
     { slug: 'wiki', title: 'Wiki', group: 'Organisation' },

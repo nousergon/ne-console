@@ -151,6 +151,7 @@ export function week(found: Json | undefined, titles: Map<string, string>, now: 
       label,
       shown,
       mine,
+      some,
       cells: [
         shown,
         String(mine.length),
@@ -171,9 +172,18 @@ export function week(found: Json | undefined, titles: Map<string, string>, now: 
         cells: [label, { text: title, href: url }, milestoned === undefined ? '–' : pacific(milestoned)],
       })),
   );
+  const completed = trackRows
+    .flatMap(({ label, some }) =>
+      some.flatMap(({ state, closed, title, url, added }) =>
+        state === 'finished' && closed !== undefined
+          ? [{ closed, cells: [{ text: title, href: url }, label, pacific(closed), added ? 'yes' : 'no'] }]
+          : [],
+      ),
+    )
+    .sort((a, b) => b.closed - a.closed);
   // Added issues take their track's name from the track table, newest first.
   const late = trackRows
-    .flatMap(({ shown, key }) => (groups.get(key) ?? []).flatMap((row) => (row.added ? [{ row, shown }] : [])))
+    .flatMap(({ shown, some }) => some.flatMap((row) => (row.added ? [{ row, shown }] : [])))
     .sort((a, b) => b.row.milestoned - a.row.milestoned);
   const result: Week = {
     tile: {
@@ -185,7 +195,11 @@ export function week(found: Json | undefined, titles: Map<string, string>, now: 
       ['Track', 'Expected', 'Finished', 'Score', 'Not planned', 'Added'],
       trackRows,
       '',
-    )}${heading('Left this week')}${table(['Track', 'Issue', 'On the plan since'], left, 'Every expected issue is finished.')}${heading('Added this week')}<p class="note">${html('Issues put on the plan after it started are counted apart and not in the score.')}</p>${table(
+    )}${heading('Left this week')}${table(['Track', 'Issue', 'On the plan since'], left, 'Every expected issue is finished.')}${heading('Finished this week')}${table(
+      ['Issue', 'Track', 'Finished', 'Added'],
+      completed,
+      'Nothing is finished yet.',
+    )}${heading('Added this week')}<p class="note">${html('Issues put on the plan after it started are counted apart and not in the score.')}</p>${table(
       ['Issue', 'Track', 'Added on', 'State'],
       late.map(({ row, shown }) => ({
         cells: [{ text: row.title, href: row.url }, shown, `${utcMinute(row.milestoned)} UTC`, row.state],

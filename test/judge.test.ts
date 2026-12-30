@@ -214,9 +214,8 @@ test('a page that only shows figures is never green', () => {
 });
 
 test("Gen's failed test names the check that failed before the wording notes", async () => {
-  const { AGENTS, page } = await import('../src/gen.ts');
+  const { page } = await import('../src/gen.ts');
   const html = page(
-    AGENTS[0],
     {
       checks: [],
       usage: [],

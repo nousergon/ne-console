@@ -16,18 +16,19 @@ One row per module. A new module adds its row.
 | `src/overnight.ts`        | Home's overnight block: faults opened since 7 PM PT and merges by repository                                                        |
 | `src/usage.ts`            | Home's weekly model limits used, from each subscription meter's record                                                              |
 | `src/products.ts`         | Component rows by page: Home's one row per page, and each page's own components                                                     |
-| `src/crucible.ts`         | Crucible: trading day, returns against benchmarks, models in use, holdings, orders, broker checks                                   |
+| `src/crucible.ts`         | Crucible: the latest trading day, returns against benchmarks, models in use, holdings, orders, broker checks                        |
 | `src/data.ts`             | Data: feeds that ran when due, a 14-day feed grid and board progress                                                                |
 | `src/shipru.ts`           | Shipru: landed, held now, stopped with each next step, its work in flight and its models                                            |
 | `src/pairs.ts`            | Shipru: which writer and reviewer pairs its reviews refuse most, summed before dividing, own and threads apart                      |
 | `src/notes.ts`            | Shipru: what reviews note without refusing, counted by repository and rubric point, with the newest notes                           |
-| `src/gen.ts`              | Slack agents: answering, conversation tests on the newest build, release, backup and calls                                          |
+| `src/gen.ts`              | Gen: answering, conversation tests on the newest build, release, backup and calls                                                   |
 | `src/router.ts`           | Router: model calls by program and model, latency, spend and routes that cannot be used                                             |
 | `src/plan.ts`             | Plan: each track's items done, in progress and next, and the week's plan score by track, from the ledger                            |
 | `src/cycle.ts`            | The week's plans from the ledger's cycle record, read strictly once: any row its contract does not allow makes the record not known |
 | `src/work.ts`             | Work: a read-only board of every issue in flight by track and step, from the ledger, Shipru and Gen; slices for Gen and Shipru      |
 | `src/path.ts`             | One item's path from its Work card: its ledger moves and Shipru runs, from the ledger's paths and Shipru's record                   |
 | `src/delivery.ts`         | Delivery: open plan items, items landed and lines of code                                                                           |
+| `src/backoffice.ts`       | Back office: read-only waiting breaks, audits and other proposals from the trader's queue                                           |
 | `src/costs.ts`            | Costs: month against budget, lines over, subscription weeks used and paid CI minutes                                                |
 | `src/platform.ts`         | Platform: failed units, disk, CPU and memory by service, alert delivery and the box's checks                                        |
 | `src/changes.ts`          | The console's change log on Platform: the newest merges, written from git history by `npm run build`                                |
