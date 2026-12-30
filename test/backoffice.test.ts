@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { page, read, WAITING } from '../src/backoffice.ts';
+import { DECISIONS, page, read, WAITING } from '../src/backoffice.ts';
 import type { S3 } from '../src/s3.ts';
 import { text } from '../src/text.ts';
 
@@ -77,4 +77,110 @@ test('breaks and audits stay in separate oldest-first lists with their own journ
   );
   assert.match(out, /Approval would post: \["post"\]/);
   assert.match(out, /Confirming would post: \["confirm"\]/);
+});
+
+// Accepted by crucible_trader/exception_decision_writer.py. Keep independent of the page.
+const verdicts = { audit: ['confirm', 'reject'], break: ['agree', 'defer', 'correct'] };
+const natures = ['event', 'defect', 'detector'];
+const actions = [
+  'await_broker_corporate_action',
+  'book_corporate_action_manually',
+  'accept_partial_fill',
+  'investigate_cash',
+  'investigate_shares',
+  'investigate_position_count',
+  'investigate_order',
+  'rerun_after_feed',
+  'refresh_anchor',
+  'investigate_detector',
+];
+const proposal = { proposal_id: 'p"1', tenant: 'a&b', supersedes: 'previous' };
+const cash = { ...proposal, review: 'break', nature: 'event', action: 'close_suspense_cash' };
+
+test('decision forms cannot post extra fields, unsupported choices or a missing required note', async () => {
+  for (const [review, allowed] of Object.entries(verdicts)) {
+    const choices = DECISIONS.filter((choice) => choice.review === review);
+    assert.deepEqual(
+      choices.map((choice) => choice.verdict),
+      allowed,
+    );
+    const out = await render([{ ...cash, review }]);
+    assert.doesNotMatch(out, /novalidate|formaction|formmethod/);
+    const sent = new Set<string>();
+    const corrections: string[] = [];
+    for (const [form] of out.matchAll(/<form\b[^>]*>[\s\S]*?<\/form>/g)) {
+      assert.match(form, /^<form method="post" action="\/back-office\/decide">/);
+      assert.match(form, /name="proposal_id" value="p&#34;1"/);
+      assert.match(form, /name="tenant" value="a&#38;b"/);
+      const verdict = /<button type="submit" name="verdict" value="([^"]+)">/.exec(form)?.[1];
+      assert.ok(verdict && allowed.includes(verdict));
+      sent.add(verdict);
+      const fields = ['proposal_id', 'tenant', 'verdict', 'note'];
+      if (review === 'audit') {
+        fields.push('supersedes');
+        assert.match(form, /name="supersedes" value="previous"/);
+      }
+      if (verdict === 'correct') {
+        fields.push('nature', 'action');
+        const nature = /name="nature" value="([^"]+)"/.exec(form)?.[1];
+        assert.ok(nature);
+        corrections.push(nature);
+        assert.match(form, /<select name="action" required>/);
+        assert.deepEqual(
+          [...form.matchAll(/<option value="([^"]+)">/g)].map((match) => match[1]),
+          actions,
+        );
+      }
+      assert.deepEqual([...form.matchAll(/ name="([^"]+)"/g)].map((match) => match[1]).sort(), fields.sort());
+      if (verdict === 'agree' || verdict === 'confirm') assert.match(form, /<input name="note">/);
+      else assert.ok(form.includes('<input name="note" required pattern=".*\\S.*">'));
+    }
+    assert.deepEqual([...sent], allowed);
+    assert.deepEqual(corrections, review === 'break' ? natures : []);
+  }
+});
+
+test('a correction cannot repeat the proposal but can change just the nature or just the action', async () => {
+  const out = await render([{ ...cash, proposed_nature: 'defect', proposed_action: 'investigate_cash' }]);
+  for (const nature of natures) {
+    const form = out.split('</form>').find((part) => part.includes(`name="nature" value="${nature}"`));
+    assert.ok(form);
+    assert.equal(form.includes('value="investigate_cash"'), nature !== 'defect');
+    assert.ok(form.includes('value="investigate_order"'));
+  }
+});
+
+test('a missing proposal field cannot bypass the unchanged correction check', async () => {
+  const out = await render([
+    { ...cash, action: null },
+    { ...cash, nature: '', action: 'investigate_cash' },
+  ]);
+  assert.doesNotMatch(out, /value="correct"/);
+  assert.match(out, /Correction unavailable/);
+});
+
+test('an audit preserves every superseded identifier and refuses a partial list', async () => {
+  const audit = { ...proposal, review: 'audit', supersedes: ['first', 'second'] };
+  const out = await render([audit]);
+  for (const [form] of out.matchAll(/<form\b[^>]*>[\s\S]*?<\/form>/g)) {
+    assert.deepEqual(
+      [...form.matchAll(/name="supersedes" value="([^"]+)"/g)].map((match) => match[1]),
+      audit.supersedes,
+    );
+  }
+  assert.match(out, /value="confirm"/);
+  assert.doesNotMatch(await render([{ ...audit, supersedes: ['first', null] }]), /<form/);
+});
+
+test('an untrusted queue or a missing decision identity cannot authorize a post', async () => {
+  for (const when of ['2025-12-01T12:00:00Z', '2026-01-02T12:00:00Z']) {
+    assert.doesNotMatch(await render([cash], when), /<form/);
+  }
+  assert.doesNotMatch(
+    await render([
+      { ...cash, tenant: '' },
+      { ...cash, review: 'audit', supersedes: null },
+    ]),
+    /<form/,
+  );
 });

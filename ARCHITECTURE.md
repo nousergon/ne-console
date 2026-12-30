@@ -28,7 +28,7 @@ One row per module. A new module adds its row.
 | `src/work.ts`             | Work: a read-only board of every issue in flight by track and step, from the ledger, Shipru and Gen; slices for Gen and Shipru      |
 | `src/path.ts`             | One item's path from its Work card: its ledger moves and Shipru runs, from the ledger's paths and Shipru's record                   |
 | `src/delivery.ts`         | Delivery: open plan items, items landed and lines of code                                                                           |
-| `src/backoffice.ts`       | Back office: read-only waiting breaks, audits and other proposals from the trader's queue                                           |
+| `src/backoffice.ts`       | Back office: waiting proposals and HTML forms posting decisions to the existing writer at `/back-office/decide`                     |
 | `src/costs.ts`            | Costs: month against budget, lines over, subscription weeks used and paid CI minutes                                                |
 | `src/platform.ts`         | Platform: failed units, disk, CPU and memory by service, alert delivery and the box's checks                                        |
 | `src/changes.ts`          | The console's change log on Platform: the newest merges, written from git history by `npm run build`                                |
