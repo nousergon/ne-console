@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { serve } from '../src/main.ts';
+import { text } from '../src/text.ts';
 import { GEN_LEADS, gather, LEDGER_ROWS, limits, MIN_SAMPLES, page } from '../src/work.ts';
 
 const now = new Date('2026-12-26T20:00:00Z');
@@ -351,4 +352,51 @@ test('a run cannot supply its own internal Work link', () => {
   const row = { ...lead, fire: 'run', step: 'review', pull: 'work?rejected' };
   const shown = page({ gen: { generated_utc: at, rows: [row] }, ledger: {}, shipru: {} }, now);
   assert.doesNotMatch(shown, /rejected/);
+});
+
+test('closed issues do not inflate To do and only the newest ten proof waits start expanded', () => {
+  const item = { table: 'item', state: 'waiting', track: null, waits_for: 'proof' };
+  const rows = [
+    { ...item, item: 'app#1', waits_for: 'a new owner' },
+    ...Array.from({ length: 11 }, (_, i) => ({
+      ...item,
+      item: `app#${16 + i}`,
+      moved_at: `2026-12-${16 + i}`,
+      waits_for: i ? 'proof' : 'proof: missing link',
+    })),
+  ];
+  const shown = page({ ledger: { generated_utc: at, rows }, shipru: {}, gen: {} }, now);
+  const plain = text(shown);
+  assert.match(plain, /In review \| Closed, waiting for proof \| Landed/);
+  assert.match(
+    plain,
+    /Not in a track \| 1 app#1 .*a new owner \| {2}\| {2}\| 11 app#26 .*closed 2026-12-26, no proof yet/,
+  );
+  assert.match(plain, /Proof: <link> comment/);
+  assert.match(shown, /app#17.*<details><summary>1 more<\/summary>.*app#16.*<\/details>/);
+  assert.doesNotMatch(shown, /blocked: waits for proof/);
+});
+
+test('a missing or impossible closure date cannot put a guessed date on a proof card', () => {
+  const item = { table: 'item', item: 'app#1', state: 'waiting', waits_for: 'proof' };
+  for (const moved_at of [undefined, '2026-02-30']) {
+    const ledger = { generated_utc: at, rows: [{ ...item, moved_at }] };
+    assert.match(page({ ledger, shipru: {}, gen: {} }, now), /closed date not known, no proof yet/);
+  }
+});
+
+test('each source shows its own age without borrowing a missing or stale timestamp', () => {
+  const record = (minutes: number) => ({
+    generated_utc: new Date(now.getTime() - minutes * 60_000).toISOString(),
+    rows: [],
+  });
+  const found = { ledger: record(14), shipru: record(2), gen: record(3) };
+  assert.match(
+    text(page(found, now)),
+    /Issue ledger written 14 minutes ago; Shipru 2 minutes ago; Gen's leads 3 minutes ago/,
+  );
+  assert.match(
+    text(page({ ...found, shipru: record(61), gen: { rows: [], ran_at: at } }, now)),
+    /Shipru not known; Gen's leads not known/,
+  );
 });

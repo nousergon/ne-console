@@ -119,3 +119,23 @@ test('a stale record is left out of the counts and its fields read not known, ne
   assert.match(html, /<td>not known<\/td><td>not known<\/td>/);
   assert.match(html, /Not known: the paths record is not current/);
 });
+
+test('a Shipru branch search or lookalike URL cannot stand in for a pull request on either page', () => {
+  const url = 'https://github.com/acme/app/pull/12';
+  const show = (pull: string) => {
+    const runs = { ...shipru, rows: [{ ...shipru.rows[0], pull }] };
+    return [page({}, ledger, runs, 'krepis#7', now), board({ ledger, shipru: runs, gen: {} }, now)];
+  };
+  assert.ok(show(url)[0]?.includes(`href="${url}"`));
+  for (const pull of [
+    'https://github.com/acme/app/pulls?q=head:x',
+    url.replace('github.com', 'example.org'),
+    `${url}/files`,
+    `${url}?q=x`,
+  ]) {
+    for (const shown of show(pull)) {
+      assert.match(shown, /no pull request yet/);
+      assert.ok(!shown.includes(pull));
+    }
+  }
+});

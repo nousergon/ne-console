@@ -5,7 +5,7 @@
  */
 import { type Cell, heading, table, utcMinute, verdict } from './blocks.ts';
 import { html } from './page.ts';
-import { fresh, itemReview, type Json, json, list, num, text } from './record.ts';
+import { fresh, itemReview, type Json, json, list, NO_PULL, num, pullRequest, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 /** Every move of each plan item and each recently moved one, written by the hourly issue ledger. */
@@ -66,17 +66,8 @@ export function page(paths: Json, ledger: Json, shipru: Json, key: string, now: 
   if (review === null) current = `${state}, review status not known`;
   if (review) {
     const label = `${state}, in review since ${utcMinute(review.since)}`;
-    const link = URL.parse(review.url);
-    current =
-      link?.protocol === 'https:' &&
-      link.origin === 'https://github.com' &&
-      !link.username &&
-      !link.password &&
-      !/[<>]/.test(review.url)
-        ? { text: label, href: link.href }
-        : link?.password
-          ? label
-          : `${label} (${review.url})`;
+    const pull = pullRequest(review.url);
+    current = pull ? { text: label, href: pull } : URL.parse(review.url)?.password ? label : `${label} (${review.url})`;
   }
   return [
     verdict(known.length ? `${said} Not known in full: ${known.join('; ')}` : said, known.length ? 'unknown' : 'plain'),
@@ -111,7 +102,7 @@ export function page(paths: Json, ledger: Json, shipru: Json, key: string, now: 
           text(row.stage) || '–',
           ...STAGES.map((stage) => String(num(row[`${stage}_minutes`]) ?? '–')),
           when(row.ended),
-          linked(row.pull),
+          linked(pullRequest(row.pull) ?? NO_PULL),
           text(row.trouble) || '–',
         ],
       })),
