@@ -10,6 +10,7 @@ import type { S3 } from './s3.ts';
 
 /** The cost ledger's table: one row per line, `total` first. */
 export const COSTS = 'ops/checks/cost_ledger/table.json';
+export const MONTHLY = 'ops/checks/cost_ledger/monthly/';
 /** The Actions meter: today's paid minutes by repository, projected against the record's own daily cap. */
 export const MINUTES = 'ops/checks/actions-workflows/today.json';
 /**
@@ -28,19 +29,39 @@ export const LEDGER_MAX_MS = 6 * 3_600_000;
 /** The meter writes every two hours; three missed runs make its figures out of date. */
 const MINUTES_MAX_MS = 6 * 3_600_000;
 
-export type Read = { ledger: Json; minutes: Json; minutesCheck?: Json; shadow?: Json; problem?: string };
+type Closed = { month: string; record: Json };
+
+async function closedMonths(s3: S3): Promise<Closed[]> {
+  const keys = (await s3.list(MONTHLY).catch(() => []))
+    .map(({ key }) => key.slice(MONTHLY.length))
+    .filter((name) => /^(?!0000)\d{4}-(0[1-9]|1[0-2])\.json$/.test(name))
+    .sort()
+    .reverse()
+    .slice(0, 24);
+  return Promise.all(keys.map(async (name) => ({ month: name.slice(0, 7), record: await json(s3, MONTHLY + name) })));
+}
+
+export type Read = {
+  closed?: Closed[];
+  ledger: Json;
+  minutes: Json;
+  minutesCheck?: Json;
+  shadow?: Json;
+  problem?: string;
+};
 
 export async function read(s3: S3 | undefined): Promise<Read> {
   if (s3 === undefined) return { ledger: {}, minutes: {}, problem: 'No records bucket is set.' };
-  const [ledger, minutes, minutesCheck, shadow] = await Promise.all([
+  const [ledger, minutes, minutesCheck, shadow, closed] = await Promise.all([
     json(s3, COSTS),
     json(s3, MINUTES),
     json(s3, MINUTES_CHECK),
     json(s3, SHADOW),
+    closedMonths(s3),
   ]);
   return list(ledger.rows).length
-    ? { ledger, minutes, minutesCheck, shadow }
-    : { ledger, minutes, minutesCheck, shadow, problem: 'The cost ledger could not be read.' };
+    ? { ledger, minutes, minutesCheck, shadow, closed }
+    : { ledger, minutes, minutesCheck, shadow, closed, problem: 'The cost ledger could not be read.' };
 }
 
 const daysIn = (period: string): number => {
@@ -74,8 +95,44 @@ function credits(live: Json[], shadow: Json, now: Date): string {
   return `<p class="note">${html(`${said}.${until}`)}</p>`;
 }
 
+function largest(record: Json): string {
+  const lines = Object.entries(object(record.by_service));
+  if (
+    Array.isArray(record.by_service) ||
+    !lines.length ||
+    lines.some(([name, value]) => !name.trim() || num(value) === undefined)
+  )
+    return 'Not known';
+  return lines
+    .sort(([, a], [, b]) => Number(b) - Number(a))
+    .slice(0, 3)
+    .map(([name, value]) => `${name} ${usd(num(value))}`)
+    .join(', ');
+}
+
+function history(months: Closed[]): string {
+  const rows = months.map(({ month, record }) => {
+    const total = num(record.total);
+    const problem = !Object.keys(record).length
+      ? 'the record could not be read'
+      : total === undefined
+        ? 'the record has no numeric total'
+        : record.billing_period !== undefined && record.billing_period !== month
+          ? 'the billing period does not match the month'
+          : undefined;
+    return { cells: problem ? [month, `Not known: ${problem}`, '–'] : [month, usd(total), largest(record)], problem };
+  });
+  const none = 'Not known: no closed month can be read';
+  return `<h2>Closed months</h2>${rows.length && rows.every((row) => row.problem) ? `<p>${html(none)}</p>` : ''}${table(
+    ['Month', 'Total', 'Largest three lines'],
+    rows,
+    none,
+  )}`;
+}
+
 export function page(found: Read, now: Date): string {
-  if (found.problem) return verdict(found.problem, 'unknown');
+  const closed = history(found.closed ?? []);
+  if (found.problem) return verdict(found.problem, 'unknown') + closed;
   // An old ledger or minutes record is not used at all: its numbers read as not known, with the reason shown.
   const ledger = fresh(found.ledger, now, LEDGER_MAX_MS, 'cost ledger', { rows: 'list' });
   const minutesRead = fresh(found.minutes, now, MINUTES_MAX_MS, 'GitHub Actions minutes record', {
@@ -245,6 +302,7 @@ export function page(found: Read, now: Date): string {
     idle.length
       ? `<p>Not judged, with no budget and nothing spent this month: ${html(idle.join(', '))}. A line that spends with no budget makes the month not known.</p>`
       : '',
+    closed,
     `<h2>Paid GitHub Actions minutes today, by repository</h2><p class="note">Private repositories only: public ones run free. Minutes past the month's free allowance are billed in the GitHub (org) line above.</p>${table(
       ['Repository', 'Minutes', 'Runs', 'Jobs not finished'],
       list(minutes.repositories)
