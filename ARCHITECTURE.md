@@ -21,7 +21,7 @@ One row per module. A new module adds its row.
 | `src/shipru.ts`           | Shipru: landed, held now, stopped with each next step, its work in flight and its models                                            |
 | `src/pairs.ts`            | Shipru: which writer and reviewer pairs its reviews refuse most, summed before dividing, own and threads apart                      |
 | `src/notes.ts`            | Shipru: what reviews note without refusing, counted by repository and rubric point, with the newest notes                           |
-| `src/gen.ts`              | Gen: answering, conversation tests on the newest build, release, backup and calls                                                   |
+| `src/gen.ts`              | Slack agents: answering, conversation tests on the newest build, release, backup and calls                                          |
 | `src/router.ts`           | Router: model calls by program and model, latency, spend and routes that cannot be used                                             |
 | `src/plan.ts`             | Plan: each track's items done, in progress and next, and the week's plan score by track, from the ledger                            |
 | `src/cycle.ts`            | The week's plans from the ledger's cycle record, read strictly once: any row its contract does not allow makes the record not known |

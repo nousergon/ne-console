@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
+import { AGENTS } from '../src/gen.ts';
 
 /** One tile's label as the source writes it: fixed text, or a template's fixed head and tail. */
 type Label = { head: string; tail: string; exact: boolean };
@@ -39,7 +40,8 @@ function tiles(): { page: string; labels: Label[]; at: string }[] {
           ? { head: one[3], tail: '', exact: true }
           : { head: parts[0] ?? '', tail: parts.at(-1) ?? '', exact: false };
       });
-      found.push({ page: PAGE[module] ?? module, labels, at: `src/${file}: ${match[1] ?? 'label (shorthand)'}` });
+      const pages = module === 'gen' ? AGENTS.map((agent) => agent.slug) : [PAGE[module] ?? module];
+      for (const page of pages) found.push({ page, labels, at: `src/${file}: ${match[1] ?? 'label (shorthand)'}` });
     }
   }
   return found;
