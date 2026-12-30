@@ -21,9 +21,17 @@ type Sum = {
   all: number;
 };
 
+/** A row is counted only when its four counts are whole numbers; any other is left out and reported, never read as 0. */
+const COUNTS = ['first_refused', 'first_reviews', 'refused', 'reviews'] as const;
+export const whole = (row: Json): boolean =>
+  COUNTS.every((name) => {
+    const value = num(row[name]);
+    return value !== undefined && Number.isInteger(value) && value >= 0;
+  });
+
 function sums(rows: Json[], bySize: boolean): Sum[] {
   const found = new Map<string, Sum>();
-  for (const row of rows) {
+  for (const row of rows.filter(whole)) {
     const size = bySize ? text(row.size) || 'unknown' : '';
     const key = [text(row.writer), text(row.reviewer), size].join('\u0000');
     const sum = found.get(key) ?? {
@@ -35,10 +43,10 @@ function sums(rows: Json[], bySize: boolean): Sum[] {
       refused: 0,
       all: 0,
     };
-    sum.firstRefused += num(row.first_refused) ?? 0;
-    sum.first += num(row.first_reviews) ?? 0;
-    sum.refused += num(row.refused) ?? 0;
-    sum.all += num(row.reviews) ?? 0;
+    sum.firstRefused += Number(row.first_refused);
+    sum.first += Number(row.first_reviews);
+    sum.refused += Number(row.refused);
+    sum.all += Number(row.reviews);
     found.set(key, sum);
   }
   const rate = (sum: Sum): number => (sum.first >= FEW ? sum.firstRefused / sum.first : -1);
@@ -46,7 +54,7 @@ function sums(rows: Json[], bySize: boolean): Sum[] {
 }
 
 const share = (part: number, of: number, few: boolean): string =>
-  of === 0 ? 'no review' : few ? `too few (${part} of ${of})` : `${pct((100 * part) / of)} (${part} of ${of})`;
+  few ? `too few (${part} of ${of})` : of === 0 ? 'no review' : `${pct((100 * part) / of)} (${part} of ${of})`;
 
 function view(rows: Json[], bySize: boolean): string {
   return table(
@@ -66,8 +74,10 @@ function view(rows: Json[], bySize: boolean): string {
 
 /** The section: a table per whose, worst pair first, then the same cut by size. Empty when the record has no pairs. */
 export function pairs(rows: Json[]): string {
-  const found = rows.filter((row) => row.table === 'pair');
-  if (found.length === 0)
+  const all = rows.filter((row) => row.table === 'pair');
+  const found = all.filter(whole);
+  const unread = all.length - found.length;
+  if (all.length === 0)
     return '<h2>Which writer and reviewer pairs are refused most</h2><p>Not known: the record has no pair rows.</p>';
   const days = num(found[0]?.days);
   const since = text(found[0]?.since).slice(0, 10);
@@ -82,6 +92,9 @@ export function pairs(rows: Json[]): string {
     `<p class="note">${html(
       `Reviews over the last ${days ?? '?'} days, since ${since || 'an unknown day'}, worst pair first. A low share means a mild reviewer or good work, and this table can't tell which. Under ${FEW} first reviews a pair is too few to rank. Reviews before the milder rule of 12-29 still count here until late January. For our threads the writer is only a family of models.`,
     )}</p>`,
+    unread
+      ? `<p class="note">${html(`Not known: ${unread} of the ${all.length} pair rows had a missing or broken count and are left out.`)}</p>`
+      : '',
     ...groups.map((whose) => part(whose, false)),
     '<h2>The same pairs by size</h2>',
     // A group whose sizes are all unknown would only repeat its table above.

@@ -7,7 +7,7 @@ import { page as costs, read as ledger } from './costs.ts';
 import { page as crucible, read as trading } from './crucible.ts';
 import { page as data, read as feeds } from './data.ts';
 import { page as delivery, read as work } from './delivery.ts';
-import { AGENTS, page as agentPage, read as agentRead } from './gen.ts';
+import { page as gen, read as genRead } from './gen.ts';
 import { page as home } from './home.ts';
 import { page as media, read as readings } from './media.ts';
 import { MENU } from './menu.ts';
@@ -57,7 +57,7 @@ function recent<T>(records: Records, name: string, at: Date, read: () => Promise
   return found;
 }
 /** The pages: each reads its records in S3, never the database. */
-export const OWN: Record<string, (records: Records, at: Date, log: Log, query: URLSearchParams) => Promise<string>> = {
+const OWN: Record<string, (records: Records, at: Date, log: Log, query: URLSearchParams) => Promise<string>> = {
   home: async (records, at, log) => {
     const [running, waiting, parts, trades, spend, runner, usage, overnight] = await Promise.all([
       recent(records, 'now', at, () => read(records.s3, records.sources)),
@@ -120,6 +120,15 @@ export const OWN: Record<string, (records: Records, at: Date, log: Log, query: U
     log('delivery', { repos: found.lines.length });
     return delivery({ ...found, shipru }, at);
   },
+  gen: async (records, at, log) => {
+    const [found, parts] = await Promise.all([
+      recent(records, 'gen', at, () => genRead(records.s3)),
+      recent(records, 'components', at, () => record(records.s3, records.components, 'table of components')),
+    ]);
+    const flight = await recent(records, 'work', at, () => inFlight(records.s3, records.sources.shipru));
+    log('gen', { checks: found.checks.length, calls: found.usage.length });
+    return gen(found, components(parts, ['Gen'], at), at, slice(flight, 'Gen', at));
+  },
   router: async (records, at, log) => {
     const [found, parts] = await Promise.all([
       recent(records, 'router', at, () => routes(records.s3)),
@@ -172,21 +181,6 @@ export const OWN: Record<string, (records: Records, at: Date, log: Log, query: U
     return crucible(found, components(parts, ['Crucible'], at), at, records.nameLimitPct);
   },
 };
-for (const agent of AGENTS) {
-  const { slug, title } = agent;
-  OWN[slug] = async (records, at, log) => {
-    const [found, parts] = await Promise.all([
-      recent(records, slug, at, () => agentRead(records.s3, agent)),
-      recent(records, 'components', at, () => record(records.s3, records.components, 'table of components')),
-    ]);
-    const who = holder(slug);
-    const work = who
-      ? slice(await recent(records, 'work', at, () => inFlight(records.s3, records.sources.shipru)), who, at)
-      : '';
-    log(slug, { checks: found.checks.length, calls: found.usage.length });
-    return agentPage(agent, found, components(parts, [title], at), at, work);
-  };
-}
 /** Pages that Home replaced, and the retired Praxis pages: their saved links land on Home. */
 const MOVED = new Set(['now', 'actions', 'praxis', 'compare']);
 const REFRESH_MS = 60_000;

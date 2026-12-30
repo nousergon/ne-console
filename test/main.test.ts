@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
-import { OWN, serve } from '../src/main.ts';
+import { serve } from '../src/main.ts';
 import { MENU } from '../src/menu.ts';
 import { render } from '../src/page.ts';
 
@@ -20,7 +21,6 @@ test('the menu holds the approved pages and nothing else (Work and Shipru added 
       'Data',
       'Shipru',
       'Gen',
-      'Neo',
       'Router',
       'Plan',
       'Work',
@@ -75,7 +75,13 @@ test('every page listed on /text answers, and every built page is listed, except
   } finally {
     server.close();
   }
-  assert.deepEqual(Object.keys(OWN).sort(), MENU.items.map((item) => item.slug).sort());
+  // A page added to OWN but not the menu is never read, and a menu entry without a builder answers 404. OWN is not
+  // exported, so read its builders from the source. The moved pages (now, actions) land on Home.
+  const source = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
+  const own = source.slice(source.indexOf('const OWN'), source.indexOf('\n};', source.indexOf('const OWN')));
+  const builders = [...own.matchAll(/^ {2}([a-z0-9-]+): async/gm)].map((match) => match[1] ?? '');
+  const moved = new Set(['now', 'actions']);
+  assert.deepEqual(builders.filter((slug) => !moved.has(slug)).sort(), MENU.items.map((item) => item.slug).sort());
 });
 
 test('a page read as text keeps its colours in words and its record text, and runs nothing', async () => {
