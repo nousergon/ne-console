@@ -18,6 +18,7 @@ import { render } from './page.ts';
 import { itemKey, read as moves, page as path } from './path.ts';
 import { page as plan, read as tracks } from './plan.ts';
 import { read as box, page as platform } from './platform.ts';
+import { read as goals, page as priorities } from './priorities.ts';
 import { components } from './products.ts';
 import { json, record } from './record.ts';
 import { page as router, read as routes } from './router.ts';
@@ -93,6 +94,11 @@ export const OWN: Record<string, (records: Records, at: Date, log: Log, query: U
       days: found.history.length,
     });
     return data(found, components(parts, ['Data'], at), at);
+  },
+  priorities: async (records, at, log) => {
+    const found = await recent(records, 'priorities', at, () => goals(records.s3));
+    log('priorities', { read: found.problem === undefined });
+    return priorities(found, at);
   },
   plan: async (records, at, log) => {
     const found = await recent(records, 'plan', at, () => tracks(records.s3));

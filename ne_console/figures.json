@@ -570,6 +570,33 @@
       "unit": "count",
       "check": "judged",
       "why": "started work that is blocked or far over its usual time; the limit is the board's own measure"
+    },
+    {
+      "page": "priorities",
+      "label": "Focus tracks this week",
+      "unit": "count",
+      "check": "script",
+      "sources": {
+        "plan": "ops/checks/issue-ledger/rows.json"
+      },
+      "sql": "select count(*) from plan t where json_extract(t.j,'$.table')='track' and json_extract(t.j,'$.state')='open' and json_extract(t.j,'$.focus')=1"
+    },
+    {
+      "page": "priorities",
+      "label": "Open tracks without a goal",
+      "unit": "count",
+      "check": "script",
+      "sources": {
+        "plan": "ops/checks/issue-ledger/rows.json"
+      },
+      "sql": "select count(*) from plan t where json_extract(t.j,'$.table')='track' and json_extract(t.j,'$.state')='open' and trim(coalesce(json_extract(t.j,'$.goal'),''))=''"
+    },
+    {
+      "page": "priorities",
+      "label": "Week's issues outside the focus tracks",
+      "unit": "count",
+      "check": "judged",
+      "why": "counts the entries of the plan in force, chosen by the console's validated cycle rule, whose track is not an open track marked focus"
     }
   ]
 }

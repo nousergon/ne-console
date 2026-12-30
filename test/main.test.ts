@@ -12,7 +12,7 @@ async function started(base: string) {
   return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
 }
 
-test('the menu holds the approved pages and nothing else (Work and Shipru added by the owner on 12-26; Praxis and Shipru vs Praxis removed on 12-29)', () => {
+test('the menu holds the approved pages and nothing else (Work and Shipru added by the owner on 12-26; Praxis and Shipru vs Praxis removed on 12-29; Priorities asked for on 12-30)', () => {
   assert.deepEqual(
     MENU.items.map((item) => item.title),
     [
@@ -23,6 +23,7 @@ test('the menu holds the approved pages and nothing else (Work and Shipru added 
       'Gen',
       'Neo',
       'Router',
+      'Priorities',
       'Plan',
       'Work',
       'Delivery',
