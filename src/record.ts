@@ -17,10 +17,6 @@ export type Record_ = {
 };
 
 export const text = (value: unknown): string => (typeof value === 'string' ? value : '');
-export const NO_PULL = 'no pull request yet';
-/** Shipru may supply a branch search before a pull request exists. */
-export const pullRequest = (value: unknown): string | undefined =>
-  /^https:\/\/github\.com\/[\w-]+\/(?!\.{1,2}\/)[\w.-]+\/pull\/[1-9]\d*$/.exec(text(value))?.[0];
 /** A JSON value read loosely: a record's field that is missing or of the wrong kind reads as empty, never throws. */
 export type Json = Record<string, unknown>;
 export const object = (value: unknown): Json => (typeof value === 'object' && value !== null ? (value as Json) : {});
