@@ -52,7 +52,10 @@ test('the latest trading day never shows an older key or guesses the heading dat
   });
   assert.match(html, /<h2>The latest trading day<\/h2>/);
   assert.match(html, /<h3>Orders sent for 2026-12-23<\/h3>/);
-  assert.match(html, /<td>2026-12-23<\/td><td>NEWEST<\/td><td>buy<\/td><td>10<\/td><td>100\.00<\/td><td>100\.50<\/td>/);
+  assert.match(
+    html,
+    /<td[^>]*>2026-12-23<\/td><td>NEWEST<\/td><td>buy<\/td><td>10<\/td><td>100\.00<\/td><td>100\.50<\/td>/,
+  );
   assert.doesNotMatch(html, /OLDER/);
   assert.match(plain(html), /## The latest trading day[\s\S]*Orders sent for 2026-12-23/);
 });
@@ -66,8 +69,8 @@ test('an order row whose trading_day is missing or differs from the key date sho
       ],
     }),
   });
-  assert.match(html, /<td>unknown<\/td><td>MISSING<\/td>/);
-  assert.match(html, /<td>unknown<\/td><td>DIFFERS<\/td>/);
+  assert.match(html, /<td[^>]*>unknown<\/td><td>MISSING<\/td>/);
+  assert.match(html, /<td[^>]*>unknown<\/td><td>DIFFERS<\/td>/);
   assert.match(html, /<h3>Orders sent for 2026-12-23<\/h3>/);
 });
 
@@ -111,4 +114,31 @@ test('a script tag in an order symbol is escaped and no S3 link is shown', async
   assert.doesNotMatch(html, /<script>alert\(1\)<\/script>/);
   assert.match(html, /&#60;script&#62;alert\(1\)&#60;\/script&#62;/);
   assert.doesNotMatch(html, /href="[^"]*s3/);
+});
+
+test('orders are read when only the trading store is configured', async () => {
+  const s3 = store({
+    [key('2026-12-23')]: JSON.stringify({
+      orders: [{ trading_day: '2026-12-23', symbol: 'SOLO', side: 'buy', quantity: 1, filled_quantity: 1 }],
+    }),
+  });
+  const html = page(await read(undefined, s3), '', now);
+  assert.match(html, /<h3>Orders sent for 2026-12-23<\/h3>/);
+  assert.match(html, /SOLO/);
+});
+
+test('an incomplete fill marks its row red while a complete fill marks it green in both views', async () => {
+  const html = await render({
+    [key('2026-12-23')]: JSON.stringify({
+      orders: [
+        { trading_day: '2026-12-23', symbol: 'DONE', side: 'buy', quantity: 10, filled_quantity: 10 },
+        { trading_day: '2026-12-23', symbol: 'PART', side: 'sell', quantity: 10, filled_quantity: 4 },
+      ],
+    }),
+  });
+  assert.match(html, /<td style="background:#d7f5dd">2026-12-23<\/td><td>DONE<\/td>/);
+  assert.match(html, /<td style="background:#fdd8d8">2026-12-23<\/td><td>PART<\/td>/);
+  const view = plain(html);
+  assert.match(view, /\| 2026-12-23 \[GREEN\] \| DONE \|/);
+  assert.match(view, /\| 2026-12-23 \[RED\] \| PART \|/);
 });

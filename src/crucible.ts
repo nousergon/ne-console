@@ -94,38 +94,42 @@ async function newestDay(
 /** Read every record the page shows. `research` holds the performance record, `trading` the trader's. */
 export async function read(research: S3 | undefined, trading: S3 | undefined): Promise<Read> {
   const found: Read = { reconciliations: [], champions: [], problems: [] };
-  if (research === undefined || trading === undefined) {
-    found.problems.push('The page has no trading record store configured.');
-    return found;
-  }
+  if (research === undefined) found.problems.push('The page has no research record store configured.');
+  if (trading === undefined) found.problems.push('The page has no trading record store configured.');
   const [perf, orders, books, reconciliations, champions] = await Promise.allSettled([
-    research.get(KEYS.perf).then((text) => object(JSON.parse(text))),
-    newestDay(trading, KEYS.orders),
-    newest(trading, KEYS.books, 1),
-    newest(trading, KEYS.reconciliations, RECONCILIATIONS),
-    Promise.all(
-      Object.keys(SLOTS).map((slot) =>
-        trading
-          .get(`${KEYS.champions}${slot}/current.json`)
-          .then((text) => ({ slot, ...object(JSON.parse(text)) }))
-          .catch(() => ({ slot })),
-      ),
-    ),
+    research === undefined
+      ? Promise.reject(new Error('unread'))
+      : research.get(KEYS.perf).then((text) => object(JSON.parse(text))),
+    trading === undefined ? Promise.reject(new Error('unread')) : newestDay(trading, KEYS.orders),
+    trading === undefined ? Promise.reject(new Error('unread')) : newest(trading, KEYS.books, 1),
+    trading === undefined
+      ? Promise.reject(new Error('unread'))
+      : newest(trading, KEYS.reconciliations, RECONCILIATIONS),
+    trading === undefined
+      ? Promise.reject(new Error('unread'))
+      : Promise.all(
+          Object.keys(SLOTS).map((slot) =>
+            trading
+              .get(`${KEYS.champions}${slot}/current.json`)
+              .then((text) => ({ slot, ...object(JSON.parse(text)) }))
+              .catch(() => ({ slot })),
+          ),
+        ),
   ]);
   if (perf.status === 'fulfilled') found.perf = perf.value;
-  else found.problems.push('The performance record could not be read.');
+  else if (research !== undefined) found.problems.push('The performance record could not be read.');
   const usable = (one: Json | undefined): Json | undefined => (one && !one.unread ? one : undefined);
   const latest = orders.status === 'fulfilled' ? orders.value : undefined;
   if (latest?.day !== undefined) found.ordersDay = latest.day;
   if (latest !== undefined) found.ordersSkipped = latest.skipped;
   const session = latest && !latest.unread ? latest.record : undefined;
   if (session) found.orders = session;
-  else found.problems.push('The latest session record could not be read.');
+  else if (trading !== undefined) found.problems.push('The latest session record could not be read.');
   const book = usable(books.status === 'fulfilled' ? books.value.at(-1) : undefined);
   if (book) found.book = book;
-  else found.problems.push('The latest order book could not be read.');
+  else if (trading !== undefined) found.problems.push('The latest order book could not be read.');
   if (reconciliations.status === 'fulfilled') found.reconciliations = reconciliations.value;
-  else found.problems.push('The checks against the broker could not be read.');
+  else if (trading !== undefined) found.problems.push('The checks against the broker could not be read.');
   if (found.reconciliations.at(-1)?.unread)
     found.problems.push(
       `The check against the broker for ${text(found.reconciliations.at(-1)?.unread)} could not be read.`,
@@ -486,6 +490,7 @@ export function page(found: Read, components: string, now: Date, nameLimitPct?: 
         String(num(order.filled_quantity) ?? '–'),
         num(order.shortfall_bps)?.toFixed(0) ?? '–',
       ],
+      tone: (num(order.filled_quantity) ?? 0) === (num(order.quantity) ?? -1) ? 'good' : 'bad',
     })),
     keyDay === undefined || found.orders === undefined
       ? 'Not known: the latest trading day record is missing or could not be read.'
