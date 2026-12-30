@@ -190,6 +190,7 @@ test('decision forms cannot post extra fields, unsupported choices or a missing 
     const sent = new Set<string>();
     const corrections: string[] = [];
     for (const [form] of out.matchAll(/<form\b[^>]*>[\s\S]*?<\/form>/g)) {
+      assert.ok(form);
       assert.match(form, /^<form method="post" action="\/back-office\/decide">/);
       assert.match(form, /name="proposal_id" value="p&#34;1"/);
       assert.match(form, /name="tenant" value="a&#38;b"/);
@@ -244,6 +245,7 @@ test('an audit preserves every superseded identifier and refuses a partial list'
   const audit = { ...proposal, review: 'audit', supersedes: ['first', 'second'] };
   const out = await render([audit]);
   for (const [form] of out.matchAll(/<form\b[^>]*>[\s\S]*?<\/form>/g)) {
+    assert.ok(form);
     assert.deepEqual(
       [...form.matchAll(/name="supersedes" value="([^"]+)"/g)].map((match) => match[1]),
       audit.supersedes,
