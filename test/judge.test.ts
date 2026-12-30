@@ -304,6 +304,13 @@ test('a cost line that spends with no budget leaves the month not known, never o
           complete: true,
           repositories: [],
         },
+        health: {
+          generated_utc: recent,
+          reconciliation: 'pass',
+          aws_ledger_usd: 10,
+          aws_reference_usd: 10,
+          aws_gap_usd: 0,
+        },
         minutesCheck: { status: 'ok', ran_at: recent, cadence_minutes: 120, findings: [] },
       },
       now,
