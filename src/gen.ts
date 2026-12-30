@@ -1,43 +1,52 @@
-/**
- * Gen, the Slack teammate: is it answering, did its newest build pass its conversation tests, is that build live,
- * is its memory backed up, and how much it costs to run. Reads Gen's own checks, its test record and the model
- * usage table.
- */
+/** Each Slack agent's checks, newest build's conversation tests and model usage. */
 import { ago, checks, type Signal, type Tile, type Tone, table, top, usageDay, usageEnd, worst } from './blocks.ts';
 import { line } from './chart.ts';
 import { fresh, type Json, json, list, num, text, verdictOf } from './record.ts';
 import { USAGE } from './router.ts';
 import type { S3 } from './s3.ts';
 
-/** Gen's checks, in the order the page lists them. */
-export const CHECKS = ['gen_health', 'agent-slot-gen', 'agent-swap-gen', 'gen_deploy', 'gen_state_backup'] as const;
-/** The newest build's conversation tests. */
-export const TESTS = 'ops/checks/agent-slot-gen/record.json';
-/** Gen's calls in the usage table. */
-const PROGRAM = 'gen';
+export const AGENTS = [
+  { slug: 'gen', title: 'Gen', role: 'the Slack teammate' },
+  { slug: 'neo', title: 'Neo', role: 'the data scientist in Slack' },
+] as const;
+type Agent = (typeof AGENTS)[number];
+
+function ids(agent: string) {
+  return {
+    health: `${agent}_health`,
+    slot: `agent-slot-${agent}`,
+    swap: `agent-swap-${agent}`,
+    deploy: `${agent}_deploy`,
+    backup: `${agent}_state_backup`,
+  };
+}
+
 /** The newest build is tested within hours of a commit; a record older than this is not about it. */
 const TESTS_MAX_MS = 2 * 86_400_000;
 
 export type Read = { checks: { id: string; found: Json }[]; tests: Json; usage: Json[] };
 
-export async function read(s3: S3 | undefined): Promise<Read> {
+export async function read(s3: S3 | undefined, agent: Agent): Promise<Read> {
   if (s3 === undefined) return { checks: [], tests: {}, usage: [] };
+  const keys = ids(agent.slug);
+  const checks = Object.values(keys);
   const [tests, usage, ...found] = await Promise.all([
-    json(s3, TESTS),
+    json(s3, `ops/checks/${keys.slot}/record.json`),
     json(s3, USAGE),
-    ...CHECKS.map((id) => json(s3, `ops/checks/${id}/latest.json`)),
+    ...checks.map((id) => json(s3, `ops/checks/${id}/latest.json`)),
   ]);
   return {
-    checks: CHECKS.map((id, at) => ({ id, found: found[at] ?? {} })),
+    checks: checks.map((id, at) => ({ id, found: found[at] ?? {} })),
     tests,
-    usage: list(usage.rows).filter((row) => row.category === PROGRAM),
+    usage: list(usage.rows).filter((row) => row.category === agent.slug),
   };
 }
 
-export function page(found: Read, components: string, now: Date, work = ''): string {
+export function page({ slug, title, role }: Agent, found: Read, components: string, now: Date, work = ''): string {
+  const keys = ids(slug);
   const check = (id: string): Json => found.checks.find((one) => one.id === id)?.found ?? {};
   // A missing or out-of-date health record is not known, never 'answering' and never 'not answering'.
-  const state = verdictOf(check('gen_health'), now);
+  const state = verdictOf(check(keys.health), now);
   const health = state === 'unknown' ? '' : state;
   const healthy = state === 'ok';
   const answering = state === 'unknown' ? 'not known' : healthy ? 'yes' : 'check failed';
@@ -46,10 +55,10 @@ export function page(found: Read, components: string, now: Date, work = ''): str
   const cases = list(testRecord.value.cases);
   const passed = cases.filter((one) => one.passed === true).length;
   const failing = cases.filter((one) => one.passed !== true);
-  const swap = check('agent-swap-gen');
+  const swap = check(keys.swap);
   const swapState = verdictOf(swap, now);
   const live = swapState === 'ok';
-  const backedUp = verdictOf(check('gen_state_backup'), now) === 'ok';
+  const backedUp = verdictOf(check(keys.backup), now) === 'ok';
   // Every check the page lists counts, each on its own; a failed swap or backup is bad, not merely unknown.
   const tone: Tone = worst(
     !cases.length ? 'unknown' : failing.length ? 'bad' : 'good',
@@ -57,17 +66,17 @@ export function page(found: Read, components: string, now: Date, work = ''): str
       const said = verdictOf(one, now);
       return said === 'ok' ? 'good' : said;
     }),
-    found.checks.length === CHECKS.length ? 'good' : 'unknown',
+    found.checks.length === Object.keys(keys).length ? 'good' : 'unknown',
   );
   const said = [
     health === ''
-      ? 'whether Gen is answering is not known'
+      ? `whether ${title} is answering is not known`
       : healthy
-        ? 'Gen is answering'
-        : // A check killed before it judged anything says nothing about Gen itself: said so, not quoted raw.
-          /killed before publishing|exit_status=/.test(text(check('gen_health').summary))
-          ? "Gen's health check itself crashed before it could answer, so whether Gen is answering is not known"
-          : `Gen's health check failed: ${text(check('gen_health').summary) || 'no reason given'}`,
+        ? `${title} is answering`
+        : // A check killed before it judged anything says nothing about the agent itself.
+          /killed before publishing|exit_status=/.test(text(check(keys.health).summary))
+          ? `${title}'s health check itself crashed before it could answer, so whether ${title} is answering is not known`
+          : `${title}'s health check failed: ${text(check(keys.health).summary) || 'no reason given'}`,
     cases.length
       ? `its newest build passed ${passed} of ${cases.length} conversation tests`
       : testRecord.problem
@@ -95,7 +104,7 @@ export function page(found: Read, components: string, now: Date, work = ''): str
     {
       label: 'Answering',
       value: answering,
-      note: `checked ${ago(text(check('gen_health').ran_at), now)}`,
+      note: `checked ${ago(text(check(keys.health).ran_at), now)}`,
       tone: health === '' ? 'unknown' : healthy ? 'good' : 'bad',
     },
     {
@@ -118,7 +127,7 @@ export function page(found: Read, components: string, now: Date, work = ''): str
       tone: last === undefined || usageDay(last.row, now).late ? 'unknown' : 'plain',
     },
   ];
-  const chart = line('Gen’s model calls by day (days end at 7 PM PT)', [
+  const chart = line(`${title}’s model calls by day (days end at 7 PM PT)`, [
     { name: 'Calls', points: perDay.map((row) => [usageEnd(row.row), row.calls]) },
   ]);
   const tests = table(
@@ -150,11 +159,11 @@ export function page(found: Read, components: string, now: Date, work = ''): str
         return [text(one.label) || id, state === 'ok' ? 'good' : state];
       }),
     }),
-    '<p class="note">Gen, the Slack teammate: whether it answers, whether its newest build passed its conversation tests and is live, its memory backup, and what its model calls cost.</p>',
+    `<p class="note">${title}, ${role}: whether it answers, whether its newest build passed its conversation tests and is live, its memory backup, and what its model calls cost.</p>`,
     `<div class="charts">${chart}</div>`,
     `<h2>Conversation tests that failed on the newest build</h2>${tests}`,
-    work ? `<h2>Gen's work in flight</h2>${work}` : '',
-    `<h2>Gen's checks</h2>${checks(found.checks, now)}`,
+    work ? `<h2>${title}'s work in flight</h2>${work}` : '',
+    `<h2>${title}'s checks</h2>${checks(found.checks, now)}`,
     components,
   ].join('');
 }
