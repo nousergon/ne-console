@@ -121,17 +121,16 @@ export function page(found: Read, now: Date): string {
   const open = list(plan.value.rows).filter((row) => row.table === 'track' && text(row.state) === 'open');
   // Once the ledger writes priorities at all, a track without them is on its way out and is not shown.
   const written = open.some((row) => Array.isArray(row.priorities));
-  const all = open
-    .filter((row) => !written || Array.isArray(row.priorities))
-    .map(track)
-    .sort((a, b) => a.rank - b.rank || a.title.localeCompare(b.title));
-  const hidden = open.length - all.length;
+  // Every check counts all open tracks; only the lists below leave the hidden ones out.
+  const all = open.map(track).sort((a, b) => a.rank - b.rank || a.title.localeCompare(b.title));
+  const shown = new Set(open.filter((row) => !written || Array.isArray(row.priorities)).map((row) => text(row.track)));
+  const hidden = all.length - all.filter((one) => shown.has(one.key)).length;
   const week = plans(found.week, now, PLAN_MAX_MS);
   const { plan: inForce } = current(week, now);
   const byTrack = inForce ? Map.groupBy(inForce.entries, (row) => row.track) : undefined;
   const focusKnown = all.every((one) => one.focus !== undefined);
   const focus = all.filter((one) => one.focus === true);
-  const waiting = all.filter((one) => one.focus !== true);
+  const waiting = all.filter((one) => one.focus !== true && shown.has(one.key));
   const noGoal = all.filter((one) => !one.goal).length;
   const offTrack = inForce ? inForce.entries.filter((row) => !focus.some((one) => one.key === row.track)).length : 0;
   const weekUnknown = week.problem ?? (inForce ? undefined : "no week's plan has started");
@@ -167,7 +166,10 @@ export function page(found: Read, now: Date): string {
     '<p class="note">Each track is one goal. The week focuses on 3 to 5 tracks, and only their work gets issues; the other tracks wait, their priorities written in the track itself. Red means a week without 3 to 5 focus tracks, a track without a goal, or an issue on the week\u2019s plan outside its focus tracks.</p>',
     heading('This week\u2019s focus'),
     focus.length
-      ? focus.map((one) => block(one, weekOf(one))).join('')
+      ? focus
+          .filter((one) => shown.has(one.key))
+          .map((one) => block(one, weekOf(one)))
+          .join('')
       : `<p>${html(focusKnown ? 'No track is marked as this week\u2019s focus.' : 'Not known: the record does not say which tracks are in focus.')}</p>`,
     heading('Waiting tracks'),
     hidden

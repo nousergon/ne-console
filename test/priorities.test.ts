@@ -118,3 +118,12 @@ test('once any track has priorities, an open track without them is hidden and co
   assert.doesNotMatch(out, /Track plans#2/);
   assert.match(out, /1 open track has no priorities written and is not shown/);
 });
+
+test('hidden tracks still count in every check: a hidden focus track keeps its issues in focus, a hidden goal-less track is red', () => {
+  const tracks = [track('plans#1', 1), track('plans#2', 2, { priorities: null, focus: true, goal: null })];
+  const out = view(tracks, [cycle(1, 'plans#2')]);
+  assert.doesNotMatch(out, /Track plans#2/);
+  assert.match(out, /- Focus tracks this week: 1 /);
+  assert.match(out, /- Open tracks without a goal: 1 \(of 2 open tracks\) \[RED\]/);
+  assert.match(out, /- Week's issues outside the focus tracks: 0 /);
+});
