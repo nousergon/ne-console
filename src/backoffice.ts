@@ -87,87 +87,13 @@ const fields = (row: Json, labels: Record<string, string>): string =>
     .map(([key, label]) => `<li><b>${html(label)}:</b> ${value(row[key])}</li>`)
     .join('');
 
-const NATURE = {
-  event: 'A real event at the broker',
-  defect: 'A mistake on our side',
-  detector: 'Our checker misfired or lacked data',
-};
-const ACTION = {
-  await_broker_corporate_action: 'Wait for the broker to book the corporate action',
-  book_corporate_action_manually: 'Book the corporate action manually',
-  accept_partial_fill: 'Accept the partial fill',
-  investigate_cash: 'Investigate the cash difference',
-  investigate_shares: 'Investigate the share difference',
-  investigate_position_count: 'Investigate the position count',
-  investigate_order: 'Investigate the order',
-  rerun_after_feed: 'Run again after the feed arrives',
-  refresh_anchor: 'Refresh the anchor',
-  investigate_detector: 'Investigate the checker',
-};
-
-export const CHOICES = [
-  { review: 'audit', verdict: 'confirm', label: 'The rule was right', primary: true },
-  { review: 'audit', verdict: 'reject', label: 'The rule was wrong (say why in the note)', primary: false },
-  { review: 'break', verdict: 'agree', label: 'Approve the fix', primary: true },
-  { review: 'break', verdict: 'defer', label: 'Not now', primary: false },
-  { review: 'break', verdict: 'correct', label: 'Change the fix', primary: false, nature: NATURE, action: ACTION },
-] as const;
-
-const hidden = (name: string, content: string): string =>
-  `<input type="hidden" name="${name}" value="${html(content)}">`;
-
-function decisions(row: Json): string {
-  const { proposal_id, tenant, supersedes } = row;
-  const missing = '<p>Decision unavailable: incomplete proposal.</p>';
-  if (!text(proposal_id).trim() || !text(tenant).trim()) return missing;
-  let identity = hidden('proposal_id', text(proposal_id)) + hidden('tenant', text(tenant));
-  if (row.review === 'audit') {
-    const previous = Array.isArray(supersedes) ? supersedes : [supersedes];
-    if (!previous.length || !previous.every((id) => text(id).trim())) return missing;
-    identity += previous.map((id) => hidden('supersedes', id)).join('');
-  }
-  return CHOICES.filter((choice) => choice.review === row.review)
-    .map((choice) => {
-      const { verdict, label, primary } = choice;
-      const form = (extra = '') =>
-        `<form method="post" action="/back-office/decide">${identity}${extra}` +
-        `<label>Note${primary ? ' (optional)' : ''} <input name="note"${primary ? '' : ' required pattern=".*\\S.*"'}></label> ` +
-        `<button type="submit" name="verdict" value="${verdict}">${primary ? `<b>${label}</b>` : label}</button></form>`;
-      if (verdict !== 'correct') return form();
-
-      // Separate forms let HTML exclude just the unchanged pair without a script.
-      const proposedNature = text(row.proposed_nature ?? row.nature).trim();
-      const proposedAction = text(row.proposed_action ?? row.action).trim();
-      if (
-        !proposedAction ||
-        (Object.hasOwn(choice.action, proposedAction) && !Object.hasOwn(choice.nature, proposedNature))
-      ) {
-        return '<p>Correction unavailable: incomplete proposal.</p>';
-      }
-      const corrections = Object.entries(choice.nature)
-        .map(([nature, words]) => {
-          const options = Object.entries(choice.action)
-            .filter(([action]) => nature !== proposedNature || action !== proposedAction)
-            .map(([action, title]) => `<option value="${action}">${title}</option>`)
-            .join('');
-          return form(
-            hidden('nature', nature) +
-              `<label>${words} <select name="action" required><option value="">Choose an action</option>${options}</select></label> `,
-          );
-        })
-        .join('');
-      return `<details><summary>${label}</summary>${corrections}</details>`;
-    })
-    .join('');
-}
-
-function item(row: Json, current: boolean): string {
+function item(row: Json): string {
   const details =
     row.review === 'break'
       ? fields(row, FIX) + fields(object(row.tier3), CASH)
       : fields(object(row.rule_clear), RULE) + fields(row, { approval_journal: 'Confirming would post' });
   const lines = fields(row, CHECK) + details + fields(row, FOUND);
-  return `<div><h3>${value(row.headline ?? row.proposal_id ?? 'Waiting item')}</h3>${lines ? `<ul>${lines}</ul>` : ''}${current ? decisions(row) : ''}</div>`;
+  return `<h3>${value(row.headline ?? row.proposal_id ?? 'Waiting item')}</h3>${lines ? `<ul>${lines}</ul>` : ''}`;
 }
 
 const age = (row: Json): number => num(row.age_trading_days) ?? -1;
@@ -191,9 +117,9 @@ function waitingPage(found: Waiting, now: Date): string {
     lead +
     (!queue.length && !problem ? '<p>No items are waiting.</p>' : '') +
     heading('Decide these: each difference between our books and IB') +
-    breaks.map((row) => item(row, !problem)).join('') +
+    breaks.map(item).join('') +
     heading('Check these: changes an approved rule made on its own') +
-    audits.map((row) => item(row, !problem)).join('') +
+    audits.map(item).join('') +
     (other.length
       ? heading('Other items waiting') + other.map((row) => `<pre>\n${html(JSON.stringify(row))}</pre>`).join('')
       : '')
