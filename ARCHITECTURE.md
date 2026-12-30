@@ -19,7 +19,7 @@ One row per module. A new module adds its row.
 | `src/crucible.ts`         | Crucible: trading day, returns against benchmarks, models in use, holdings, orders, broker checks                                   |
 | `src/data.ts`             | Data: feeds that ran when due, a 14-day feed grid and board progress                                                                |
 | `src/shipru.ts`           | Shipru: landed, held now, stopped with each next step, its work in flight and its models                                            |
-| `src/gen.ts`              | Gen: answering, conversation tests on the newest build, release, backup and calls                                                   |
+| `src/gen.ts`              | Gen and Neo: answering, conversation tests on the newest build, release, backup and calls                                           |
 | `src/router.ts`           | Router: model calls by program and model, latency, spend and routes that cannot be used                                             |
 | `src/plan.ts`             | Plan: each track's items done, in progress and next, and the week's plan score by track, from the ledger                            |
 | `src/cycle.ts`            | The week's plans from the ledger's cycle record, read strictly once: any row its contract does not allow makes the record not known |
