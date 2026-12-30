@@ -22,7 +22,7 @@ import { json, record } from './record.ts';
 import { page as router, read as routes } from './router.ts';
 import { bucket, type S3 } from './s3.ts';
 import { page as shipru } from './shipru.ts';
-import { text } from './text.ts';
+import { text, tiles } from './text.ts';
 import { meters } from './usage.ts';
 import { read as snapshot, page as wiki } from './wiki.ts';
 import { page as board, holder, read as inFlight, slice } from './work.ts';
@@ -213,15 +213,20 @@ async function answer(
     return void response
       .writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
       .end(`${MENU.items.map((item) => item.slug).join('\n')}\n`);
-  const plain = /^\/text\/([a-z0-9-]+)$/.exec(url)?.[1];
-  if (plain !== undefined) {
-    const build = Object.hasOwn(OWN, plain) ? OWN[plain] : undefined;
+  const [, format, name] = /^\/(text|tiles)\/([a-z0-9-]+)$/.exec(url) ?? [];
+  if (name !== undefined) {
+    const build = Object.hasOwn(OWN, name) ? OWN[name] : undefined;
     if (build === undefined) return void response.writeHead(404).end('No such page');
-    const title = MENU.items.find((item) => item.slug === plain)?.title ?? plain;
     const at = new Date();
+    const page = await build(records, at, log, query);
+    if (format === 'tiles')
+      return void response
+        .writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+        .end(JSON.stringify(tiles(page)));
+    const title = MENU.items.find((item) => item.slug === name)?.title ?? name;
     return void response
       .writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
-      .end(`# ${title}\nRead ${at.toISOString()}\n\n${text(await build(records, at, log, query))}`);
+      .end(`# ${title}\nRead ${at.toISOString()}\n\n${text(page)}`);
   }
   const slug = /^\/p\/([a-z0-9-]+)$/.exec(url)?.[1];
   if (slug === undefined) return void response.writeHead(404).end('No such page');

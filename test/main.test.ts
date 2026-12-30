@@ -96,3 +96,33 @@ test('a page read as text keeps its colours in words and its record text, and ru
   assert.match(out, /\| ok \/ fine \[GREEN\] \|/);
   assert.doesNotMatch(out, /x\(\)/);
 });
+
+test('tile notes and colours cannot become part of the JSON value', async () => {
+  const { text, tiles } = await import('../src/text.ts');
+  const page =
+    '<div class="tile"><b>ready (now)</b><span>A &#38; B</span><small>of (3)</small></div>' +
+    '<div class="tile"><b>&#60;5</b><span>Count</span></div>';
+  assert.deepEqual(tiles(page), [
+    { label: 'A & B', value: 'ready (now)' },
+    { label: 'Count', value: '<5' },
+  ]);
+  assert.equal(text(page), '- A & B: ready (now) (of (3)) [GREY]\n- Count: <5 [GREY]\n');
+});
+
+test('a page without tiles gives uncached JSON under the base path and a missing page gives 404', async () => {
+  const { server, url } = await started('/next');
+  try {
+    const response = await fetch(`${url}/next/tiles/wiki`);
+    assert.equal(response.headers.get('content-type'), 'application/json');
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await response.json(), []);
+    assert.equal((await fetch(`${url}/next/tiles/missing`)).status, 404);
+  } finally {
+    server.close();
+  }
+});
+
+test('a missing tile value cannot pass as an empty reading', async () => {
+  const { tiles } = await import('../src/text.ts');
+  assert.throws(() => tiles('<div class="tile"><span>Count</span></div>'), /Missing tile field/);
+});
