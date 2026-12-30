@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { serve } from '../src/main.ts';
+import { text } from '../src/text.ts';
 import { GEN_LEADS, gather, LEDGER_ROWS, limits, MIN_SAMPLES, page } from '../src/work.ts';
 
 const now = new Date('2026-12-26T20:00:00Z');
@@ -146,6 +147,9 @@ test('track counts include untracked cards and Gen-only tracks, and filters neve
   assert.match(byHolder, /href="\?who=gen"[^>]*>All \(2\)/);
   assert.match(byHolder, /fetch\("\/next\/own\/work\?who=gen&track=gen%231"\)/);
   assert.doesNotMatch(byHolder, /Plan track/);
+
+  const selection = await get('leads=gen-1,plans-9&only=1');
+  assert.match(selection, /fetch\("\/next\/own\/work\?leads=gen-1%2Cplans-9&only=1"\)/);
 
   const unknown = await get('track=gen%231-rejected');
   assert.match(unknown, /No such track/);
@@ -351,4 +355,98 @@ test('a run cannot supply its own internal Work link', () => {
   const row = { ...lead, fire: 'run', step: 'review', pull: 'work?rejected' };
   const shown = page({ gen: { generated_utc: at, rows: [row] }, ledger: {}, shipru: {} }, now);
   assert.doesNotMatch(shown, /rejected/);
+});
+
+const sprint = (numbers: number[]) => ({
+  ledger: {
+    generated_utc: at,
+    rows: [41, 3, 40, 12, 9, 7, 20, 21, 22, 23].flatMap((n) => [
+      { table: 'track', track: `plans#${n}`, title: `Track ${n}`, focus: [3, 9, 12, 40, 41].includes(n) },
+      { table: 'item', track: `plans#${n}`, item: `app#${n}`, state: 'in progress', order: n },
+    ]),
+  },
+  gen: {
+    generated_utc: at,
+    rows: numbers.map((n) => ({ ...lead, track: `sample/plans#${n}`, fire: `run-${n}` })),
+  },
+  shipru: { generated_utc: at, rows: [] },
+});
+
+test('a lower numbered outside lead or a missing focus lead cannot move the sprint colours', () => {
+  const ordered = [3, 9, 12, 40, 41, 7, 20, 21, 22];
+  const shown = page(sprint(ordered.toReversed()), now);
+  const colours = ordered.map((n) => {
+    const style = new RegExp(
+      `<section class="lead tinted" style="([^"]+)"><a [^>]*aria-label="Toggle Track ${n}"`,
+    ).exec(shown)?.[1];
+    const card = new RegExp(`<div class="card tinted" style="([^"]+)"><a [^>]*>app#${n}</a>`).exec(shown)?.[1];
+    assert.equal(card, style);
+    return style;
+  });
+  assert.equal(colours.pop(), undefined);
+  assert.match(shown, /<div class="card"><a [^>]*>app#22<\/a><small>Track 22/);
+  assert.equal(new Set(colours.join('').match(/#[a-f0-9]{6}/g)).size, 16);
+  assert.doesNotMatch(colours.join(''), /#fde9c8|#fdd8d8|#dc2626/);
+  assert.equal(page(sprint(ordered), now), shown);
+  // Without focus reservations, the same slots go to the leads in numeric order.
+  const outside = sprint(ordered);
+  for (const row of outside.ledger.rows) if (row.table === 'track') row.focus = false;
+  const numeric = page(outside, now);
+  ordered
+    .toSorted((a, b) => a - b)
+    .slice(0, colours.length)
+    .forEach((n, i) => {
+      assert.ok(numeric.includes(`style="${colours[i]}"><a href="work?item=app%23${n}"`));
+    });
+  const partial = page(sprint([7, 12]), now);
+  assert.ok(partial.includes(`style="${colours[2]}"><a href="work?item=app%2312"`));
+  assert.ok(partial.includes(`style="${colours[5]}"><a href="work?item=app%237"`));
+});
+
+test('deselecting a lead removes only the tint until Show only selected hides its cards and unled work', () => {
+  const found = sprint([9, 12]);
+  const render = (query: string) => page(found, now, undefined, new URLSearchParams(query));
+  assert.match(render(''), /href="\?leads=plans-9" aria-label="Toggle Track 12"/);
+  const one = render('leads=plans-9');
+  assert.match(one, /href="\?leads=plans-9&#38;only=1">Show only selected/);
+  assert.match(one, /href="\?leads=" aria-label="Toggle Track 9"/);
+  assert.match(one, /<div class="card"><a [^>]*>app#12<\/a>/);
+  assert.match(one, /<div class="card"><a [^>]*>app#3<\/a>/);
+  assert.match(text(one), /app#9 Track 9 · Direct/);
+  assert.doesNotMatch(text(one), /Select/);
+  const board = render('leads=plans-9&only=1').split('<h2>Board')[1] ?? '';
+  assert.match(board, /<div class="card tinted" [^>]*><a [^>]*>app#9<\/a>/);
+  assert.match(board, /run-9/);
+  assert.doesNotMatch(board, /app#12|run-12|app#3/);
+  assert.match(render('leads=&only=1'), /No work on the board/);
+});
+
+test('a lead tint cannot cover the amber time warning', () => {
+  const samples = Array.from({ length: MIN_SAMPLES }, (_, i) => ({
+    table: 'issue',
+    item: `old#${i}`,
+    stage: 'landed',
+    ended: at,
+    writing_minutes: 8,
+    checking_minutes: 2,
+  }));
+  const late = { table: 'issue', item: 'app#9', stage: 'drafting', stage_minutes: 10 };
+  const found = { ...sprint([9]), shipru: { generated_utc: at, rows: [...samples, late] } };
+  assert.match(page(found, now), /background:#fde9c8;--day:[^>]*><a [^>]*>app#9<\/a>/);
+  assert.match(page(found, now, undefined, new URLSearchParams('leads=')), /background:#fde9c8"><a [^>]*>app#9<\/a>/);
+});
+
+test('a broken lead filter cannot echo rejected values or report an empty selection', () => {
+  for (const search of ['leads=plans-9,rejected&only=1', 'leads=plans-9&leads=rejected', 'only=1&only=rejected']) {
+    const query = new URLSearchParams(search);
+    const shown = page(sprint([9]), now, undefined, query);
+    assert.match(shown, /Invalid lead selection/);
+    assert.doesNotMatch(shown + query, /rejected|No work on the board/);
+  }
+});
+
+test('Show only selected cannot show unrelated work when the lead record is unavailable', () => {
+  const shown = page({ ...sprint([9]), gen: {} }, now, undefined, new URLSearchParams('only=1'));
+  assert.match(shown, /Selected work is not known/);
+  assert.doesNotMatch(shown, /app#3|No work on the board|All \(0\)/);
 });
