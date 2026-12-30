@@ -3,9 +3,10 @@
  * Shipru's own record; its work in flight is its slice of the Work board.
  */
 import { type Tile, table, top, usd } from './blocks.ts';
+import { pacific } from './cycle.ts';
 import { html } from './page.ts';
 import { pairs } from './pairs.ts';
-import { fresh, type Json, list, num, text } from './record.ts';
+import { fresh, instant, type Json, list, num, text } from './record.ts';
 
 /** Shipru writes every few minutes; past an hour its record says nothing about now. Home and Delivery use the same. */
 export const SHIPRU_MAX_MS = 3_600_000;
@@ -76,7 +77,35 @@ export function night(record: Json, from: number, now: Date): Night {
   };
 }
 
-export function page(record: Json, work: string, components: string, now: Date): string {
+export const SHARE = 'ops/checks/issue-ledger/share.json';
+type Share = { rows: { day: string; author: number; merged: number; share: string }[]; problem?: string };
+
+const count = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+
+/** The ledger owns the window and lists the newest Pacific day first. */
+export function shareDays(found: Json, now: Date): Share {
+  const { generated_utc, rows } = found;
+  const read = fresh(Object.keys(found).length ? { generated_utc, rows } : {}, now, 3 * 3_600_000, 'share record', {
+    rows: 'list',
+  });
+  if (read.problem) return { rows: [], problem: read.problem };
+  const written = instant(generated_utc);
+  if (written === undefined || written > now.getTime()) return { rows: [], problem: 'Invalid share record time.' };
+  const days: Share['rows'] = [];
+  for (const row of list(rows)) {
+    const day = text(row.day);
+    if (instant(`${day}T00:00:00Z`) === undefined) return { rows: [], problem: 'Invalid day in the share record.' };
+    const { author, merged } = row;
+    if (!count(author) || !count(merged))
+      return { rows: [], problem: 'Merge counts must be nonnegative whole numbers.' };
+    if (author > merged) return { rows: [], problem: 'Shipru count exceeds all merges.' };
+    days.push({ day, author, merged, share: merged ? `${Math.round((100 * author) / merged)}%` : 'nothing merged' });
+  }
+  return days.length ? { rows: days } : { rows: [], problem: 'No rows in the share record.' };
+}
+
+export function page(record: Json, work: string, components: string, now: Date, share = shareDays({}, now)): string {
   const read = fresh(record, now, SHIPRU_MAX_MS, 'Shipru record', { rows: 'list' });
   const rows = read.problem ? [] : list(read.value.rows);
   const issues = rows.filter((row) => row.table === 'issue');
@@ -100,6 +129,8 @@ export function page(record: Json, work: string, components: string, now: Date):
   const open = [...latest.values()].filter((row) => !text(row.ended) && text(row.stage) !== 'ready');
   const waiting = [...latest.values()].filter((row) => !text(row.ended) && text(row.stage) === 'ready');
   const unknown = read.problem ? 'not known' : undefined;
+  const first = share.rows[0];
+  const today = first?.day === pacific(now) ? first : undefined;
   const numbers: Tile[] = [
     { label: 'Landed, last 24 hours', value: unknown ?? String(landed.length), note: 'merged into main' },
     { label: 'Being worked on now', value: unknown ?? String(open.length), note: 'drafting, checking or in review' },
@@ -110,7 +141,17 @@ export function page(record: Json, work: string, components: string, now: Date):
       note: 'each has its next step below',
       tone: read.problem ? 'unknown' : stopped.length ? 'bad' : 'good',
     },
+    {
+      label: 'Share of merged changes today',
+      value: today?.share ?? (share.problem ? 'Not known' : 'Not known: no row for today yet'),
+      note: today ? `${today.author} of ${today.merged}` : '',
+    },
   ];
+  const history = table(
+    ['Day', 'By Shipru', 'All', 'Share'],
+    share.rows.map(({ day, author, merged, share }) => ({ cells: [day, String(author), String(merged), share] })),
+    `Not known: ${share.problem}`,
+  );
   const said = read.problem
     ? "Shipru's work is not known."
     : `Shipru landed ${landed.length} in the last 24 hours; ${open.length} being worked on, ${waiting.length} waiting, ${stopped.length} stopped.`;
@@ -170,6 +211,7 @@ export function page(record: Json, work: string, components: string, now: Date):
     '<p class="note">Shipru takes issues marked ready, drafts the change, checks it, has it reviewed and merges it. This page shows what it landed, what it holds now and what stopped.</p>',
     `<h2>Stopped in the last 24 hours</h2>${stops}`,
     `<h2>Work in flight</h2>${work}`,
+    `<h2>Share of merged changes, day by day</h2><p class="note">${html("Without the changes that only follow a release, and without the plan's own repository.")}</p>${history}`,
     `<h2>Models</h2>${models}`,
     `<h2>Which model solves most</h2><p class="note">${html('Every night each model tries issues that were solved before. A task counts as solved when the tests of the real change pass.')}</p>${comparison}`,
     read.problem ? '' : pairs(rows),
