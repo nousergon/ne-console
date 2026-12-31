@@ -390,17 +390,6 @@ function linked(label: string, url: string | undefined): string {
     : html(label);
 }
 
-function questions(value: unknown): string {
-  if (!Array.isArray(value)) return 'not known';
-  return list(value)
-    .map((entry) => {
-      const item = text(entry.item);
-      const question = text(entry.question);
-      return GEN_ISSUE.test(item) && question ? `${item} — ${question}` : 'not known';
-    })
-    .join(' · ');
-}
-
 // Day and night edges in track number order.
 const PALETTE = [
   ['#1e54ce', '#80baff'],
@@ -440,43 +429,94 @@ function genLeads(
     const seen = latest.get(track);
     if (!seen || taken >= seen.taken) latest.set(track, { row, taken });
   }
-  const leads = [];
+  type Lead = { track: string; row: Json; taken: number; state: string; progress: string };
+  const leads: Lead[] = [];
   for (const [track, { row, taken }] of latest) {
     const { state, progress } = leadState(row);
     if (!state) return unknown('A lead has an unknown step.');
     leads.push({ track, row, taken, state, progress });
   }
+  const STATE_ORDER: Record<string, number> = { running: 0, waiting: 1, 'used its runs': 2, stopped: 3 };
   const number = (key: string) => Number(key.split('#')[1]);
-  leads.sort((a, b) => number(a.track) - number(b.track) || a.track.localeCompare(b.track));
+  leads.sort(
+    (a, b) =>
+      (STATE_ORDER[a.state] ?? 9) - (STATE_ORDER[b.state] ?? 9) ||
+      number(a.track) - number(b.track) ||
+      a.track.localeCompare(b.track),
+  );
   const tracks = leads.map((one) => one.track);
   const asked = view.get('leads')?.split(',') ?? [];
   const selected = new Set(tracks.filter((track) => asked.includes(leadKey(track))));
   const members = new Map<string, { name: string; colour?: string }>();
-  const only = view.get('only') === '1';
-  const switchView = new URLSearchParams(view);
-  if (only) switchView.delete('only');
-  else switchView.set('only', '1');
-  const toggle = `<a role="switch" aria-checked="${only}" href="?${html(switchView.toString())}">Show only selected</a>`;
-  const body = leads.map(({ track, row, taken, state, progress }, index) => {
+  const blocks = leads.map(({ track, row, taken, state, progress }, index) => {
     const name = plan.titles.get(track)?.title ?? track;
-    const reason = state === 'stopped' ? ` (${text(row.reason) || 'reason not known'})` : '';
-    const pair = PALETTE[index];
+    const trackUrl = issue(track).url;
+    const reason = state === 'stopped' ? text(row.reason) || 'reason not known' : '';
+    const pair = PALETTE[index % PALETTE.length];
     const colour = pair && `--day:${pair[0]};--night:${pair[1]}`;
     const on = selected.has(track);
     members.set(track, on && colour ? { name, colour } : { name });
-    const next = new URLSearchParams(view);
-    const keys = tracks.filter((key) => selected.has(key) !== (key === track)).map(leadKey);
-    if (keys.length) next.set('leads', keys.join(','));
-    else next.delete('leads');
-    const asks = questions(row.needs_person);
-    const details = `${progress}, model ${text(row.model) || 'not known'} · ${clock(new Date(taken))}${reason}${asks ? ` · Waits for Brian: ${asks}` : ''}`;
-    return `<a class="lead${colour ? ' tinted' : ''}"${colour ? ` style="${colour}"` : ''} role="switch" aria-checked="${on}" href="?${html(next.toString())}" title="${html(details)}">${html(name)}<small>${state}${colour ? '' : ' · no color'}</small></a>`;
+    const model = text(row.model) || 'not known';
+    const planned = Array.isArray(row.planned)
+      ? row.planned.map((one) => (typeof one === 'string' ? one : text(one))).filter(Boolean)
+      : null;
+    const plannedHtml =
+      planned === null
+        ? 'not known'
+        : planned.length === 0
+          ? 'not known'
+          : planned
+              .map((one) => {
+                const named = issue(one);
+                return linked(named.key, named.url);
+              })
+              .join(', ');
+    const openItems = plan.problem
+      ? []
+      : plan.work
+          .filter((one) => one.track === track && one.step !== 'landed' && one.step !== 'stopped')
+          .sort((a, b) => (a.order ?? 1e9) - (b.order ?? 1e9));
+    const shownItems = openItems.slice(0, 5);
+    const more = openItems.length - shownItems.length;
+    const issuesHtml = plan.problem
+      ? '<p>issues not known</p>'
+      : openItems.length === 0
+        ? ''
+        : `<ul>${shownItems
+            .map((item) => {
+              const duration = item.since === undefined ? 'time not recorded' : span(now.getTime() - item.since);
+              let wait = '';
+              if (item.step === 'proof') wait = 'for proof';
+              else if (item.blocked && item.blocked.startsWith('waits for '))
+                wait = `for ${item.blocked.slice('waits for '.length)}`;
+              const displayStep = item.step === 'proof' ? 'waiting' : item.step;
+              const titleLink = linked(item.label, item.url);
+              const waitText = wait ? `, ${wait}` : '';
+              return `<li>${titleLink} — ${html(displayStep)}, ${html(duration)}${html(waitText)}</li>`;
+            })
+            .join('')}${more > 0 ? `<li>${more} more</li>` : ''}</ul>`;
+    const asks = row.needs_person;
+    let asksHtml = '';
+    if (asks === undefined) {
+      asksHtml = `<p>Waits for Brian: not known</p>`;
+    } else if (Array.isArray(asks)) {
+      if (asks.length > 0) {
+        const items = list(asks)
+          .map((entry) => `${html(text(entry.item))} — ${html(text(entry.question))}`)
+          .join('; ');
+        asksHtml = `<p>Waits for Brian: ${items}</p>`;
+      }
+    } else {
+      asksHtml = `<p>Waits for Brian: not known</p>`;
+    }
+    const reasonText = reason ? ` · ${html(reason)}` : '';
+    return `<div class="lead-block"><p>${linked(name, trackUrl)} — ${html(state)}, ${html(progress)} · model ${html(model)} · ${html(clock(new Date(taken)))} · planned ${plannedHtml}${reasonText}</p>${issuesHtml}${asksHtml}</div>`;
   });
   return {
     running: String(leads.filter((one) => one.state === 'running').length),
     selected,
     member: (key: string) => members.get(plan.trackOf.get(key) ?? ''),
-    body: toggle + (body.length ? `<p class="leads">${body.join('')}</p>` : '<p>No leads.</p>'),
+    body: blocks.length ? blocks.join('') : '<p>No leads.</p>',
   };
 }
 
