@@ -3,7 +3,7 @@
  * Shipru's issue rows and Gen's lead rows on every view, maps each source's own stages onto six
  * columns, and keeps no copy. A source that can't be read is named as not known, never shown as an empty column.
  */
-import { cell, heading, type Tile, top } from './blocks.ts';
+import { cell, heading, type Tile, table, top } from './blocks.ts';
 import { html } from './page.ts';
 import {
   clock,
@@ -199,12 +199,13 @@ function ledger(
   };
 }
 
-function shipru(found: Json, now: Date): Source {
+function shipru(found: Json, now: Date): Source & { rows: Json[] } {
   const read = fresh(found, now, MAX_MS.runner, 'Shipru record', { rows: 'list' });
-  if (read.problem) return { work: [], problem: read.problem };
+  if (read.problem) return { work: [], rows: [], problem: read.problem };
   const written = instant(read.value.generated_utc);
   const samples: Record<Timed, number[]> = { working: [], review: [] };
-  const rows = list(read.value.rows).flatMap((row): Work[] => {
+  const rows = list(read.value.rows);
+  const cards = rows.flatMap((row): Work[] => {
     const stage = text(row.stage);
     const step = SHIPRU_STEPS[stage];
     // A withdrawal before any draft was never work.
@@ -241,7 +242,7 @@ function shipru(found: Json, now: Date): Source {
       }),
     ];
   });
-  return { work: rows, samples, written };
+  return { work: cards, rows, samples, written };
 }
 
 /** A lead's runs are not issues, so they make no cards; the rows feed the lead boxes. */
@@ -404,9 +405,42 @@ const PALETTE = [
 
 const leadKey = (track: string) => track.replace('#', '-');
 
+function firstReviews(leads: { name: string; planned: Set<string> }[], runner: ReturnType<typeof shipru>, now: Date) {
+  if (runner.problem) return `<p class="problem">First reviews are not known. ${html(runner.problem)}</p>`;
+  const recent = (value: unknown) => {
+    const time = instant(value);
+    return time !== undefined && time <= now.getTime() && time >= now.getTime() - 7 * DAY_MS;
+  };
+  const reviews = runner.rows.filter(
+    (row) =>
+      row.table === 'review' &&
+      row.first === true &&
+      row.whose === 'own' &&
+      typeof row.refused === 'boolean' &&
+      recent(row.at),
+  );
+  const low = runner.rows.filter((row) => row.table === 'issue' && row.complexity === 'low' && recent(row.ended));
+  const passed = (rows: Json[]) => {
+    const count = rows.filter((row) => row.refused === false).length;
+    return `${count} of ${rows.length}${rows.length < 5 ? '' : ` (${Math.round((100 * count) / rows.length)}%)`}`;
+  };
+  const rows = leads.map(({ name, planned }) => {
+    const wrote = (row: Json) => planned.has(issue(text(row.item)).key);
+    const steps = low.filter(wrote).map((row) => SHIPRU_STEPS[text(row.stage)]);
+    const built = steps.filter((step) => step === 'landed').length;
+    const stopped = steps.filter((step) => step === 'stopped').length;
+    return { cells: [name, passed(reviews.filter(wrote)), `${built} built, ${stopped} stopped`] };
+  });
+  return (
+    `<p class="note">First reviews passed in the last 7 days across all Shipru&#39;s own drafts: ${passed(reviews)}.</p>` +
+    table(['Lead', 'First reviews passed', 'Low complexity (no review)'], rows, 'No leads.')
+  );
+}
+
 /** Use the runs and plan before the board merges work by issue or applies its holder filter. */
 function genLeads(
   generator: ReturnType<typeof gen>,
+  runner: ReturnType<typeof shipru>,
   plan: ReturnType<typeof ledger>,
   now: Date,
   view: URLSearchParams,
@@ -415,10 +449,10 @@ function genLeads(
     running: 'not known',
     selected: undefined,
     member: undefined,
-    body: `<p class="problem">${html(`Gen's leads are not known. ${why}`)}</p>`,
+    body: `<p class="problem">${html(`Gen's leads are not known. ${why} First reviews are not known.`)}</p>`,
   });
   if (generator.problem) return unknown(generator.problem);
-  const latest = new Map<string, { row: Json; taken: number }>();
+  const latest = new Map<string, { row: Json; taken: number; planned: Set<string> }>();
   for (const row of generator.rows) {
     if (!text(row.table)) return unknown('The Gen lead record has an unreadable row.');
     if (row.table !== 'lead_run') continue;
@@ -427,15 +461,21 @@ function genLeads(
       return unknown('A run lacks a valid track or start time.');
     const track = issue(text(row.track)).key;
     const seen = latest.get(track);
-    if (!seen || taken >= seen.taken) latest.set(track, { row, taken });
+    const planned = seen?.planned ?? new Set<string>();
+    if (Array.isArray(row.planned)) {
+      for (const item of row.planned)
+        if (typeof item === 'string' && GEN_ISSUE.test(item)) planned.add(issue(item).key);
+    }
+    if (!seen || taken >= seen.taken) latest.set(track, { row, taken, planned });
   }
   const leads = [];
-  for (const [track, { row, taken }] of latest) {
+  for (const [track, { row, taken, planned }] of latest) {
     const { state, progress, running } = leadState(row);
     if (!state) return unknown('A lead has an unknown step.');
     // A lead whose runs are used up has ended; a trial on a track the plan no longer lists is not a lead.
     if (state === 'ended' || (!plan.problem && !plan.titles.has(track))) continue;
-    leads.push({ track, row, taken, state, progress, running });
+    const name = plan.titles.get(track)?.title ?? track;
+    leads.push({ track, name, planned, row, taken, state, progress, running });
   }
   const number = (key: string) => Number(key.split('#')[1]);
   leads.sort((a, b) => number(a.track) - number(b.track) || a.track.localeCompare(b.track));
@@ -448,8 +488,7 @@ function genLeads(
   if (only) switchView.delete('only');
   else switchView.set('only', '1');
   const toggle = `<a role="switch" aria-checked="${only}" href="?${html(switchView.toString())}">Show only selected</a>`;
-  const body = leads.map(({ track, row, taken, state, progress }, index) => {
-    const name = plan.titles.get(track)?.title ?? track;
+  const body = leads.map(({ track, name, row, taken, state, progress }, index) => {
     const reason = row.step === 'stopped' ? ` (${text(row.reason) || 'reason not known'})` : '';
     const pair = PALETTE[index];
     const colour = pair && `--day:${pair[0]};--night:${pair[1]}`;
@@ -467,7 +506,9 @@ function genLeads(
     running: String(leads.filter((one) => one.running).length),
     selected,
     member: (key: string) => members.get(plan.trackOf.get(key) ?? ''),
-    body: toggle + (body.length ? `<p class="leads">${body.join('')}</p>` : '<p>No leads.</p>'),
+    body:
+      toggle +
+      (body.length ? `<p class="leads">${body.join('')}</p>${firstReviews(leads, runner, now)}` : '<p>No leads.</p>'),
   };
 }
 
@@ -634,7 +675,7 @@ export function page(found: Read, now: Date, who?: Who, query = new URLSearchPar
     if (only) params.set('only', '1');
     return params;
   };
-  const section = genLeads(generator, plan, now, view(who, selected));
+  const section = genLeads(generator, runner, plan, now, view(who, selected));
   const unavailable = only && !section.selected;
   const visible = (row: BoardRow) => !only || section.selected?.has(row.track);
   // A clicked lead's rows come first, so the colour shows where the eye starts.

@@ -205,10 +205,77 @@ for (const waits of ['proofreading', 'proof:', 'proof:pending']) {
 
 const lead = { table: 'lead_run', track: 'sample/plans#9', taken: at, step: 'working' };
 const listed = ['plans#9', 'a#1', 'b#1', 'c#1', 'd#1'].map((track) => ({ table: 'track', track, title: track }));
-const leadsPage = (rows: object[], items: object[] = listed) =>
-  page({ gen: { generated_utc: at, rows }, ledger: { generated_utc: at, rows: items }, shipru: {} }, now).split(
+const leadsPage = (rows: object[], items: object[] = listed, shipru = {}) =>
+  page({ gen: { generated_utc: at, rows }, ledger: { generated_utc: at, rows: items }, shipru }, now).split(
     '<h2>Board',
   )[0] ?? '';
+
+const review = { table: 'review', first: true, whose: 'own', refused: false, at, item: 'sample/app#1' };
+
+test('older plans count once and unrelated drafts count only in the seven-day comparison', () => {
+  const planned = Array.from({ length: 6 }, (_, i) => `sample/app#${i + 1}`);
+  const old = '2026-12-17T20:00:00Z';
+  const shown = leadsPage(
+    [
+      { ...lead, planned: ['sample/app#1', 'app#7', 'sample/app#7:sample/lib'] },
+      { ...lead, taken: old, planned },
+      { ...lead, track: 'sample/trial#1', planned },
+    ],
+    listed,
+    {
+      generated_utc: at,
+      rows: [
+        ...planned.map((item, i) => ({ ...review, item: i === 1 ? `${item}:sample/lib` : item, refused: i === 0 })),
+        { ...review, item: 'sample/app#7' },
+        { ...review, at: old, refused: true },
+        { ...review, whose: 'threads' },
+        { ...review, first: false },
+        { ...review, at: undefined },
+        { ...review, first: undefined },
+        { ...review, refused: undefined },
+      ],
+    },
+  );
+  assert.match(shown, /own drafts: 6 of 7 \(86%\)/);
+  assert.match(shown, /<td>plans#9<\/td><td>5 of 6 \(83%\)<\/td>/);
+  assert.doesNotMatch(shown, /trial/);
+});
+
+test('two drafts count separately and low issues stay with their own track even without a draft', () => {
+  const low = { table: 'issue', complexity: 'low', ended: at };
+  const shown = leadsPage(
+    [
+      { ...lead, planned: ['sample/app#1', 'sample/app#2', 'sample/app#3', 'sample/app#4', 'sample/app#7'] },
+      { ...lead, track: 'sample/a#1', planned: ['sample/app#5', 'sample/app#6', 'sample/app#8'] },
+    ],
+    listed,
+    {
+      generated_utc: at,
+      rows: [
+        review,
+        { ...review, item: 'sample/app#7', refused: true },
+        { ...review, item: 'sample/app#8' },
+        { ...review, item: 'sample/app#8', refused: true },
+        { ...review, item: 'sample/app#2' },
+        { ...low, item: 'sample/app#3', stage: 'landed' },
+        { ...low, item: 'sample/app#4', stage: 'stopped' },
+        { ...low, item: 'sample/app#5', stage: 'already_done' },
+        { ...low, item: 'sample/app#6', stage: 'withdrawn' },
+        { ...low, item: 'sample/app#1', stage: 'landed', ended: '2026-12-17T20:00:00Z' },
+      ],
+    },
+  );
+  assert.match(shown, /own drafts: 3 of 5 \(60%\)/);
+  assert.match(shown, /<td>plans#9<\/td><td>2 of 3<\/td><td>1 built, 1 stopped/);
+  assert.match(shown, /<td>a#1<\/td><td>1 of 2<\/td><td>1 built, 1 stopped/);
+  assert.match(shown, /<b>1<\/b><span>Landed, last 24 hours/);
+});
+
+test('an unreadable Shipru record cannot turn missing reviews into zero passes', () => {
+  const shown = leadsPage([lead]);
+  assert.match(shown, /First reviews are not known\. The Shipru record could not be read/);
+  assert.doesNotMatch(shown, /0 of 0|0 built/);
+});
 
 test('only the newest run supplies the lead box and its escaped tooltip', () => {
   const shown = leadsPage(
@@ -260,7 +327,7 @@ test('a missing or stale lead record cannot show zero or hide the board, and mis
     assert.match(shown, /<b>not known<\/b><span>Gen&#39;s leads running/);
     assert.match(
       shown,
-      /Gen&#39;s leads are not known\. The Gen lead record (could not be read|is out of date).*<h2>Board.*Board item/,
+      /Gen&#39;s leads are not known\. The Gen lead record (could not be read|is out of date).*First reviews are not known.*<h2>Board.*Board item/,
     );
   }
   const shown = page({ gen: { generated_utc: at, rows: [lead] }, ledger: {}, shipru: {} }, now);
