@@ -2,33 +2,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { serve } from '../src/main.ts';
 import { text } from '../src/text.ts';
-import { GEN_LEADS, gather, LEDGER_ROWS, limits, MIN_SAMPLES, page } from '../src/work.ts';
+import { gather, LEDGER_ROWS, limits, MIN_SAMPLES, page } from '../src/work.ts';
 
 const now = new Date('2026-12-26T20:00:00Z');
+const SHIPRU = 'sample/shipru.json';
 const at = '2026-12-26T19:55:00Z';
-
-test('a Gen run whose issue the ledger has closed shows as landed, since Gen never writes landed', () => {
-  const { work } = gather(
-    {
-      gen: {
-        generated_utc: at,
-        rows: [
-          { table: 'lead_run', fire: 'f1', item: 'nousergon/krepis#7', step: 'review', since: '2026-12-26T18:00:00Z' },
-        ],
-      },
-      ledger: {
-        generated_utc: at,
-        rows: [{ table: 'item', item: 'krepis#7', state: 'done', moved_at: '2026-12-26T19:00:00Z', track: 't' }],
-      },
-      shipru: {},
-    },
-    now,
-  );
-  assert.deepEqual(
-    work.map((one) => [one.who, one.key, one.step]),
-    [['Gen', 'krepis#7', 'landed']],
-  );
-});
 
 test('time colours stay off until a step has enough measured times, so a guess never turns a card red', () => {
   const few = Array.from({ length: MIN_SAMPLES - 1 }, () => 10);
@@ -63,10 +41,7 @@ test("runners' work outside every track comes first, so the board never looks as
           },
         ],
       },
-      gen: {
-        generated_utc: at,
-        rows: [{ table: 'lead_run', fire: 'f1', step: 'working', since: at }],
-      },
+      gen: {},
     },
     now,
   );
@@ -74,10 +49,9 @@ test("runners' work outside every track comes first, so the board never looks as
   assert.deepEqual(rows, ['Not in a track', 'First', 'Second']);
   const first = html.slice(html.indexOf('Not in a track'), html.indexOf('<td>First'));
   assert.match(first, /Shipru/);
-  assert.match(first, /Gen/);
 });
 
-test('track counts include untracked cards and Gen-only tracks, and filters never show unrelated cards or echo rejected keys', async () => {
+test('track counts include untracked cards and runner-only tracks, and filters never show unrelated cards or echo rejected keys', async () => {
   const generated_utc = new Date().toISOString();
   const records = new Map([
     [
@@ -92,18 +66,18 @@ test('track counts include untracked cards and Gen-only tracks, and filters neve
       },
     ],
     [
-      GEN_LEADS,
+      SHIPRU,
       {
         generated_utc,
         rows: [
-          { table: 'lead_run', fire: 'gen-run', step: 'working', track: 'gen#1' },
-          { table: 'lead_run', fire: 'gen-untracked', step: 'working' },
+          { table: 'issue', item: 'o/run#1', stage: 'drafting', track: 'gen#1' },
+          { table: 'issue', item: 'o/untracked#1', stage: 'drafting' },
         ],
       },
     ],
   ]);
   const server = serve(() => {}, '/next', {
-    sources: {},
+    sources: { shipru: SHIPRU },
     s3: {
       list: async () => [],
       get: async (key) => {
@@ -140,12 +114,12 @@ test('track counts include untracked cards and Gen-only tracks, and filters neve
   assert.doesNotMatch(all, /Unused track|No such track/);
 
   const filtered = await get('track=gen%231');
-  assert.match(filtered, /gen-run/);
-  assert.doesNotMatch(filtered, /a#1|gen-untracked|No such track/);
+  assert.match(filtered, /run#1/);
+  assert.doesNotMatch(filtered, /a#1|untracked#1|No such track/);
 
-  const byHolder = await get('who=gen&track=gen%231');
-  assert.match(byHolder, /href="\?who=gen"[^>]*>All \(2\)/);
-  assert.match(byHolder, /fetch\("\/next\/own\/work\?who=gen&track=gen%231"\)/);
+  const byHolder = await get('who=shipru&track=gen%231');
+  assert.match(byHolder, /href="\?who=shipru"[^>]*>All \(2\)/);
+  assert.match(byHolder, /fetch\("\/next\/own\/work\?who=shipru&track=gen%231"\)/);
   assert.doesNotMatch(byHolder, /Plan track/);
 
   const selection = await get('leads=gen-1,plans-9&only=1');
@@ -230,7 +204,8 @@ for (const waits of ['proofreading', 'proof:', 'proof:pending']) {
 }
 
 const lead = { table: 'lead_run', track: 'sample/plans#9', taken: at, step: 'working' };
-const leadsPage = (rows: object[], items: object[] = []) =>
+const listed = ['plans#9', 'a#1', 'b#1', 'c#1', 'd#1'].map((track) => ({ table: 'track', track, title: track }));
+const leadsPage = (rows: object[], items: object[] = listed) =>
   page({ gen: { generated_utc: at, rows }, ledger: { generated_utc: at, rows: items }, shipru: {} }, now).split(
     '<h2>Board',
   )[0] ?? '';
@@ -253,12 +228,12 @@ test('only the newest run supplies the lead box and its escaped tooltip', () => 
   assert.match(shown, /<b>1<\/b><span>Gen&#39;s leads running/);
   assert.match(
     shown,
-    /title="run 3 of 20, model &#60;sample&#62;.*11:55 AM PT.*sample\/app#3.*Ready &#38; checked\?">First &#60;plan&#62;<small>running/,
+    /title="run 3 of 20, model &#60;sample&#62;.*11:55 AM PT.*sample\/app#3.*Ready &#38; checked\?">First &#60;plan&#62;<small>needs you/,
   );
   assert.doesNotMatch(shown, /old reason|Planned|app#1|open issues/);
 });
 
-test('review waits only with runs left and a queued lead counts as running', () => {
+test('a lead says its state in plain words, ended leads and trials off the plan go, and a queued lead counts as running', () => {
   const review = { ...lead, step: 'review', runs: 20, needs_person: [] };
   const shown = leadsPage([
     { ...review, track: 'sample/a#1', run: 20 },
@@ -266,13 +241,14 @@ test('review waits only with runs left and a queued lead counts as running', () 
     { ...review, track: 'sample/c#1', step: 'stopped', reason: 'out of time' },
     { ...lead, step: 'waiting', model: null },
     { ...review, track: 'sample/d#1', run: null },
+    { ...lead, track: 'sample/trial#1' },
   ]);
   assert.match(shown, /<b>1<\/b><span>Gen&#39;s leads running/);
-  assert.match(shown, /run not known, model not known.*Waits for Brian: not known">plans#9<small>running/);
-  assert.match(shown, /run 5 of 20[^>]*>b#1<small>waiting/);
-  assert.match(shown, /run 20 of 20[^>]*>a#1<small>used its runs/);
-  assert.match(shown, /out of time[^>]*>c#1<small>stopped/);
-  assert.match(shown, /d#1<small>ended, not known whether more runs follow/);
+  assert.match(shown, /run not known, model not known.*Waits for Brian: not known">plans#9<small>waiting/);
+  assert.match(shown, /run 5 of 20[^>]*>b#1<small>waiting for its next run/);
+  assert.match(shown, /out of time[^>]*>c#1<small>stopped, needs you/);
+  assert.match(shown, /d#1<small>run done, next not known/);
+  assert.doesNotMatch(shown, />a#1<|trial#1/);
   assert.equal(shown.match(/Waits for Brian/g)?.length, 1);
 });
 
@@ -287,7 +263,7 @@ test('a missing or stale lead record cannot show zero or hide the board, and mis
     );
   }
   const shown = page({ gen: { generated_utc: at, rows: [lead] }, ledger: {}, shipru: {} }, now);
-  assert.match(shown, /run not known.*plans#9<small>running/);
+  assert.match(shown, /run not known.*plans#9<small>working/);
 });
 
 test('an unreadable run cannot leave an earlier running lead counted as current', () => {
@@ -338,7 +314,7 @@ test('box order and eight distinct colours depend only on the lead track numbers
   const colours = boxes.map((box) => box[1]).join('');
   assert.equal(new Set(colours.match(/#[a-f0-9]{6}/g)).size, 16);
   assert.doesNotMatch(colours, /#fde9c8|#fdd8d8|#dc2626/);
-  assert.match(shown, /Track 41<small>running · no color/);
+  assert.match(shown, /Track 41<small>working · no color/);
   assert.match(shown, /<div class="card"><a [^>]*>app#41<\/a>/);
 });
 
@@ -348,7 +324,7 @@ test('toggling one box preserves the other tints and never colours a runner by i
   const initial = render('');
   assert.doesNotMatch(initial, /card tinted/);
   assert.match(initial, /aria-checked="false" href="\?leads=plans-9"[^>]*>Track 9/);
-  assert.match(text(initial), /Track 9 running/);
+  assert.match(text(initial), /Track 9 working/);
   assert.match(text(initial), /app#9 Track 9 · Direct/);
   const one = render('leads=plans-9');
   assert.match(one, /href="\?leads=plans-9&#38;only=1">Show only selected/);
@@ -364,21 +340,8 @@ test('toggling one box preserves the other tints and never colours a runner by i
   }
   const board = render('leads=plans-9&only=1').split('<h2>Board')[1] ?? '';
   assert.match(board, /app#9/);
-  assert.match(board, /run-9/);
   assert.doesNotMatch(board, /app#12|run-12|app#3/);
   assert.match(render('leads=&only=1'), /No work on the board/);
-});
-
-test('a Gen card follows the ledger issue key even when its run names a different track', () => {
-  const found = sprint([9, 12]);
-  const rows = found.gen.rows.map((row) => ({
-    ...row,
-    item: row.track.endsWith('#9') ? 'sample/app#12' : 'sample/app#99',
-  }));
-  const shown = page({ ...found, gen: { ...found.gen, rows } }, now, 'Gen', new URLSearchParams('leads=plans-12'));
-  assert.match(shown, /class="card tinted" [^>]*><a [^>]*>app#12<\/a>/);
-  assert.match(shown, /class="card"><a [^>]*>app#99<\/a>/);
-  assert.match(text(shown), /app#12 Track 12 · Gen/);
 });
 
 test('a lead tint cannot cover the amber time warning', () => {

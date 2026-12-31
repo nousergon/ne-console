@@ -2,43 +2,43 @@
 
 One row per module. A new module adds its row.
 
-| Module                    | The one thing it owns                                                                                                               |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `src/main.ts`             | Route and refresh pages, keep unchanged Back office rows, share reads for 30 s (15 min if slow), log one JSON line per key step     |
-| `src/menu.ts`             | The approved pages, in order                                                                                                        |
-| `src/page.ts`             | Render one page: the menu beside the page's content, and the shared style                                                           |
-| `src/text.ts`             | A page as plain text (colours in words, tables as rows, and literal preformatted text) for readers who cannot open the console      |
-| `src/blocks.ts`           | The parts every page is built from: verdict line, number tiles, tables, check table, number formats                                 |
-| `src/chart.ts`            | An inline SVG line chart with dated marks                                                                                           |
-| `src/home.ts`             | Home: the verdict, six numbers, asks, overnight, runners and one row per page                                                       |
-| `src/actions.ts`          | Home's asks waiting on the operator, from the open-asks check's record                                                              |
-| `src/now.ts`              | Home's working-now table: each runner's Working, Idle, Not responding or Unknown line                                               |
-| `src/overnight.ts`        | Home's overnight block: faults opened since 7 PM PT and merges by repository                                                        |
-| `src/usage.ts`            | Home's weekly model limits used, from each subscription meter's record                                                              |
-| `src/products.ts`         | Component rows by page: Home's one row per page, and each page's own components                                                     |
-| `src/crucible.ts`         | Crucible: the latest trading day, returns against benchmarks, models in use, holdings, orders, broker checks                        |
-| `src/data.ts`             | Data: feeds that ran when due, a 14-day feed grid and board progress                                                                |
-| `src/shipru.ts`           | Shipru: landed, held now, stopped with each next step, its work in flight and its models                                            |
-| `src/pairs.ts`            | Shipru: which writer and reviewer pairs its reviews refuse most, summed before dividing, own and threads apart                      |
-| `src/notes.ts`            | Shipru: what reviews note without refusing, counted by repository and rubric point, with the newest notes                           |
-| `src/gen.ts`              | Slack agents: answering, conversation tests on the newest build, release, backup and calls                                          |
-| `src/router.ts`           | Router: model calls by program and model, latency, spend and routes that cannot be used                                             |
-| `src/priorities.ts`       | Priorities: open tracks with goal and top priorities; this week's 3 to 5 focus tracks with their issues and score                   |
-| `src/sprints.ts`          | Sprints: weekly plans and results by track, priorities, retrospectives and ad hoc issues from the ledger                            |
-| `src/plan.ts`             | Plan: each track's items done, in progress and next, and the week's plan score by track, from the ledger                            |
-| `src/cycle.ts`            | The week's plans from the ledger's cycle record, read strictly once: any row its contract does not allow makes the record not known |
-| `src/work.ts`             | Work: a read-only board of every issue in flight by track and step, from the ledger, Shipru and Gen; slices for Gen and Shipru      |
-| `src/path.ts`             | One item's path from its Work card: its ledger moves and Shipru runs, from the ledger's paths and Shipru's record                   |
-| `src/delivery.ts`         | Delivery: open plan items, items landed and lines of code                                                                           |
-| `src/backoffice.ts`       | Back office: waiting proposals, recent decisions and HTML forms posting to the existing writer at `/back-office/decide`             |
-| `src/costs.ts`            | Costs: month against budget, lines over, closed months and their largest lines, subscription weeks used and paid CI minutes         |
-| `src/platform.ts`         | Platform: failed units, disk, CPU and memory by service, alert delivery and the box's checks                                        |
-| `src/changes.ts`          | The console's change log on Platform: the newest merges, written from git history by `npm run build`                                |
-| `src/faults.ts`           | Open faults by treatment and age, from the alert catalog load and its verdict; shown on Platform                                    |
-| `src/wiki.ts`             | Shared and per-agent wiki views from one hourly S3 snapshot; freshness and literal Markdown                                         |
-| `src/media.ts`            | Media: the week's five readings and five videos or podcasts                                                                         |
-| `src/record.ts`           | Read one check's record in S3 (verdict and rows), read a JSON file or record, say when it can't be trusted, and read JSON loosely   |
-| `src/s3.ts`               | Read S3 with the instance's own credentials: signed list, folder list and get, nothing else                                         |
-| `grafana/`                | Grafana's settings, data source and dashboards over the Postgres console views; no page links to it any more                        |
-| `ne_console/`             | The release wheel: the compiled shell in `shell/` and the `grafana/` folder, and `figures.json`, no Python code                     |
-| `ne_console/figures.json` | Each tile's source of truth for the daily figures check: a script (SQL over the records) or a judgement with its reason             |
+| Module                    | The one thing it owns                                                                                                                  |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/main.ts`             | Route and refresh pages, keep unchanged Back office rows, share reads for 30 s (15 min if slow), log one JSON line per key step        |
+| `src/menu.ts`             | The approved pages, in order                                                                                                           |
+| `src/page.ts`             | Render one page: the menu beside the page's content, and the shared style                                                              |
+| `src/text.ts`             | A page as plain text (colours in words, tables as rows, and literal preformatted text) for readers who cannot open the console         |
+| `src/blocks.ts`           | The parts every page is built from: verdict line, number tiles, tables, check table, number formats                                    |
+| `src/chart.ts`            | An inline SVG line chart with dated marks                                                                                              |
+| `src/home.ts`             | Home: the verdict, six numbers, asks, overnight, runners and one row per page                                                          |
+| `src/actions.ts`          | Home's asks waiting on the operator, from the open-asks check's record                                                                 |
+| `src/now.ts`              | Home's working-now table: each runner's Working, Idle, Not responding or Unknown line                                                  |
+| `src/overnight.ts`        | Home's overnight block: faults opened since 7 PM PT and merges by repository                                                           |
+| `src/usage.ts`            | Home's weekly model limits used, from each subscription meter's record                                                                 |
+| `src/products.ts`         | Component rows by page: Home's one row per page, and each page's own components                                                        |
+| `src/crucible.ts`         | Crucible: the latest trading day, returns against benchmarks, models in use, holdings, orders, broker checks                           |
+| `src/data.ts`             | Data: feeds that ran when due, a 14-day feed grid and board progress                                                                   |
+| `src/shipru.ts`           | Shipru: landed, held now, stopped with each next step, its work in flight and its models                                               |
+| `src/pairs.ts`            | Shipru: which writer and reviewer pairs its reviews refuse most, summed before dividing, own and threads apart                         |
+| `src/notes.ts`            | Shipru: what reviews note without refusing, counted by repository and rubric point, with the newest notes                              |
+| `src/gen.ts`              | Slack agents: answering, conversation tests on the newest build, release, backup and calls                                             |
+| `src/router.ts`           | Router: model calls by program and model, latency, spend and routes that cannot be used                                                |
+| `src/priorities.ts`       | Priorities: open tracks with goal and top priorities; this week's 3 to 5 focus tracks with their issues and score                      |
+| `src/sprints.ts`          | Sprints: weekly plans and results by track, priorities, retrospectives and ad hoc issues from the ledger                               |
+| `src/plan.ts`             | Plan: each track's items done, in progress and next, and the week's plan score by track, from the ledger                               |
+| `src/cycle.ts`            | The week's plans from the ledger's cycle record, read strictly once: any row its contract does not allow makes the record not known    |
+| `src/work.ts`             | Work: a read-only board of every issue in flight by track and step, from the ledger and Shipru, colored by Gen's leads; Shipru's slice |
+| `src/path.ts`             | One item's path from its Work card: its ledger moves and Shipru runs, from the ledger's paths and Shipru's record                      |
+| `src/delivery.ts`         | Delivery: open plan items, items landed and lines of code                                                                              |
+| `src/backoffice.ts`       | Back office: waiting proposals, recent decisions and HTML forms posting to the existing writer at `/back-office/decide`                |
+| `src/costs.ts`            | Costs: month against budget, lines over, closed months and their largest lines, subscription weeks used and paid CI minutes            |
+| `src/platform.ts`         | Platform: failed units, disk, CPU and memory by service, alert delivery and the box's checks                                           |
+| `src/changes.ts`          | The console's change log on Platform: the newest merges, written from git history by `npm run build`                                   |
+| `src/faults.ts`           | Open faults by treatment and age, from the alert catalog load and its verdict; shown on Platform                                       |
+| `src/wiki.ts`             | Shared and per-agent wiki views from one hourly S3 snapshot; freshness and literal Markdown                                            |
+| `src/media.ts`            | Media: the week's five readings and five videos or podcasts                                                                            |
+| `src/record.ts`           | Read one check's record in S3 (verdict and rows), read a JSON file or record, say when it can't be trusted, and read JSON loosely      |
+| `src/s3.ts`               | Read S3 with the instance's own credentials: signed list, folder list and get, nothing else                                            |
+| `grafana/`                | Grafana's settings, data source and dashboards over the Postgres console views; no page links to it any more                           |
+| `ne_console/`             | The release wheel: the compiled shell in `shell/` and the `grafana/` folder, and `figures.json`, no Python code                        |
+| `ne_console/figures.json` | Each tile's source of truth for the daily figures check: a script (SQL over the records) or a judgement with its reason                |
