@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 import { page as crucible, read as crucibleRead } from '../src/crucible.ts';
+import { CHECK, ROWS } from '../src/faults.ts';
 import { serve } from '../src/main.ts';
 import { page as media } from '../src/media.ts';
 import { MENU } from '../src/menu.ts';
-import { page as platform } from '../src/platform.ts';
+import { LEDGER, PLAN } from '../src/plan.ts';
+import { page as platform, read as platformRead } from '../src/platform.ts';
 import { page as router } from '../src/router.ts';
 import type { S3 } from '../src/s3.ts';
 
@@ -371,4 +373,108 @@ test('router never names a usage day by its start anywhere on the page', () => {
   );
   assert.equal(html.match(/the day ending Dec 26, 7 PM PST/g)?.length, 3);
   assert.doesNotMatch(html, /2026-12-25|Dec 25/);
+});
+
+const snapshot = '2026-12-28T12:00:00Z';
+const issue = (number: number) => `https://github.com/example/project/issues/${number}`;
+async function repairs(faults: object[], items: object[], changes: Record<string, unknown> = {}) {
+  const records: Record<string, unknown> = {
+    [ROWS]: { generated_utc: snapshot, rows: faults.map((row) => ({ age_hours: 3, ...row })) },
+    [CHECK]: { ran_at: snapshot, status: 'ok', findings: [] },
+    [LEDGER]: { ran_at: snapshot, status: 'ok' },
+    [PLAN]: { generated_utc: snapshot, rows: items.map((row) => ({ table: 'item', ...row })) },
+    ...changes,
+  };
+  const found = await platformRead({
+    list: async () => [],
+    get: async (key) => {
+      if (!records[key]) throw new Error('missing');
+      return JSON.stringify(records[key]);
+    },
+  });
+  return platform(found, '', new Date('2026-12-28T12:30:00Z'));
+}
+
+test('an issue link alone does not mean a repair started, even beyond the five oldest faults', async () => {
+  const page = await repairs(
+    [
+      {},
+      { treatment: 'incident', work_link: 'https://github.com/example/project/pull/4' },
+      ...[1, 2, 3, 4, 5].map((n) => ({ treatment: 'fix', work_link: issue(n) })),
+      { treatment: 'waiting', wait_until: '2026-12-28T12:15:00Z' },
+    ],
+    [
+      { url: issue(1), state: 'not started' },
+      { url: issue(2), state: 'not started', blocked_by: [{ open: true }] },
+      { url: issue(3), state: 'done' },
+      { url: `${issue(4).replace('project', 'Project')}/#details`, state: 'in progress' },
+      { url: issue(5), state: 'waiting', waits_for: 'proof: next run' },
+    ],
+  );
+  assert.ok(page.includes(`Open faults without a started repair: 5 (as of ${snapshot})`));
+});
+
+test('expired or invalid waits and repeated faults on a dropped issue still count', async () => {
+  const page = await repairs(
+    [
+      { treatment: 'waiting', wait_until: OLD },
+      { treatment: 'waiting', wait_until: '2027-02-30T00:00:00Z' },
+      { work_link: issue(1) },
+      { work_link: issue(1) },
+    ],
+    [{ url: issue(1), state: 'dropped' }],
+  );
+  assert.match(page, /Open faults without a started repair: 4/);
+});
+
+test('waiting for approval does not count as waiting for proof', async () => {
+  const page = await repairs([{ work_link: issue(1) }], [{ url: issue(1), state: 'waiting', waits_for: 'approval' }]);
+  assert.match(page, /Open faults without a started repair: 1/);
+});
+
+test('an open blocker cannot undo a repair already waiting for proof', async () => {
+  const page = await repairs(
+    [{ work_link: issue(1) }],
+    [{ url: issue(1), state: 'waiting', waits_for: 'proof', blocked_by: [{ open: true }] }],
+  );
+  assert.match(page, /Open faults without a started repair: 0/);
+});
+
+test('missing evidence never reads as zero or hides a validated fault table', async () => {
+  assert.match(await repairs([], []), /Open faults without a started repair: 0/);
+  const unknown = /Open faults without a started repair: unknown/;
+  assert.match(
+    await repairs([], [], {
+      [ROWS]: { generated_utc: OLD, rows: [] },
+      [CHECK]: { ran_at: OLD, status: 'ok', findings: [] },
+    }),
+    unknown,
+  );
+  for (const changes of [
+    { [LEDGER]: undefined },
+    { [LEDGER]: { ran_at: snapshot, status: 'attention' } },
+    { [LEDGER]: { ran_at: OLD, status: 'ok' } },
+    { [LEDGER]: { ran_at: '2026-12-28T11:00:00Z', status: 'ok' } },
+    { [PLAN]: { generated_utc: OLD, rows: [] } },
+    { [PLAN]: { generated_utc: snapshot } },
+  ]) {
+    const page = await repairs([{ component: 'still visible' }], [], changes);
+    assert.match(page, unknown);
+    assert.match(page, /still visible/);
+  }
+});
+
+test('a missing issue or unusable item state leaves the repair count unknown', async () => {
+  for (const items of [
+    [{ url: issue(1).replace('example', 'other'), state: 'in progress' }],
+    [{ url: issue(1).replace('project', 'other'), state: 'in progress' }],
+    [{ url: issue(1), state: 'open', blocked_by: [{ open: true }] }],
+    [{ url: issue(1), table: 'track', state: 'in progress' }],
+    [
+      { url: issue(1), state: 'in progress' },
+      { url: issue(1), state: 'done' },
+    ],
+  ]) {
+    assert.match(await repairs([{ work_link: issue(1) }], items), /Open faults without a started repair: unknown/);
+  }
 });

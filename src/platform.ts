@@ -4,6 +4,7 @@
  */
 import { ago, checks as checkTable, type Tile, type Tone, table, top, worst } from './blocks.ts';
 import { ROWS as FAULTS, CHECK as FAULTS_CHECK, type Faults, block as faultBlock } from './faults.ts';
+import { type Read as Issues, issueLedger, LEDGER, PLAN } from './plan.ts';
 import {
   DAILY_MAX_MS,
   fresh,
@@ -32,14 +33,17 @@ export type Read = {
   unitsAt?: string;
   checks: { id: string; found: Json }[];
   faults: Faults;
+  issues?: Issues;
 };
 
 export async function read(s3: S3 | undefined): Promise<Read> {
   if (s3 === undefined) return { units: [], checks: [], faults: { rows: {}, check: {} } };
-  const [units, faultRows, faultCheck, ...checks] = await Promise.all([
+  const [units, faultRows, faultCheck, ledger, plan, ...checks] = await Promise.all([
     json(s3, UNITS),
     json(s3, FAULTS),
     json(s3, FAULTS_CHECK),
+    json(s3, LEDGER),
+    json(s3, PLAN),
     ...CHECKS.map((id) => json(s3, `ops/checks/${id}/latest.json`)),
   ]);
   return {
@@ -47,6 +51,7 @@ export async function read(s3: S3 | undefined): Promise<Read> {
     unitsAt: text(units.generated_utc),
     checks: CHECKS.map((id, at) => ({ id, found: checks[at] ?? {} })),
     faults: { rows: faultRows, check: faultCheck },
+    issues: { ledger, plan },
   };
 }
 
@@ -135,7 +140,12 @@ export function page(found: Read, components: string, now: Date, changes = ''): 
   const delivered = delivery === 'ok';
   // Every signal is judged on its own, and every box check counts: one that is not ok is never hidden by another
   // that can't be told.
-  const faults = faultBlock(found.faults, now);
+  const { plan, ledgerProblem } = issueLedger(found.issues, now);
+  const items =
+    !ledgerProblem && !plan.problem && sameRun(plan.value.generated_utc, found.issues?.ledger.ran_at)
+      ? list(plan.value.rows)
+      : undefined;
+  const faults = faultBlock(found.faults, now, items);
   const tone: Tone = worst(
     faults.tone,
     !known ? 'unknown' : failed.length ? 'bad' : 'good',

@@ -110,7 +110,7 @@ const work = (row: { [K in keyof Work]?: Work[K] | undefined | '' }): Work =>
   ) as Work;
 
 /** The ledger's item states as steps; it has no review state. */
-const LEDGER_STEPS: Record<string, Step> = {
+export const LEDGER_STEPS: Record<string, Step> = {
   'not started': 'waiting',
   waiting: 'waiting',
   'in progress': 'working',

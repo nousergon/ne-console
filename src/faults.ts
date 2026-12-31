@@ -4,7 +4,8 @@
  */
 import { type Tone, table } from './blocks.ts';
 import { html } from './page.ts';
-import { type Json, list, num, sameRun, stale, text } from './record.ts';
+import { instant, type Json, list, num, sameRun, stale, standing, text, waitsForProof } from './record.ts';
+import { LEDGER_STEPS } from './work.ts';
 
 export const ROWS = 'ops/checks/alerts-catalog-load/rows.json';
 export const CHECK = 'ops/checks/alerts-catalog-load/latest.json';
@@ -65,15 +66,47 @@ function problem(found: Faults, now: Date): string | undefined {
 
 const days = (hours: number): string => (hours < 24 ? `${Math.round(hours)} h` : `${Math.floor(hours / 24)} days`);
 
-export function block(found: Faults, now: Date): { html: string; tone: Tone; said: string } {
+const issue = (value: unknown): string | undefined =>
+  /^https?:\/\/github\.com\/([\w-]+\/(?!\.{1,2}\/)[\w.-]+\/issues\/[1-9]\d*)\/?(?:[?#].*)?$/i
+    .exec(text(value).trim())?.[1]
+    ?.toLowerCase();
+
+function withoutRepair(rows: Json[], at: number, ledger?: Json[]): number | undefined {
+  if (!ledger) return undefined;
+  const started = new Map<string, boolean | undefined>();
+  for (const row of ledger) {
+    if (row.table !== 'item') continue;
+    const key = issue(row.url);
+    if (!key) continue;
+    const usable = Object.hasOwn(LEDGER_STEPS, text(row.state));
+    const active = standing(row).state === 'in progress' || waitsForProof(row);
+    // Conflicting entries cannot vouch for a repair.
+    started.set(key, usable && (!started.has(key) || started.get(key) === active) ? active : undefined);
+  }
+  let count = 0;
+  for (const row of rows) {
+    if (row.treatment === 'waiting' && (instant(row.wait_until) ?? -Infinity) > at) continue;
+    const key = issue(row.work_link);
+    const active = key ? started.get(key) : false;
+    if (active === undefined) return undefined;
+    if (!active) count++;
+  }
+  return count;
+}
+
+export function block(found: Faults, now: Date, ledger?: Json[]): { html: string; tone: Tone; said: string } {
   const wrong = problem(found, now);
+  const rows = list(found.rows.rows);
+  const generated = text(found.rows.generated_utc);
+  const at = wrong ? undefined : instant(generated);
+  const count = at === undefined ? undefined : withoutRepair(rows, at, ledger);
+  const repairs = `<p>Open faults without a started repair: ${count ?? 'unknown'}${at === undefined ? '' : ` (as of ${html(generated)})`}.</p>`;
   if (wrong)
     return {
-      html: `<p>${html(wrong)} Open faults are not known.</p>`,
+      html: `${repairs}<p>${html(wrong)} Open faults are not known.</p>`,
       tone: 'unknown',
       said: 'open faults are not known',
     };
-  const rows = list(found.rows.rows);
   const hours = (row: Json): number => num(row.age_hours) ?? 0;
   const known = new Set(TREATMENTS.map(([key]) => key));
   const kinds: [string, string][] = [
@@ -124,7 +157,7 @@ export function block(found: Faults, now: Date): { html: string; tone: Tone; sai
     'No fault is open.',
   );
   return {
-    html: `${grid}${rows.length ? `<h3>Oldest ${Math.min(OLDEST, rows.length)}</h3>${oldest}` : ''}`,
+    html: `${repairs}${grid}${rows.length ? `<h3>Oldest ${Math.min(OLDEST, rows.length)}</h3>${oldest}` : ''}`,
     tone,
     said: urgent.length
       ? `${urgent.length} open fault${urgent.length === 1 ? '' : 's'} with no known treatment or an open incident`

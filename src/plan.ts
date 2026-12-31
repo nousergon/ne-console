@@ -218,19 +218,24 @@ export function week(found: Json | undefined, titles: Map<string, string>, now: 
   return result;
 }
 
+export function issueLedger(found: Read | undefined, now: Date) {
+  const ledger = fresh(found?.ledger, now, PLAN_MAX_MS, 'issue ledger', { status: 'string' });
+  const plan = fresh(found?.plan, now, PLAN_MAX_MS, 'plan record', { rows: 'list' });
+  const ledgerProblem =
+    ledger.problem ??
+    (ledger.value.status === 'ok'
+      ? undefined
+      : `The issue ledger says ${text(ledger.value.status)}: ${text(ledger.value.summary)}`);
+  return { plan, ledgerProblem };
+}
+
 export function page(found: Read, now: Date): string {
   if (found.problem) return verdict(found.problem, 'unknown');
   // An old or partial record is not used: the plan reads as not known, with the reason shown.
-  const ledger = fresh(found.ledger, now, PLAN_MAX_MS, 'issue ledger', { status: 'string' });
-  const plan = fresh(found.plan, now, PLAN_MAX_MS, 'plan record', { rows: 'list' });
+  const { plan, ledgerProblem } = issueLedger(found, now);
   // Each item as it stands once its GitHub blockers are read.
   const rows = list(plan.value.rows).map((row) => (row.table === 'item' ? standing(row) : row));
   const open = tracks(rows, now);
-  const balances = ledger.problem === undefined && text(ledger.value.status) === 'ok';
-  const unbalanced =
-    ledger.problem === undefined && !balances
-      ? `The issue ledger says ${text(ledger.value.status)}: ${text(ledger.value.summary)}`
-      : undefined;
   // Moving is counted directly: an open track with no item in progress is not moving, whether items are left (stalled),
   // all are done (finished but still open), or it has none (empty).
   const moving = open.filter((track) => track.moving);
@@ -275,7 +280,7 @@ export function page(found: Read, now: Date): string {
       late.length ? `${late.length} past due` : '',
     ].filter(Boolean);
     said = `${open.length} open track${open.length === 1 ? '' : 's'}: ${wrong.length ? `${moving.length} moving, ${wrong.join(', ')}` : 'every open track is moving'}; ${done} of ${planned} items done${share === undefined ? '' : ` (${share}%)`}.`;
-    tone = worst(wrong.length ? 'bad' : 'good', balances ? 'good' : 'unknown');
+    tone = worst(wrong.length ? 'bad' : 'good', ledgerProblem ? 'unknown' : 'good');
   }
 
   const known = plan.problem === undefined;
@@ -380,7 +385,7 @@ export function page(found: Read, now: Date): string {
 
   return [
     top(said, tone, numbers, {
-      problems: [plan.problem, ledger.problem, unbalanced],
+      problems: [plan.problem, ledgerProblem],
       below: plan7.previous ? [plan7.previous] : [],
     }),
     '<p class="note">The plan: each track (one goal, an issue in the plan repository) with its items done, in progress and next. Tracks are listed in your order of priority (Rank); a track with no rank is not in that order and comes last, by due date. A red row is past due or not moving.</p>',
