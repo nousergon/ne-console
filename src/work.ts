@@ -31,7 +31,8 @@ const DAY_MS = 86_400_000;
 /** Stopped work stays on the board this long: it needs a decision or a new start. */
 const STOPPED_MS = 7 * DAY_MS;
 /** The records the board reads: the ledger, Shipru and Gen. */
-const SOURCES = 3;
+/** The records that make cards: the ledger and Shipru. Gen's lead record colours them and makes none. */
+const SOURCES = 2;
 /** To do shows its count and only the next few. */
 const NEXT = 3;
 const NEWEST = 10;
@@ -358,22 +359,16 @@ function leadState(row: Json) {
   const asks = Array.isArray(row.needs_person) && row.needs_person.length > 0;
   const step = text(row.step);
   const running = step === 'working' || step === 'waiting';
-  const state =
-    step === 'stopped'
-      ? 'stopped, needs you'
-      : asks
-        ? 'needs you'
-        : step === 'working'
-          ? 'working'
-          : step === 'waiting'
-            ? 'waiting'
-            : step !== 'review'
-              ? undefined
-              : !known
-                ? 'run done, next not known'
-                : run === runs
-                  ? 'ended'
-                  : 'waiting for its next run';
+  // The step is checked first and a used-up lead has ended, so a question can neither hide an unknown step nor
+  // keep an ended lead on the board.
+  const base: Record<string, string | undefined> = {
+    working: 'working',
+    waiting: 'waiting',
+    stopped: 'stopped, needs you',
+    review: !known ? 'run done, next not known' : run === runs ? 'ended' : 'waiting for its next run',
+  };
+  const found = Object.hasOwn(base, step) ? base[step] : undefined;
+  const state = found && asks && found !== 'ended' && step !== 'stopped' ? 'needs you' : found;
   return { state, progress, running };
 }
 
@@ -611,7 +606,8 @@ export function page(found: Read, now: Date, who?: Who, query = new URLSearchPar
   const stuck = open.filter((one) => one.blocked !== undefined || late(one, now, rules[one.step]) === 'very slow');
   const timed = Object.keys(rules).length > 0;
   // With no record read, a zero would claim that nothing happened: every count is then not known.
-  const none = problems.length === SOURCES;
+  const missing = [plan, runner].filter((source) => source.problem !== undefined).length;
+  const none = missing === SOURCES;
   const count = (value: number): string => (none ? 'not known' : String(value));
   const age = ({ written }: Source): string => {
     if (written === undefined || written > now.getTime()) return 'not known';
@@ -661,7 +657,7 @@ export function page(found: Read, now: Date, who?: Who, query = new URLSearchPar
   ];
   const said = none
     ? 'Not known: no record of work could be read.'
-    : `${who ? `${who}: ` : ''}${open.length} pieces of work in progress or in review; ${landed.length} landed in the last 24 hours.${problems.length ? ` ${problems.length} of ${SOURCES} records could not be read, so these counts leave out their work.` : ''}`;
+    : `${who ? `${who}: ` : ''}${open.length} pieces of work in progress or in review; ${landed.length} landed in the last 24 hours.${missing ? ` ${missing} of ${SOURCES} records could not be read, so these counts leave out their work.` : ''}`;
   const measured = STEPS.flatMap((step) => {
     const rule = rules[step];
     return rule

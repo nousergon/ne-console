@@ -132,8 +132,8 @@ test('track counts include untracked cards and runner-only tracks, and filters n
   assert.equal(unknown.replace('<p class="problem">No such track</p>', ''), all);
 });
 
-test('a board with no record read says its counts are not known, never that nothing is in progress', () => {
-  const html = page({ ledger: {}, shipru: {}, gen: {} }, now);
+test('a board with no card record read says its counts are not known, never that nothing is in progress', () => {
+  const html = page({ ledger: {}, shipru: {}, gen: { generated_utc: at, rows: [] } }, now);
   assert.match(html, /Not known: no record of work could be read/);
   assert.doesNotMatch(html, /<b>0<\/b><span>In progress or in review/);
   assert.doesNotMatch(html, /The the /);
@@ -242,13 +242,14 @@ test('a lead says its state in plain words, ended leads and trials off the plan 
     { ...lead, step: 'waiting', model: null },
     { ...review, track: 'sample/d#1', run: null },
     { ...lead, track: 'sample/trial#1' },
+    { ...review, track: 'sample/e#1', run: 20, needs_person: [{ item: 'sample/app#4', question: 'Ready?' }] },
   ]);
   assert.match(shown, /<b>1<\/b><span>Gen&#39;s leads running/);
   assert.match(shown, /run not known, model not known.*Waits for Brian: not known">plans#9<small>waiting/);
   assert.match(shown, /run 5 of 20[^>]*>b#1<small>waiting for its next run/);
   assert.match(shown, /out of time[^>]*>c#1<small>stopped, needs you/);
   assert.match(shown, /d#1<small>run done, next not known/);
-  assert.doesNotMatch(shown, />a#1<|trial#1/);
+  assert.doesNotMatch(shown, />a#1<|>e#1<|trial#1/);
   assert.equal(shown.match(/Waits for Brian/g)?.length, 1);
 });
 
@@ -269,6 +270,12 @@ test('a missing or stale lead record cannot show zero or hide the board, and mis
 test('an unreadable run cannot leave an earlier running lead counted as current', () => {
   for (const bad of [
     {},
+    {
+      ...lead,
+      taken: '2026-12-26T19:57:00Z',
+      step: 'invalid',
+      needs_person: [{ item: 'sample/app#5', question: 'Ok?' }],
+    },
     { ...lead, taken: 'invalid' },
     { ...lead, taken: '2026-12-27T00:00:00Z' },
     { ...lead, taken: '2026-12-26T19:57:00Z', step: 'invalid' },
