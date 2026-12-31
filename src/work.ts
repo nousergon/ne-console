@@ -74,6 +74,7 @@ export type Work = {
   /** A proof wait with a closure day but no exact time. */
   closedDay?: string;
   pull?: string;
+  adHoc?: boolean;
   issueState?: string;
   why?: string;
   blocked?: string;
@@ -250,6 +251,7 @@ function shipru(found: Json, now: Date): Source & { rows: Json[] } {
         taken: at(row.taken),
         ended,
         pull: pullRequest(row.pull),
+        adHoc: row.ad_hoc === true || undefined,
         issueState: step === 'stopped' ? text(row.issue_state) : undefined,
         why: step === 'stopped' ? text(row.why) : undefined,
         blocked: text(row.trouble),
@@ -569,6 +571,7 @@ function card(one: Work, now: Date, limit: Limit | undefined, track?: string, co
     slow,
     one.found ? 'found already done, nothing to change' : undefined,
     one.note,
+    one.adHoc ? 'ad hoc' : undefined,
     one.blocked ? `blocked: ${one.blocked}` : undefined,
   ].filter(Boolean);
   const styles = [slow && `background:${SHADE[slow]}`, colour].filter(Boolean).join(';');
@@ -578,14 +581,14 @@ function card(one: Work, now: Date, limit: Limit | undefined, track?: string, co
 
 type BoardRow = { track: string; name: string; cards: Work[]; stops: Stop[] };
 
-/** Work outside every track comes first; then the tracks by priority, and unranked tracks by name. */
+/** Tracks by priority, then unranked tracks by name, then work outside every track. */
 function boardRows(all: Work[], titles: Map<string, Track>, now: Date): BoardRow[] {
   const recent = all.filter(
     (one) =>
       (one.step !== 'landed' || (one.since !== undefined && now.getTime() - one.since <= DAY_MS)) &&
       (one.step !== 'stopped' || (one.since !== undefined && now.getTime() - one.since <= STOPPED_MS)),
   );
-  const place = (track: string): number => (track === '' ? -1 : (titles.get(track)?.rank ?? Number.POSITIVE_INFINITY));
+  const place = (track: string): number => titles.get(track)?.rank ?? Number.POSITIVE_INFINITY;
   return [...Map.groupBy(recent, (one) => one.track)]
     .map(([track, items]) => {
       const stops: Stop[] = [];
@@ -603,9 +606,16 @@ function boardRows(all: Work[], titles: Map<string, Track>, now: Date): BoardRow
         const reason = REASONS.get(why) ?? why;
         return [{ ...one, note: state === 'open' ? reason : `${reason} · state not known` }];
       });
-      return { track, cards, stops, name: track ? (titles.get(track)?.title ?? track) : 'Not in a track' };
+      return {
+        track,
+        cards,
+        stops,
+        name: track ? (titles.get(track)?.title ?? track) : 'Other fixes and improvements',
+      };
     })
-    .sort((a, b) => place(a.track) - place(b.track) || a.name.localeCompare(b.name));
+    .sort(
+      (a, b) => Number(!a.track) - Number(!b.track) || place(a.track) - place(b.track) || a.name.localeCompare(b.name),
+    );
 }
 
 /** The board: one row per track, one column per step. */
@@ -642,7 +652,8 @@ function board(
         const more = step === 'waiting' && here.length > NEXT ? `<small>and ${here.length - NEXT} more</small>` : '';
         return `<td>${here.length ? `<b>${here.length}</b>` : ''}${cards.join('')}${more}</td>`;
       });
-      return `<tr><td>${html(row.name)}</td>${cells.join('')}</tr>`;
+      const note = row.track ? '' : "<small>Small work that isn't linked to a track.</small>";
+      return `<tr><td>${html(row.name)}${note}</td>${cells.join('')}</tr>`;
     })
     .join('');
   return `${summary}<div class="board"><table><thead><tr><th>Track</th>${STEPS.map((step) => `<th>${html(COLUMN[step])}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
@@ -774,7 +785,7 @@ export function page(found: Read, now: Date, who?: Who, query = new URLSearchPar
     heading('Board'),
     `<p class="as-of">Issue ledger written ${age(plan)}; Shipru ${age(runner)}; Gen's leads ${age(generator)}</p>`,
     `<p class="note">${html(colours)} Blocked work stays in its column and says why. To do shows the next ${NEXT} of each track. Proof is a merged pull request that closes the issue or a <code>${html('Proof: <link>')}</code> comment.</p>`,
-    `<p class="note">Show: ${choices.join(' · ')}. Shipru is the runner; a clicked lead's tracks come first, then work outside every track. Gen's leads color their tracks' issues and make no cards of their own. Direct is a plan item that no runner holds: a person or a session works it, or it waits. Tracks follow the priority order.</p>`,
+    `<p class="note">Show: ${choices.join(' · ')}. A clicked lead's tracks come first. The other tracks follow in priority order. Work outside every track comes last. Shipru is the runner. Gen's leads color their tracks' issues and make no cards of their own. Direct is a plan item that no runner holds: a person or a session works it, or it waits.</p>`,
     invalid ? '<p class="problem">Invalid lead selection.</p>' : '',
     unavailable
       ? '<p class="problem">Selected work is not known. <a href="?">Reset filters</a></p>'

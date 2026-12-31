@@ -14,7 +14,7 @@ test('time colours stay off until a step has enough measured times, so a guess n
   assert.deepEqual(limits({ working: [...few, 10], review: [] }).working, { amber: 10, red: 20, n: MIN_SAMPLES });
 });
 
-test("runners' work outside every track comes first, so the board never looks as if only plan items are worked on", () => {
+test('work outside every track comes after unranked tracks and only flagged cards say ad hoc', () => {
   const html = page(
     {
       ledger: {
@@ -31,7 +31,8 @@ test("runners' work outside every track comes first, so the board never looks as
         generated_utc: at,
         rows: [
           { table: 'issue', item: 'o/tracker#5:o/b', stage: 'drafting', taken: at },
-          // Closed by the ledger after Shipru last moved it, outside every track: still in the same first row.
+          { table: 'issue', item: 'o/app#3', stage: 'drafting', track: 'z#1', ad_hoc: true },
+          // Closed by the ledger after Shipru last moved it, still outside every track.
           {
             table: 'issue',
             item: 'o/tracker#6:o/b',
@@ -45,10 +46,14 @@ test("runners' work outside every track comes first, so the board never looks as
     },
     now,
   );
-  const rows = [...html.matchAll(/<tr><td>([^<]*)<\/td>/g)].map((found) => found[1]);
-  assert.deepEqual(rows, ['Not in a track', 'First', 'Second']);
-  const first = html.slice(html.indexOf('Not in a track'), html.indexOf('<td>First'));
-  assert.match(first, /Shipru/);
+  const rows = [...html.matchAll(/<tr><td>([^<]*)/g)].map((found) => found[1]);
+  assert.deepEqual(rows, ['First', 'Second', 'z#1', 'Other fixes and improvements']);
+  assert.match(
+    html,
+    /Other fixes and improvements<small>Small work that isn't linked to a track\.<\/small>.*tracker#5.*tracker#6/,
+  );
+  assert.match(html, /app#3<\/a><small>Shipru · time not recorded · ad hoc<\/small>/);
+  assert.equal(html.match(/ · ad hoc/g)?.length, 1);
 });
 
 test('track counts include untracked cards and runner-only tracks, and filters never show unrelated cards or echo rejected keys', async () => {
@@ -108,7 +113,7 @@ test('track counts include untracked cards and runner-only tracks, and filters n
 
   const all = await get('track=');
   assert.match(all, /All \(3\)/);
-  assert.match(all, /Not in a track \(1\)/);
+  assert.match(all, /Other fixes and improvements \(1\)/);
   assert.match(all, /href="\?track=plan">Plan track \(1\)/);
   assert.match(all, /href="\?track=gen%231">gen#1 \(1\)/);
   assert.doesNotMatch(all, /Unused track|No such track/);
@@ -474,10 +479,7 @@ test('closed issues do not inflate To do and only the newest ten proof waits sta
   const shown = page({ ledger: { generated_utc: at, rows }, shipru: {}, gen: {} }, now);
   const plain = text(shown);
   assert.match(plain, /In review \| Closed, waiting for proof \| Landed/);
-  assert.match(
-    plain,
-    /Not in a track \| 1 app#1 .*a new owner \| {2}\| {2}\| 11 app#26 .*closed 2026-12-26, no proof yet/,
-  );
+  assert.match(plain, /\| 1 app#1 .*a new owner \| {2}\| {2}\| 11 app#26 .*closed 2026-12-26, no proof yet/);
   assert.match(plain, /Proof: <link> comment/);
   assert.match(shown, /app#17.*<details><summary>1 more<\/summary>.*app#16.*<\/details>/);
   assert.doesNotMatch(shown, /blocked: waits for proof/);
