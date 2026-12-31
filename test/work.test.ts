@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { serve } from '../src/main.ts';
 import { text } from '../src/text.ts';
-import { gather, LEDGER_ROWS, limits, MIN_SAMPLES, page } from '../src/work.ts';
+import { gather, LEDGER_ROWS, limits, MIN_SAMPLES, page, slice } from '../src/work.ts';
 
 const now = new Date('2026-12-26T20:00:00Z');
 const SHIPRU = 'sample/shipru.json';
@@ -518,4 +518,71 @@ test('each source shows its own age without borrowing a missing or stale timesta
     text(page({ ...found, shipru: record(61), gen: { rows: [], ran_at: at } }, now)),
     /Shipru not known; Gen's leads not known/,
   );
+});
+
+const stopped = { table: 'issue', stage: 'stopped', ended: at };
+
+test('settled stops count once without hiding open stops or guessing a missing issue state', () => {
+  const ledger = {
+    generated_utc: at,
+    rows: [1, 2, 3].map((n) => ({ table: 'item', item: `app#${n}`, state: 'dropped', moved_at: at })),
+  };
+  const rows = [
+    { ...stopped, item: 'app#4', issue_state: 'not_planned' },
+    { ...stopped, item: 'app#5', issue_state: 'not_planned' },
+    { ...stopped, item: 'app#6', issue_state: 'completed' },
+    { ...stopped, item: 'app#7', issue_state: 'open', why: 'turned_down' },
+    { ...stopped, item: 'app#8', issue_state: 'open', why: 'no_agent' },
+    { ...stopped, item: 'app#9' },
+    { ...stopped, item: 'app#7', issue_state: 'completed', ended: '2026-12-25T20:00:00Z' },
+    { ...stopped, item: 'old#1', issue_state: 'open', ended: '2026-12-18T20:00:00Z' },
+  ];
+  const found = { ledger, shipru: { generated_utc: at, rows }, gen: { generated_utc: at, rows: [] } };
+  const shown = page(found, now);
+  assert.ok(
+    shown.includes(
+      'Stopped, last 7 days: 5 closed as not needed, 1 done another way, 2 still open (below), 1 not known.',
+    ),
+  );
+  assert.match(
+    shown,
+    /All \(3\).*<td><b>3<\/b>.*app#7.*turned down by review.*app#8.*no writer free.*app#9.*no reason recorded · state not known/,
+  );
+  assert.doesNotMatch(shown, /app#[1-6]|old#1/);
+  assert.match(slice(found, 'Shipru', now), /2 closed as not needed, 1 done another way/);
+  assert.match(slice(found, 'Direct', now), /3 closed as not needed.*No work on the board/);
+});
+
+test('only an unready stop with a pull moves to In review and the runner totals stay unchanged', () => {
+  const rows = [
+    { ...stopped, item: 'app#1', why: 'unready', pull: 'https://github.com/example/app/pull/2' },
+    { ...stopped, item: 'app#2', why: 'unready', issue_state: 'invalid' },
+    { ...stopped, item: 'app#3', why: '<other>', issue_state: 'open' },
+  ];
+  const found = { ledger: {}, shipru: { generated_utc: at, rows }, gen: {} };
+  const board = slice(found, 'Shipru', now);
+  assert.match(board, /1 still open \(below\), 1 not known/);
+  assert.match(
+    board,
+    /<td><\/td><td><\/td><td><b>1<\/b>.*app#1.*<td><b>2<\/b>.*app#2.*not ready · state not known.*&#60;other&#62;/,
+  );
+  assert.match(page(found, now), /<b>0<\/b><span>In progress or in review/);
+});
+
+test('an earlier Shipru stop cannot hide a later direct try or a dropped issue', () => {
+  const ledger = {
+    generated_utc: at,
+    rows: ['in progress', 'dropped'].map((state, n) => ({
+      table: 'item',
+      item: `app#${n + 1}`,
+      state,
+      moved_at: at,
+    })),
+  };
+  const rows = ledger.rows.map(({ item }) => ({ ...stopped, item, ended: '2026-12-25T20:00:00Z' }));
+  const shown = page({ ledger, shipru: { generated_utc: at, rows }, gen: {} }, now);
+  assert.match(shown, /1 closed as not needed, 0 done another way, 0 still open \(below\), 0 not known/);
+  assert.match(shown, /app#1<\/a><small>Direct/);
+  assert.match(shown, /<b>0<\/b><span>In progress or in review/);
+  assert.doesNotMatch(shown, /app#2/);
 });

@@ -28,7 +28,7 @@ export const GEN_LEADS = 'ops/checks/gen-leads/latest.json';
 /** The ledger runs hourly, Shipru and Gen every few minutes; past these a source is stale. */
 const MAX_MS = { ledger: 2 * 3_600_000, runner: 3_600_000 };
 const DAY_MS = 86_400_000;
-/** Stopped work stays on the board this long: it needs a decision or a new start. */
+/** Count stops this far back and show those whose issues are not known to be closed. */
 const STOPPED_MS = 7 * DAY_MS;
 /** The records the board reads: the ledger, Shipru and Gen. */
 /** The records that make cards: the ledger and Shipru. Gen's lead record colours them and makes none. */
@@ -52,6 +52,7 @@ const COLUMN: Record<Step, string> = {
 };
 export const WHO = ['Shipru', 'Direct'] as const;
 export type Who = (typeof WHO)[number];
+type Stop = 'not_planned' | 'completed' | 'open' | 'unknown';
 type Timed = 'working' | 'review';
 type Limit = { amber: number; red: number; n: number };
 export type Limits = Partial<Record<Step, Limit>>;
@@ -73,6 +74,8 @@ export type Work = {
   /** A proof wait with a closure day but no exact time. */
   closedDay?: string;
   pull?: string;
+  issueState?: string;
+  why?: string;
   blocked?: string;
   /** Found already done: in the Landed column, but not a landing, so it counts in no landing figure. */
   found?: boolean;
@@ -190,6 +193,7 @@ function ledger(
           step,
           since,
           closedDay,
+          issueState: step === 'stopped' ? 'not_planned' : undefined,
           ended: ENDED.includes(step) ? since : undefined,
           blocked: !wait || proof ? undefined : list(row.blockers).length ? wait : `waits for ${wait}`,
           order: num(row.order),
@@ -198,6 +202,15 @@ function ledger(
     }),
   };
 }
+
+const REASONS = new Map([
+  ['turned_down', 'turned down by review'],
+  ['out_of_attempts', 'out of attempts'],
+  ['used_up', 'used up its tries'],
+  ['unready', 'not ready'],
+  ['no_agent', 'no writer free'],
+  ['', 'no reason recorded'],
+]);
 
 function shipru(found: Json, now: Date): Source & { rows: Json[] } {
   const read = fresh(found, now, MAX_MS.runner, 'Shipru record', { rows: 'list' });
@@ -237,6 +250,8 @@ function shipru(found: Json, now: Date): Source & { rows: Json[] } {
         taken: at(row.taken),
         ended,
         pull: pullRequest(row.pull),
+        issueState: step === 'stopped' ? text(row.issue_state) : undefined,
+        why: step === 'stopped' ? text(row.why) : undefined,
         blocked: text(row.trouble),
         found: FOUND.has(stage) || undefined,
       }),
@@ -274,8 +289,7 @@ export function limits(samples: Record<Timed, number[]>): Limits {
 }
 
 /**
- * Every source's work, one card per issue. A runner's row wins over the plan's row for the same issue, except that an
- * issue closed later by the ledger takes the ledger's step: Gen never writes landed itself.
+ * One card per issue. Keep the original run for the tiles when the board shows a later direct try.
  */
 export function gather(found: Read, now: Date) {
   const generator = gen(found.gen, now);
@@ -283,11 +297,7 @@ export function gather(found: Read, now: Date) {
   const runners = [runner];
   const plan = ledger(found.ledger, now);
   // The ledger owns the track of a plan item; work outside the plan keeps its runner's track.
-  const closed = new Map(plan.work.filter((one) => ENDED.includes(one.step)).map((one) => [one.key, one]));
-  // A runner holding a plan item keeps the item's GitHub blockers when it reports none of its own.
-  const blockedOf = new Map(
-    plan.work.filter((one) => one.blocked?.startsWith('blocked by')).map((one) => [one.key, one.blocked]),
-  );
+  const planned = new Map(plan.work.map((one) => [one.key, one]));
   const held = new Set(runners.flatMap((source) => source.work.map((one) => one.key)));
   // A runner that tried an issue more than once shows only its latest try.
   const latest = new Map<string, Work>();
@@ -303,27 +313,35 @@ export function gather(found: Read, now: Date) {
       track: plan.trackOf.get(row.key) ?? row.track,
       label: plan.labels.get(row.key) ?? row.label,
     };
-    const blocked = one.blocked ?? blockedOf.get(one.key);
-    if (blocked !== undefined) one.blocked = blocked;
-    const end = closed.get(one.key);
-    if (!end || one.since === undefined || ENDED.includes(one.step)) return one;
+    const item = planned.get(one.key);
+    // Keep the plan item's GitHub blockers when the runner reports none of its own.
+    if (item?.blocked?.startsWith('blocked by')) one.blocked ??= item.blocked;
+    if (!item || one.since === undefined) return one;
+    if (!ENDED.includes(item.step) || ENDED.includes(one.step)) return one;
     const moved = new Date(one.since).toJSON();
-    const ended = end.closedDay
-      ? moved && end.closedDay >= moved.slice(0, 10)
-      : end.ended !== undefined && end.ended > one.since;
+    const ended = item.closedDay
+      ? moved && item.closedDay >= moved.slice(0, 10)
+      : item.ended !== undefined && item.ended > one.since;
     return ended
       ? work({
           ...one,
-          step: end.step,
-          since: end.ended,
-          ended: end.ended,
-          closedDay: end.closedDay,
+          step: item.step,
+          issueState: item.issueState,
+          since: item.ended,
+          ended: item.ended,
+          closedDay: item.closedDay,
           blocked: undefined,
         })
       : one;
   });
+  const totals = [...ran, ...plan.work.filter((one) => !held.has(one.key))];
   return {
-    work: [...ran, ...plan.work.filter((one) => !held.has(one.key))],
+    totals,
+    work: totals.map((one) => {
+      if (one.step !== 'stopped' || one.since === undefined) return one;
+      const item = planned.get(one.key);
+      return item && item.step !== 'waiting' && item.since !== undefined && item.since > one.since ? item : one;
+    }),
     titles: plan.titles,
     generator,
     runner,
@@ -558,7 +576,7 @@ function card(one: Work, now: Date, limit: Limit | undefined, track?: string, co
   return `<div class="card${slow ? ' late' : ''}${colour ? ' tinted' : ''}${one.blocked ? ' blocked' : ''}"${style}>${link}<small>${html(facts.join(' · '))}</small></div>`;
 }
 
-type BoardRow = { track: string; name: string; cards: Work[] };
+type BoardRow = { track: string; name: string; cards: Work[]; stops: Stop[] };
 
 /** Work outside every track comes first; then the tracks by priority, and unranked tracks by name. */
 function boardRows(all: Work[], titles: Map<string, Track>, now: Date): BoardRow[] {
@@ -569,7 +587,24 @@ function boardRows(all: Work[], titles: Map<string, Track>, now: Date): BoardRow
   );
   const place = (track: string): number => (track === '' ? -1 : (titles.get(track)?.rank ?? Number.POSITIVE_INFINITY));
   return [...Map.groupBy(recent, (one) => one.track)]
-    .map(([track, cards]) => ({ track, cards, name: track ? (titles.get(track)?.title ?? track) : 'Not in a track' }))
+    .map(([track, items]) => {
+      const stops: Stop[] = [];
+      const cards = items.flatMap((one): Work[] => {
+        if (one.step !== 'stopped') return [one];
+        // A queued pull is in review on the board, but remains a stopped run for the top tiles.
+        if (one.why === 'unready' && one.pull) return [{ ...one, step: 'review' }];
+        const state = one.issueState;
+        if (state === 'completed' || state === 'not_planned') {
+          stops.push(state);
+          return [];
+        }
+        stops.push(state === 'open' ? 'open' : 'unknown');
+        const why = one.why ?? '';
+        const reason = REASONS.get(why) ?? why;
+        return [{ ...one, note: state === 'open' ? reason : `${reason} · state not known` }];
+      });
+      return { track, cards, stops, name: track ? (titles.get(track)?.title ?? track) : 'Not in a track' };
+    })
     .sort((a, b) => place(a.track) - place(b.track) || a.name.localeCompare(b.name));
 }
 
@@ -581,9 +616,15 @@ function board(
   unknown: boolean,
   member?: ReturnType<typeof genLeads>['member'],
 ): string {
-  if (shown.length === 0)
-    return `<p>${unknown ? 'Not known: a record above could not be read, so an empty board proves nothing.' : 'No work on the board.'}</p>`;
-  const rows = shown
+  const stops = shown.flatMap((row) => row.stops);
+  const count = (state: Stop) => stops.filter((one) => one === state).length;
+  const summary = stops.length
+    ? `<p class="note">${COLUMN.stopped}: ${count('not_planned')} closed as not needed, ${count('completed')} done another way, ${count('open')} still open (below), ${count('unknown')} not known.</p>`
+    : '';
+  const visible = shown.filter((row) => row.cards.length);
+  if (visible.length === 0)
+    return `${summary}<p>${unknown ? 'Not known: a record above could not be read, so an empty board proves nothing.' : 'No work on the board.'}</p>`;
+  const rows = visible
     .map((row) => {
       const cells = STEPS.map((step) => {
         const here = placed(
@@ -604,7 +645,7 @@ function board(
       return `<tr><td>${html(row.name)}</td>${cells.join('')}</tr>`;
     })
     .join('');
-  return `<div class="board"><table><thead><tr><th>Track</th>${STEPS.map((step) => `<th>${html(COLUMN[step])}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
+  return `${summary}<div class="board"><table><thead><tr><th>Track</th>${STEPS.map((step) => `<th>${html(COLUMN[step])}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
 /** The holder a page view asks for, from its `who` query value; anything else is everyone. */
@@ -624,10 +665,11 @@ export function slice(found: Read, who: Who, now: Date): string {
 
 /** Work by holder and track. Keep the selected filters in the query the shell will use to refresh the board. */
 export function page(found: Read, now: Date, who?: Who, query = new URLSearchParams()): string {
-  const { work: gathered, titles, problems, samples, generator, runner, plan } = gather(found, now);
-  const all = who ? gathered.filter((one) => one.who === who) : gathered;
+  const { work: gathered, totals, titles, problems, samples, generator, runner, plan } = gather(found, now);
+  const held = (one: Work) => !who || one.who === who;
+  const all = totals.filter(held);
   const rows = boardRows(
-    all.map((one) => (GEN_ISSUE.test(one.track) ? { ...one, track: issue(one.track).key } : one)),
+    gathered.filter(held).map((one) => (GEN_ISSUE.test(one.track) ? { ...one, track: issue(one.track).key } : one)),
     titles,
     now,
   );
@@ -722,7 +764,7 @@ export function page(found: Read, now: Date, who?: Who, query = new URLSearchPar
   const total = shown.reduce((sum, row) => sum + row.cards.length, 0);
   const tracks = [
     trackLink(none ? 'All' : `All (${total})`),
-    ...shown.map((row) => trackLink(`${row.name} (${row.cards.length})`, row)),
+    ...shown.filter((row) => row.cards.length).map((row) => trackLink(`${row.name} (${row.cards.length})`, row)),
   ];
   return [
     top(said, 'plain', numbers, { problems }),
