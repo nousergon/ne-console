@@ -132,7 +132,7 @@ const SHIPRU_STEPS: Record<string, Step> = {
 const FOUND = new Set(['already_done']);
 
 type Source = { work: Work[]; written?: number | undefined; problem?: string; samples?: Record<Timed, number[]> };
-type Track = { title: string; rank: number | undefined };
+type Track = { title: string; rank: number | undefined; focus: boolean };
 const ENDED: Step[] = ['proof', 'landed', 'stopped'];
 
 const namedItem = (row: Json): boolean => Boolean(text(row.title) || text(row.item));
@@ -165,6 +165,7 @@ function ledger(
           {
             title: text(row.title) || text(row.track),
             rank: num(row.rank),
+            focus: row.focus === true,
           },
         ]),
     ),
@@ -438,27 +439,35 @@ function genLeads(
     leads.push({ track, row, taken, state, progress, running });
   }
   const number = (key: string) => Number(key.split('#')[1]);
-  leads.sort((a, b) => number(a.track) - number(b.track) || a.track.localeCompare(b.track));
+  const byNumber = (a: string, b: string) => number(a) - number(b) || a.localeCompare(b);
+  leads.sort((a, b) => byNumber(a.track, b.track));
   const tracks = leads.map((one) => one.track);
-  const asked = view.get('leads')?.split(',') ?? [];
-  const selected = new Set(tracks.filter((track) => asked.includes(leadKey(track))));
+  const focus = tracks.filter((track) => plan.titles.get(track)?.focus === true).sort(byNumber);
+  const rest = tracks.filter((track) => plan.titles.get(track)?.focus !== true).sort(byNumber);
+  const colourOf = new Map<string, string>();
+  [...focus, ...rest].forEach((track, index) => {
+    const pair = PALETTE[index];
+    if (pair) colourOf.set(track, `--day:${pair[0]};--night:${pair[1]}`);
+  });
+  const raw = view.get('leads');
+  const asked = raw === null ? null : raw === '' ? [] : raw.split(',');
+  const selected = new Set(asked === null ? tracks : tracks.filter((track) => asked.includes(leadKey(track))));
   const members = new Map<string, { name: string; colour?: string }>();
   const only = view.get('only') === '1';
   const switchView = new URLSearchParams(view);
   if (only) switchView.delete('only');
   else switchView.set('only', '1');
   const toggle = `<a role="switch" aria-checked="${only}" href="?${html(switchView.toString())}">Show only selected</a>`;
-  const body = leads.map(({ track, row, taken, state, progress }, index) => {
+  const body = leads.map(({ track, row, taken, state, progress }) => {
     const name = plan.titles.get(track)?.title ?? track;
     const reason = row.step === 'stopped' ? ` (${text(row.reason) || 'reason not known'})` : '';
-    const pair = PALETTE[index];
-    const colour = pair && `--day:${pair[0]};--night:${pair[1]}`;
+    const colour = colourOf.get(track);
     const on = selected.has(track);
     members.set(track, on && colour ? { name, colour } : { name });
     const next = new URLSearchParams(view);
-    const keys = tracks.filter((key) => selected.has(key) !== (key === track)).map(leadKey);
-    if (keys.length) next.set('leads', keys.join(','));
-    else next.delete('leads');
+    const keys = tracks.filter((key) => selected.has(key) !== (key === track));
+    if (keys.length === tracks.length) next.delete('leads');
+    else next.set('leads', keys.map(leadKey).join(','));
     const asks = questions(row.needs_person);
     const details = `${progress}, model ${text(row.model) || 'not known'} · ${clock(new Date(taken))}${reason}${asks ? ` · Waits for Brian: ${asks}` : ''}`;
     return `<a class="lead${colour ? ' tinted' : ''}"${colour ? ` style="${colour}"` : ''} role="switch" aria-checked="${on}" href="?${html(next.toString())}" title="${html(details)}">${html(name)}<small>${state}${colour ? '' : ' · no color'}</small></a>`;

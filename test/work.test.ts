@@ -308,36 +308,50 @@ const sprint = (numbers: number[]) => ({
   shipru: { generated_utc: at, rows: [] },
 });
 
-test('box order and eight distinct colours depend only on the lead track numbers', () => {
+test('focus tracks take palette colors first by number, others take next free hues, stable across renders', () => {
   const ordered = [3, 7, 9, 12, 20, 21, 22, 40, 41];
-  const query = new URLSearchParams({ leads: ordered.map((n) => `plans-${n}`).join(',') });
-  const shown = page(sprint(ordered.toReversed()), now, undefined, query);
-  assert.equal(page(sprint(ordered), now, undefined, query), shown);
+  const shown = page(sprint(ordered.toReversed()), now);
+  assert.equal(page(sprint(ordered), now), shown);
   const boxes = [...shown.matchAll(/<a class="lead tinted" style="([^"]+)"[^>]*>Track (\d+)/g)];
   assert.deepEqual(
     boxes.map((box) => Number(box[2])),
-    ordered.slice(0, 8),
+    [3, 7, 9, 12, 20, 21, 40, 41],
   );
-  const colours = boxes.map((box) => box[1]).join('');
-  assert.equal(new Set(colours.match(/#[a-f0-9]{6}/g)).size, 16);
+  const byTrack = new Map(boxes.map((box) => [Number(box[2]), box[1]]));
+  const focus = [3, 9, 12, 40, 41].map((n) => byTrack.get(n));
+  const other = [7, 20, 21].map((n) => byTrack.get(n));
+  assert.equal(new Set(focus).size, 5);
+  assert.equal(new Set(other).size, 3);
+  assert.equal(new Set([...focus, ...other]).size, 8);
+  const colours = [...byTrack.values()].join('');
   assert.doesNotMatch(colours, /#fde9c8|#fdd8d8|#dc2626/);
-  assert.match(shown, /Track 41<small>working · no color/);
-  assert.match(shown, /<div class="card"><a [^>]*>app#41<\/a>/);
+  assert.match(shown, /Track 22<small>working · no color/);
+  assert.match(shown, /<div class="card"><a [^>]*>app#22<\/a>/);
 });
 
-test('toggling one box preserves the other tints and never colours a runner by its track alone', () => {
+test('every lead starts selected; toggling preserves other tints and only-selected hides unselected and leadless tracks', () => {
   const found = sprint([41, 3, 12, 9, 40]);
+  found.ledger.rows.push({ table: 'item', track: 'plans#99', item: 'app#99', state: 'in progress', order: 99 });
   const render = (query: string) => page(found, now, undefined, new URLSearchParams(query));
   const initial = render('');
-  assert.doesNotMatch(initial, /card tinted/);
-  assert.match(initial, /aria-checked="false" href="\?leads=plans-9"[^>]*>Track 9/);
+  assert.equal(initial.match(/aria-checked="true"/g)?.length, 5);
+  assert.equal(initial.match(/card tinted/g)?.length, 5);
+  assert.match(initial, /href="\?leads=plans-3%2Cplans-12%2Cplans-40%2Cplans-41"[^>]*>Track 9/);
   assert.match(text(initial), /Track 9 working/);
   assert.match(text(initial), /app#9 Track 9 · Direct/);
   const one = render('leads=plans-9');
   assert.match(one, /href="\?leads=plans-9&#38;only=1">Show only selected/);
-  assert.match(one, /aria-checked="true" href="\?"[^>]*>Track 9/);
+  assert.match(one, /aria-checked="true" href="\?leads="[^>]*>Track 9/);
+  assert.match(one, /aria-checked="false"[^>]*>Track 12/);
   assert.match(one, /href="\?leads=plans-9%2Cplans-40"[^>]*>Track 40/);
   assert.equal(one.match(/card tinted/g)?.length, 1);
+  const board = one.split('<h2>Board')[1] ?? '';
+  assert.match(board, /class="card tinted"[^>]*><a [^>]*>app#9<\/a>/);
+  assert.match(board, /<div class="card"><a [^>]*>app#12<\/a>/);
+  assert.match(board, /<div class="card"><a [^>]*>app#99<\/a>/);
+  const only = render('leads=plans-9&only=1').split('<h2>Board')[1] ?? '';
+  assert.match(only, /app#9/);
+  assert.doesNotMatch(only, /app#12|app#3|app#99/);
   const both = render('leads=plans-9,plans-40');
   assert.match(both, /href="\?leads=plans-40"[^>]*>Track 9/);
   assert.equal(both.match(/card tinted/g)?.length, 2);
@@ -345,10 +359,50 @@ test('toggling one box preserves the other tints and never colours a runner by i
     const style = new RegExp(`<a class="lead tinted" style="([^"]+)"[^>]*>Track ${n}<`).exec(both)?.[1];
     assert.ok(both.includes(`class="card tinted" style="${style}"><a href="work?item=app%23${n}"`));
   }
-  const board = render('leads=plans-9&only=1').split('<h2>Board')[1] ?? '';
-  assert.match(board, /app#9/);
-  assert.doesNotMatch(board, /app#12|run-12|app#3/);
   assert.match(render('leads=&only=1'), /No work on the board/);
+});
+
+test('acceptance: focus tracks get palette colors first, unselected cards stay white, only-selected hides leadless', () => {
+  const found = {
+    ledger: {
+      generated_utc: at,
+      rows: [3, 9, 12, 40, 41, 7, 99].flatMap((n) => [
+        { table: 'track', track: `tracker#${n}`, title: `Tracker ${n}`, focus: [3, 9, 12, 40, 41].includes(n) },
+        { table: 'item', track: `tracker#${n}`, item: `app#${n}`, state: 'in progress', order: n },
+      ]),
+    },
+    gen: {
+      generated_utc: at,
+      rows: [3, 9, 12, 40, 41, 7].map((n) => ({ ...lead, track: `sample/tracker#${n}`, fire: `run-${n}` })),
+    },
+    shipru: { generated_utc: at, rows: [] },
+  };
+  const first = page(found, now);
+  const second = page(found, now);
+  assert.equal(first, second);
+  const boxes = [
+    ...first.matchAll(/<a class="lead tinted" style="([^"]+)" role="switch" aria-checked="true"[^>]*>Tracker (\d+)/g),
+  ];
+  const colourOf = new Map(boxes.map((box) => [Number(box[2]), box[1]]));
+  assert.deepEqual([...colourOf.keys()], [3, 7, 9, 12, 40, 41]);
+  const focus = [3, 9, 12, 40, 41].map((n) => colourOf.get(n));
+  assert.equal(new Set(focus).size, 5);
+  assert.ok(colourOf.get(7));
+  assert.notEqual(colourOf.get(7), focus[0]);
+  const all = [...colourOf.values()].join('');
+  assert.doesNotMatch(all, /#fde9c8|#fdd8d8|#dc2626/);
+  assert.match(first, /Tracker 7/);
+
+  const one = page(found, now, undefined, new URLSearchParams('leads=tracker-9'));
+  const board = one.split('<h2>Board')[1] ?? '';
+  assert.match(board, /class="card tinted"[^>]*><a [^>]*>app#9<\/a><small>Tracker 9/);
+  assert.match(board, /<div class="card"><a [^>]*>app#12<\/a><small>Tracker 12/);
+  assert.match(board, /<div class="card"><a [^>]*>app#99<\/a><small>Direct/);
+  assert.doesNotMatch(board, /app#99[^<]*tinted/);
+
+  const only = page(found, now, undefined, new URLSearchParams('leads=tracker-9&only=1')).split('<h2>Board')[1] ?? '';
+  assert.match(only, /app#9/);
+  assert.doesNotMatch(only, /app#12|app#99/);
 });
 
 test('a lead tint cannot cover the amber time warning', () => {
