@@ -13,6 +13,7 @@ import type { S3 } from './s3.ts';
 export const KEYS = {
   perf: 'ops/perf/latest.json',
   orders: 'crucible/trader/execution_shortfall/',
+  statements: 'crucible/trader/broker_statements/',
   books: 'crucible/trader/order_books/',
   reconciliations: 'crucible/trader/reconciliation/',
   champions: 'crucible/champions/',
@@ -43,6 +44,7 @@ export type Read = {
   orders?: Json;
   ordersDay?: string;
   ordersSkipped?: number;
+  statement?: { day?: string; record?: Json; skipped: number };
   book?: Json;
   reconciliations: Json[];
   reconciliationDay?: string;
@@ -114,11 +116,12 @@ export async function read(research: S3 | undefined, trading: S3 | undefined): P
   const found: Read = { reconciliations: [], champions: [], problems: [] };
   if (research === undefined) found.problems.push('The page has no research record store configured.');
   if (trading === undefined) found.problems.push('The page has no trading record store configured.');
-  const [perf, orders, books, reconciliations, champions, weekly] = await Promise.allSettled([
+  const [perf, orders, statements, books, reconciliations, champions, weekly] = await Promise.allSettled([
     research === undefined
       ? Promise.reject(new Error('unread'))
       : research.get(KEYS.perf).then((text) => object(JSON.parse(text))),
     trading === undefined ? Promise.reject(new Error('unread')) : recent(trading, KEYS.orders, 1),
+    trading === undefined ? Promise.reject(new Error('unread')) : recent(trading, KEYS.statements, 1),
     trading === undefined ? Promise.reject(new Error('unread')) : recent(trading, KEYS.books, 1),
     trading === undefined
       ? Promise.reject(new Error('unread'))
@@ -144,6 +147,13 @@ export async function read(research: S3 | undefined, trading: S3 | undefined): P
   const session = latest && !latest.unread ? latest.records.at(-1) : undefined;
   if (session) found.orders = session;
   else if (trading !== undefined) found.problems.push('The latest session record could not be read.');
+  if (trading !== undefined) {
+    const newest = statements.status === 'fulfilled' ? statements.value : undefined;
+    found.statement = { skipped: newest?.skipped ?? 0 };
+    if (newest?.day !== undefined) found.statement.day = newest.day;
+    const record = newest && !newest.unread ? newest.records.at(-1) : undefined;
+    if (record) found.statement.record = record;
+  }
   const book = usable(books.status === 'fulfilled' ? books.value.records.at(-1) : undefined);
   if (book) found.book = book;
   else if (trading !== undefined) found.problems.push('The latest order book could not be read.');
@@ -227,11 +237,32 @@ const pickAmount = (row: Json, names: string[]): string => {
   return '–';
 };
 
+function statementProblem(found: Read, now: Date): { reason: string; stale?: boolean } | undefined {
+  if (!found.statement) return undefined;
+  const { day, record } = found.statement;
+  if (!day || !record) return { reason: 'The broker statement could not be read.' };
+  const what = `The broker statement for ${day}`;
+  if (record.trading_day !== day) return { reason: `${what} names another day.` };
+  const positions = record.positions;
+  if (
+    typeof positions !== 'object' ||
+    positions === null ||
+    Array.isArray(positions) ||
+    !Object.values(positions).every(Number.isFinite)
+  )
+    return { reason: `${what} has no usable positions.` };
+  if (num(record.cash_usd) === undefined) return { reason: `${what} has no cash.` };
+  if (calendarDaysBehind(day, now) > LATEST_DAY_MAX_DAYS)
+    return { reason: `The newest broker statement is from ${day}.`, stale: true };
+  return undefined;
+}
+
 export function problemsAt(found: Read, now: Date): string[] {
   const day = (value: unknown, what: string): string | undefined =>
     oldDay(value, now) ? `The ${what} is out of date: its trading day is ${text(value) || 'unknown'}.` : undefined;
   return [
     ...found.problems,
+    statementProblem(found, now)?.reason,
     found.perf ? stale(found.perf, now, TRADING_MAX_MS, 'performance record') : undefined,
     found.orders ? day(tradedOn(found.orders), 'latest session record') : undefined,
     found.book ? day(tradedOn(found.book), 'latest order book') : undefined,
@@ -365,6 +396,24 @@ function weeklyRun(report: Read['weekly'], now: Date): Omit<Tile, 'label'> {
     note: !grade ? 'Grade not known' : verified ? grade : `${grade}: ${reason || 'reason not known'}`,
     tone: generated < saturday.getTime() ? 'bad' : !grade || (!verified && !reason) ? 'unknown' : 'good',
   };
+}
+
+function statementTable(found: Read, now: Date): string {
+  if (!found.statement) return '';
+  const { day, record, skipped } = found.statement;
+  const problem = statementProblem(found, now);
+  const usable = !problem || problem.stale;
+  return [
+    skippedNote(skipped),
+    `<h3>${html(`What the broker reports holding for ${day ?? 'an unknown day'}`)}</h3>`,
+    problem?.stale ? `<p class="problem">${html(problem.reason)}</p>` : '',
+    table(
+      ['Symbol', 'Shares'],
+      usable ? series(record?.positions).map(([symbol, shares]) => ({ cells: [symbol, String(shares)] })) : [],
+      usable ? 'The broker reports no holdings.' : `Not known: ${problem.reason}`,
+    ),
+    `<p class="note">Cash: ${usable ? html(usd(num(record?.cash_usd))) : 'not known'}</p>`,
+  ].join('');
 }
 
 /** The page as HTML. `nameLimitPct` is the deployment's single-name limit, from its config; unset shows no limit. */
@@ -641,6 +690,7 @@ export function page(found: Read, components: string, now: Date, nameLimitPct?: 
     skippedNote(skipped),
     `<h3>${html(`Orders sent for ${keyDay ?? 'an unknown day'}`)}</h3>`,
     latestDayTable,
+    statementTable(found, now),
     staleRecon ? `<p class="problem">${html(staleRecon)}</p>` : '',
     skippedNote(reconSkipped),
     `<h3>${html(`Did our books match the broker for ${reconDay ?? 'an unknown day'}`)}</h3>`,

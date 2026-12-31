@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { KEYS, page, read } from '../src/crucible.ts';
+import { KEYS, lastDay, page, problemsAt, read } from '../src/crucible.ts';
 import type { S3 } from '../src/s3.ts';
 import { text as plain } from '../src/text.ts';
 
@@ -148,6 +148,97 @@ test('an incomplete fill marks its row red while a complete fill marks it green 
   const view = plain(html);
   assert.match(view, /\| 2026-12-23 \[GREEN\] \| DONE \|/);
   assert.match(view, /\| 2026-12-23 \[RED\] \| PART \|/);
+});
+
+const statementKey = (day: string) => `${KEYS.statements}${day}.json`;
+const statement = { trading_day: '2026-12-23', positions: { BBB: 7, AAA: 40 }, cash_usd: 2000 };
+const withStatements = async (files: Record<string, string>, failed: string[] = []) => {
+  const day = statement.trading_day;
+  const s3 = store(
+    {
+      [KEYS.perf]: JSON.stringify({ generated_at: now }),
+      [key(day)]: JSON.stringify({ calendar_date: day, summary: { n_orders: 0, n_filled: 0 } }),
+      [`${KEYS.books}${day}.json`]: JSON.stringify({ session_date: day }),
+      [`${KEYS.reconciliations}${day}.json`]: JSON.stringify({ trading_day: day, clean: true }),
+      ...files,
+    },
+    failed,
+  );
+  return read(s3, s3);
+};
+
+test('broker holdings are sorted by symbol and show only the reported cash, never the account', async () => {
+  const found = await withStatements({
+    [statementKey(statement.trading_day)]: JSON.stringify({ ...statement, account: 'HIDDEN', accrued_cash_usd: 5 }),
+  });
+  assert.deepEqual(problemsAt(found, now), []);
+  assert.equal(lastDay(found, now).tone, 'good');
+  const html = page(found, '', now);
+  assert.match(html, /Orders sent for .*What the broker reports holding for 2026-12-23.*Did our books match/);
+  assert.match(html, /<th>Symbol<\/th><th>Shares<\/th>.*<td>AAA<\/td><td>40<\/td>.*<td>BBB<\/td><td>7<\/td>/);
+  assert.match(html, /Cash: \$2,000/);
+  assert.doesNotMatch(html, /HIDDEN/);
+});
+
+test('a partial broker statement hides both holdings and cash and flags only the first problem', async () => {
+  const day = statement.trading_day;
+  for (const [record, reason] of [
+    [{}, 'names another day'],
+    [{ ...statement, trading_day: '2026-12-22' }, 'names another day'],
+    [{ ...statement, positions: [] }, 'has no usable positions'],
+    [{ ...statement, positions: { AAA: 40, BBB: '7' } }, 'has no usable positions'],
+    [{ ...statement, cash_usd: undefined, accrued_cash_usd: 5 }, 'has no cash'],
+  ] as const) {
+    const found = await withStatements({ [statementKey(day)]: JSON.stringify(record) });
+    const problem = `The broker statement for ${day} ${reason}.`;
+    assert.deepEqual(problemsAt(found, now), [problem]);
+    assert.equal(lastDay(found, now).tone, 'unknown');
+    const html = page(found, '', now);
+    assert.ok(html.includes(`Not known: ${problem}`));
+    assert.match(html, /Cash: not known/);
+    assert.doesNotMatch(html, /AAA|BBB|The broker reports no holdings/);
+  }
+});
+
+test('an unreadable newest broker statement never falls back to older holdings', async () => {
+  const newest = statementKey('2026-12-24');
+  const found = await withStatements(
+    {
+      [statementKey(statement.trading_day)]: JSON.stringify(statement),
+      [newest]: '{}',
+    },
+    [newest],
+  );
+  const unread = ['The broker statement could not be read.'];
+  assert.deepEqual(problemsAt(found, now), unread);
+  assert.deepEqual(problemsAt(await withStatements({}), now), unread);
+  assert.doesNotMatch(page(found, '', now), /AAA|BBB/);
+  assert.doesNotMatch(problemsAt(await read(undefined, undefined), now).join(' '), /broker statement/);
+});
+
+test('a broker statement older than four calendar days keeps its holdings under a warning', async () => {
+  const day = '2026-12-19';
+  const found = await withStatements({ [statementKey(day)]: JSON.stringify({ ...statement, trading_day: day }) });
+  assert.deepEqual(problemsAt(found, new Date('2026-12-23T23:59:59Z')), []);
+  assert.deepEqual(problemsAt(found, now), ['The newest broker statement is from 2026-12-19.']);
+  assert.match(
+    page(found, '', now),
+    /holding for 2026-12-19.*The newest broker statement is from 2026-12-19.*AAA.*BBB.*Cash: \$2,000/,
+  );
+});
+
+test('broker symbols are escaped and impossible statement dates are counted and skipped', async () => {
+  const html = await render({
+    [statementKey('2026-02-30')]: '{}',
+    [statementKey(statement.trading_day)]: JSON.stringify({ ...statement, positions: { '<script>': 7 } }),
+  });
+  assert.match(html, /Skipped 1 key.*&#60;script&#62;/);
+  assert.doesNotMatch(html, /<script>/);
+});
+
+test('a broker statement with no holdings still shows its cash', async () => {
+  const html = await render({ [statementKey(statement.trading_day)]: JSON.stringify({ ...statement, positions: {} }) });
+  assert.match(html, /The broker reports no holdings\..*Cash: \$2,000/);
 });
 
 const report = (day: string) => `${KEYS.reports}${day}/attribution.json`;
