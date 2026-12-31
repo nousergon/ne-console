@@ -193,6 +193,13 @@ test("a runner queued on a plan item keeps the item's open GitHub blocker, so th
 });
 
 for (const waits of ['proofreading', 'proof:', 'proof:pending']) {
+  test(`waiting for "${waits}" without blockers stays in To do with its reason`, () => {
+    const rows = [{ table: 'item', item: 'a#4', state: 'waiting', waits_for: waits, moved_at: at }];
+    const { work } = gather({ ledger: { generated_utc: at, rows }, shipru: {}, gen: {} }, now);
+    assert.equal(work[0]?.step, 'waiting');
+    assert.equal(work[0]?.blocked, `waits for ${waits}`);
+  });
+
   test(`a plan item waiting for "${waits}" whose GitHub blockers have all closed shows as to do, never still waiting`, () => {
     const { work } = gather(
       {
@@ -437,6 +444,19 @@ test('closed issues do not inflate To do and only the newest ten proof waits sta
   assert.match(plain, /Proof: <link> comment/);
   assert.match(shown, /app#17.*<details><summary>1 more<\/summary>.*app#16.*<\/details>/);
   assert.doesNotMatch(shown, /blocked: waits for proof/);
+});
+
+test('a same-day runner cannot hide a date-only proof wait, but a later move reopens work', () => {
+  const shipru = { generated_utc: at, rows: [{ table: 'issue', item: 'app#1', stage: 'reviewing', stage_minutes: 5 }] };
+  const item = { table: 'item', item: 'app#1', state: 'waiting', waits_for: 'proof' };
+  const show = (moved_at: string) => {
+    const ledger = { generated_utc: at, rows: [{ ...item, moved_at }] };
+    return gather({ ledger, shipru, gen: {} }, now).work.map((one) => one.step);
+  };
+  assert.deepEqual(show('2026-12-26'), ['proof']);
+  assert.deepEqual(show('2026-12-25'), ['review']);
+  assert.deepEqual(show('2026-12-26T19:49:00Z'), ['review']);
+  assert.deepEqual(show('2026-12-26T19:51:00Z'), ['proof']);
 });
 
 test('a missing or impossible closure date cannot put a guessed date on a proof card', () => {

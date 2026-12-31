@@ -5,7 +5,20 @@
  */
 import { cell, heading, type Tile, top } from './blocks.ts';
 import { html } from './page.ts';
-import { clock, fresh, instant, type Json, json, list, NO_PULL, num, pullRequest, standing, text } from './record.ts';
+import {
+  clock,
+  fresh,
+  instant,
+  type Json,
+  json,
+  list,
+  NO_PULL,
+  num,
+  pullRequest,
+  standing,
+  text,
+  waitsForProof,
+} from './record.ts';
 import type { S3 } from './s3.ts';
 
 /** The issue ledger's tracks and their items, written hourly. */
@@ -56,6 +69,8 @@ export type Work = {
   since?: number;
   taken?: number;
   ended?: number;
+  /** A proof wait with a closure day but no exact time. */
+  closedDay?: string;
   pull?: string;
   blocked?: string;
   /** Found already done: in the Landed column, but not a landing, so it counts in no landing figure. */
@@ -145,13 +160,14 @@ function ledger(found: Json, now: Date): Source & { titles: Map<string, Track>; 
     work: items.flatMap((item): Work[] => {
       const row = standing(item);
       // An open blocker can replace the ledger's reason, but cannot reopen a closed issue.
-      const proof = item.state === 'waiting' && row.state === 'waiting' && text(item.waits_for).startsWith('proof');
+      const proof = waitsForProof(item);
       const step = proof ? 'proof' : LEDGER_STEPS[text(row.state)];
       const wait = text(row.waits_for);
       if (!step || !namedItem(row)) return [];
       const named = issue(text(row.item));
       const moved = text(row.moved_at);
-      const since = proof ? (instant(moved) ?? instant(`${moved}T00:00:00Z`)) : at(moved);
+      const since = proof ? instant(moved) : at(moved);
+      const closedDay = proof && new Date(moved).toJSON()?.slice(0, 10) === moved ? moved : undefined;
       return [
         work({
           who: 'Direct',
@@ -162,6 +178,7 @@ function ledger(found: Json, now: Date): Source & { titles: Map<string, Track>; 
           track: issue(text(row.track)).key,
           step,
           since,
+          closedDay,
           ended: ENDED.includes(step) ? since : undefined,
           blocked: !wait || proof ? undefined : list(row.blockers).length ? wait : `waits for ${wait}`,
           order: num(row.order),
@@ -294,7 +311,7 @@ export function gather(found: Read, now: Date) {
     const seen = latest.get(id);
     if (!seen || (one.taken ?? one.since ?? 0) >= (seen.taken ?? seen.since ?? 0)) latest.set(id, one);
   }
-  // Only a closure known to be later than the runner's last move ends its row; an unknown time ends nothing.
+  // A date-only close wins through that UTC day. With a precise time, only a later close wins.
   const ran = [...latest.values()].map((row): Work => {
     const one = {
       ...row,
@@ -303,8 +320,20 @@ export function gather(found: Read, now: Date) {
     const blocked = one.blocked ?? blockedOf.get(one.key);
     if (blocked !== undefined) one.blocked = blocked;
     const end = closed.get(one.key);
-    return end?.ended !== undefined && one.since !== undefined && !ENDED.includes(one.step) && end.ended > one.since
-      ? work({ ...one, step: end.step, since: end.ended, ended: end.ended, blocked: undefined })
+    if (!end || one.since === undefined || ENDED.includes(one.step)) return one;
+    const moved = new Date(one.since).toJSON();
+    const ended = end.closedDay
+      ? moved && end.closedDay >= moved.slice(0, 10)
+      : end.ended !== undefined && end.ended > one.since;
+    return ended
+      ? work({
+          ...one,
+          step: end.step,
+          since: end.ended,
+          ended: end.ended,
+          closedDay: end.closedDay,
+          blocked: undefined,
+        })
       : one;
   });
   return {
@@ -460,12 +489,15 @@ const late = (one: Work, now: Date, limit: Limit | undefined): Late => {
 };
 const SHADE: Record<NonNullable<Late>, string> = { slow: '#fde9c8', 'very slow': '#fdd8d8' };
 
+const closure = (one: Work): string =>
+  one.closedDay ?? (one.since === undefined ? '' : (new Date(one.since).toJSON() ?? ''));
+
 /** Waiting in the plan's own order; ended work newest first; open work oldest first, so what has sat longest is on top. */
 const placed = (step: Step, all: Work[]): Work[] =>
   step === 'waiting'
     ? [...all].sort((a, b) => (a.order ?? 1e9) - (b.order ?? 1e9) || (a.since ?? 0) - (b.since ?? 0))
     : ENDED.includes(step)
-      ? [...all].sort((a, b) => (b.since ?? 0) - (a.since ?? 0))
+      ? [...all].sort((a, b) => closure(b).localeCompare(closure(a)))
       : [...all].sort((a, b) => (a.since ?? Number.POSITIVE_INFINITY) - (b.since ?? Number.POSITIVE_INFINITY));
 
 /** A card: its name opens its path (each move and run, with the issue and pull request linked there); slowness and
@@ -481,9 +513,7 @@ function card(one: Work, now: Date, limit: Limit | undefined, track?: string, co
   const facts = [
     track,
     one.holder && one.holder !== one.who ? `${one.who}, ${one.holder}` : one.who,
-    one.step === 'proof'
-      ? `closed ${one.since === undefined ? 'date not known' : new Date(one.since).toISOString().slice(0, 10)}, no proof yet`
-      : since,
+    one.step === 'proof' ? `closed ${closure(one).slice(0, 10) || 'date not known'}, no proof yet` : since,
     one.who !== 'Direct' && !one.pull && one.step !== 'proof' ? NO_PULL : undefined,
     slow,
     one.found ? 'found already done, nothing to change' : undefined,

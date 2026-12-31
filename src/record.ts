@@ -198,6 +198,10 @@ export function itemReview(row: Json | undefined): { since: number; url: string 
   return since === undefined || !url.trim() ? null : { since, url };
 }
 
+/** A proof wait is exactly "proof" or "proof: " followed by the reason. */
+export const waitsForProof = (row: Json): boolean =>
+  row.state === 'waiting' && /^proof(?:: \S.*)?$/.test(text(row.waits_for));
+
 /**
  * A plan item as it stands once GitHub's blockers are read: the issue ledger lists each item's `blocked_by` with each
  * blocker's live state. An open blocker makes an item that is not being worked on wait for it; when every blocker has
@@ -218,10 +222,7 @@ export function standing(row: Json): Json {
       blockers: open,
     };
   }
-  // The ledger writes a wait for proof as exactly "proof", or "proof: " and the reason; other words that begin alike are
-  // not one.
-  const proof = /^proof(?:: \S.*)?$/.test(text(row.waits_for));
-  if (state === 'waiting' && !proof) {
+  if (state === 'waiting' && !waitsForProof(row)) {
     return { ...row, state: 'not started', waits_for: null, cleared: blockers.map((one) => text(one.item)).join(', ') };
   }
   return row;
