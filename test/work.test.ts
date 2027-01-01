@@ -53,8 +53,28 @@ test('unlisted tracks join other work and only flagged cards say ad hoc', () => 
   assert.match(text(html), /First .*Second .*Other fixes and improvements 0 to do · 2 in progress/);
   assert.match(text(html), /a#1 Second · Direct/);
   assert.match(text(html), /tracker#5 Other fixes and improvements .*tracker#6 Other fixes and improvements/);
-  assert.match(html, /app#3<\/a><small>Other fixes and improvements · Shipru · time not recorded · ad hoc<\/small>/);
+  assert.match(html, /app#3<\/a><small>z#1 · Shipru · time not recorded · ad hoc<\/small>/);
   assert.equal(html.match(/ · ad hoc/g)?.length, 1);
+});
+
+test('switching holders keeps selections even when no selected card is visible', () => {
+  const found = {
+    ledger: {
+      generated_utc: at,
+      rows: [
+        { table: 'track', track: 'B' },
+        { table: 'item', item: 'app#1', track: 'B', state: 'waiting' },
+      ],
+    },
+    shipru: { generated_utc: at, rows: [{ table: 'issue', item: 'app#2', stage: 'drafting' }] },
+    gen: { generated_utc: at, rows: [] },
+  };
+  const direct = page(found, now, 'Direct', new URLSearchParams('leads=B,other&only=1'));
+  assert.doesNotMatch(direct, /Invalid lead selection/);
+  assert.match(direct, /href="\?who=direct&#38;leads=other&#38;only=1">B<.*card tinted/);
+  const shipru = page(found, now, 'Shipru', new URLSearchParams('leads=B&only=1'));
+  assert.doesNotMatch(shipru, /Invalid lead selection|app#2/);
+  assert.match(shipru, /No work on the board/);
 });
 
 test('a plain track key cannot select another box or split a selection', () => {

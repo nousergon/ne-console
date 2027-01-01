@@ -433,6 +433,7 @@ const PALETTE = [
 
 // Keep existing issue links. Plain keys must not collide with those links, the fallback or the list separator.
 const OTHER_KEY = 'other';
+const OTHER_NAME = 'Other fixes and improvements';
 const ISSUE_LINK = /^[\w.-]+-\d+$/;
 function leadKey(track: string): string {
   if (!track) return OTHER_KEY;
@@ -527,9 +528,7 @@ function genLeads(
 }
 
 function boxes(groups: Group[], states: ReturnType<typeof genLeads>['states'], view: URLSearchParams) {
-  const tracks = groups.map((group) => group.track);
-  const asked = view.get('leads')?.split(',') ?? [];
-  const selected = new Set(tracks.filter((track) => asked.includes(leadKey(track))));
+  const selected = new Set(view.get('leads')?.split(',').filter(Boolean));
   const only = view.get('only') === '1';
   const switchView = new URLSearchParams(view);
   if (only) switchView.delete('only');
@@ -539,11 +538,14 @@ function boxes(groups: Group[], states: ReturnType<typeof genLeads>['states'], v
     const { track, name, cards } = group;
     const pair = PALETTE[index];
     const colour = pair && `--day:${pair[0]};--night:${pair[1]}`;
-    const on = selected.has(track);
+    const key = leadKey(track);
+    const on = selected.has(key);
     if (on && colour) group.colour = colour;
     const next = new URLSearchParams(view);
-    const keys = tracks.filter((key) => selected.has(key) !== (key === track)).map(leadKey);
-    if (keys.length) next.set('leads', keys.join(','));
+    const keys = new Set(selected);
+    if (on) keys.delete(key);
+    else keys.add(key);
+    if (keys.size) next.set('leads', [...keys].join(','));
     else next.delete('leads');
     const lead = states?.get(track);
     const title = lead ? ` title="${html(lead.details)}"` : '';
@@ -552,7 +554,7 @@ function boxes(groups: Group[], states: ReturnType<typeof genLeads>['states'], v
       .map((step) => `${count(step)} ${COLUMN[step].toLowerCase()}`)
       .join(' · ');
     const facts = [counts, lead?.state, !colour && 'no color'].filter(Boolean).join(' · ');
-    return `<a class="lead${colour ? ' tinted' : ''}"${colour ? ` style="${colour}"` : ''} role="switch" aria-checked="${on}" href="?${html(next.toString())}"${title}>${html(name)}<small>${facts}</small></a>`;
+    return `<a class="lead${colour ? ' tinted' : ''}"${colour ? ` style="${colour}"` : ''} role="switch" aria-checked="${on}" href="?${html(next.toString())}"${title}>${html(name || OTHER_NAME)}<small>${facts}</small></a>`;
   });
   return { selected, body: body.length ? `${toggle}<p class="leads">${body.join('')}</p>` : '' };
 }
@@ -642,7 +644,7 @@ function boardGroups(all: Work[], plan: ReturnType<typeof ledger>, now: Date): G
         track,
         cards,
         stops,
-        name: plan.problem ? 'Tracks not known' : (titles.get(track)?.title ?? 'Other fixes and improvements'),
+        name: plan.problem ? 'Tracks not known' : (titles.get(track)?.title ?? ''),
       };
     })
     .sort(
@@ -670,7 +672,7 @@ function board(shown: Group[], now: Date, rules: Limits, unknown: boolean): stri
       const items = cards.filter((one) => one.step === step);
       total += items.length;
       const next = step === 'waiting' ? placed(step, items).slice(0, NEXT) : items;
-      return next.map((one) => ({ ...one, name, colour }));
+      return next.map((one) => ({ ...one, name: name || one.track || OTHER_NAME, colour }));
     });
     const ordered = step === 'waiting' ? here : placed(step, here);
     const cards = ordered.map((one) => card(one, now, rules[step], one.name, one.colour));
@@ -728,13 +730,12 @@ export function page(found: Read, now: Date, who?: Who, query = new URLSearchPar
   };
   // Accept plain ledger keys as well as issue links retained across refreshes.
   const keys = query.get('leads');
+  const valid = new Set([OTHER_KEY, ...plan.titles.keys().map(leadKey)]);
   const invalid =
     query.getAll('leads').length > 1 ||
     query.getAll('only').length > 1 ||
     (query.has('only') && query.get('only') !== '1') ||
-    (keys !== null &&
-      keys !== '' &&
-      keys.split(',').some((key) => !ISSUE_LINK.test(key) && !groups.some(({ track }) => leadKey(track) === key)));
+    (keys !== null && keys !== '' && keys.split(',').some((key) => !ISSUE_LINK.test(key) && !valid.has(key)));
   if (invalid) {
     query.delete('leads');
     query.delete('only');
@@ -753,7 +754,10 @@ export function page(found: Read, now: Date, who?: Who, query = new URLSearchPar
     section.states,
     view(who),
   );
-  const shown = only && tracks.selected.size ? groups.filter((group) => tracks.selected.has(group.track)) : groups;
+  const shown =
+    only && tracks.selected.size && !plan.problem
+      ? groups.filter((group) => tracks.selected.has(leadKey(group.track)))
+      : groups;
   const numbers: Tile[] = [
     { label: "Gen's leads running", value: section.running, note: 'across all tracks' },
     { label: 'Landed, last 24 hours', value: count(landed.length), note: who ?? 'every holder' },
