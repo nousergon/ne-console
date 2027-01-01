@@ -5,6 +5,7 @@ One row per module. A new module adds its row.
 | Module                    | The one thing it owns                                                                                                                  |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `src/main.ts`             | Route and refresh pages, keep unchanged Back office rows, share reads for 30 s (15 min if slow), log one JSON line per key step        |
+| `src/access.ts`           | Verify the Cloudflare Access assertion, writer allowlist and request origin for the Morning Signal form                                |
 | `src/menu.ts`             | The approved pages, in order                                                                                                           |
 | `src/page.ts`             | Render one page: the menu beside the page's content, and the shared style                                                              |
 | `src/text.ts`             | A page as plain text (colours in words, tables as rows, and literal preformatted text) for readers who cannot open the console         |
@@ -43,7 +44,7 @@ One row per module. A new module adds its row.
 | `src/wiki.ts`             | Shared and per-agent wiki views from one hourly S3 snapshot; freshness and literal Markdown                                            |
 | `src/media.ts`            | Media: the week's five readings and five videos or podcasts                                                                            |
 | `src/record.ts`           | Read one check's record in S3 (verdict and rows), read a JSON file or record, say when it can't be trusted, and read JSON loosely      |
-| `src/s3.ts`               | Read S3 with the instance's own credentials: signed list, folder list and get, nothing else                                            |
+| `src/s3.ts`               | Sign S3 list, folder list, get and put requests with the instance's credentials                                                        |
 | `grafana/`                | Grafana's settings, data source and dashboards over the Postgres console views; no page links to it any more                           |
 | `ne_console/`             | The release wheel: the compiled shell in `shell/` and the `grafana/` folder, and `figures.json`, no Python code                        |
 | `ne_console/figures.json` | Each tile's source of truth for the daily figures check: a script (SQL over the records) or a judgement with its reason                |
