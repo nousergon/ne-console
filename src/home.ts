@@ -3,7 +3,7 @@
  * today's order book, model limits), then the asks, the runners and one row per page. Every block is read from S3 by its own module;
  * this one only puts them in order and sums them up.
  */
-import { asks, waiting } from './actions.ts';
+import { asks, usable, waiting } from './actions.ts';
 import { pct, type Tile, type Tone, top, usd } from './blocks.ts';
 import { type Read as Costs, LEDGER_MAX_MS } from './costs.ts';
 import { lastDay, type Read as Trading, todayBook } from './crucible.ts';
@@ -34,7 +34,7 @@ const hours = (minutes: number): string => (minutes < 60 ? `${minutes} min` : `$
 export function page(parts: Parts, now: Date): string {
   // A record that can't be read or is out of date says so: an empty list never reads as nothing to do, and an old
   // list's rows are not counted as current.
-  const asksUnknown = problem(parts.waiting, now, 'list of asks') !== undefined;
+  const asksUnknown = !usable(parts.waiting, now);
   const partsUnknown = problem(parts.components, now, 'table of components') !== undefined;
   const unmet = asksUnknown ? 0 : waiting(parts.waiting.rows, now);
   const counted = partsUnknown ? [] : count(parts.components);

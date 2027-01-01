@@ -1,6 +1,6 @@
 /** Home shows the operator's queue in record order. Only the old open-asks rows need a due-date check. */
 import { away, html } from './page.ts';
-import { head, type Json, problem, type Record_, text } from './record.ts';
+import { head, type Json, type Record_, text } from './record.ts';
 
 const WHAT = 'list of asks';
 /** What each closing-condition outcome means to the person reading the list. */
@@ -23,6 +23,13 @@ export function split(rows: Json[], now: Date): { now: Json[]; later: Json[] } {
   return { now: rows.filter((row) => !later(row)), later: rows.filter(later) };
 }
 
+// record() marks a mismatch between the rows and the verdict as 'from another run'.
+export const usable = (found: Record_, now: Date): boolean =>
+  !found.unread &&
+  found.validUntil !== undefined &&
+  found.validUntil >= now &&
+  (found.status === 'ok' || found.status === 'attention');
+
 /** Count every queued item and only the due, unmet asks from the old record. */
 export const waiting = (rows: Json[], now: Date): number =>
   split(rows, now).now.filter((row) => 'kind' in row || text(row.outcome) !== 'MET').length;
@@ -36,20 +43,31 @@ function how(row: Json): string | undefined {
   return undefined;
 }
 
+function https(value: unknown): URL | undefined {
+  const url = URL.parse(text(value));
+  return url?.protocol === 'https:' && !url.username && !url.password ? url : undefined;
+}
+
 function action(row: Json): string {
   const title = text(row.title);
   const item = html(text(row.item));
-  const url = URL.parse(text(row.url));
+  const url = https(row.url);
   const step = title.trim() && item.trim() && how(row);
-  if (!step || url?.protocol !== 'https:' || url.host !== 'github.com' || url.username || url.password)
+  if (!step || url?.host !== 'github.com')
     return `<tr><td>${html(title)}</td><td>${item}</td><td>can't be read</td></tr>`;
-  return `<tr><td>${away(url.href, title)}</td><td>${item}</td><td>${step}</td></tr>`;
+  const say = text(row.say).trim();
+  const todo = away((https(row.link) ?? url).href, say || title);
+  return `<tr><td>${todo}${say ? '' : ' (no sentence yet)'}</td><td>${item}</td><td>${step}</td></tr>`;
 }
 
 export function asks(found: Record_, now: Date): string {
   // An unread, old or failed list shows only why: its last rows are not shown as current.
-  if (problem(found, now, WHAT)) return head(found, now, WHAT);
-  const top = `${head(found, now, WHAT)}<p class="note">A job rebuilds this list from GitHub every 5 minutes. An ask leaves it when its issue closes or is answered, and a pull request leaves it when it is merged. If the job stops, this block turns red and says when it last ran.</p>`;
+  if (!usable(found, now)) return head(found, now, WHAT);
+  const heading =
+    found.status === 'attention'
+      ? `<p class="note">Its check has a remark: ${html(found.summary ?? '')}</p>`
+      : head(found, now, WHAT);
+  const top = `${heading}<p class="note">A job rebuilds this list from GitHub every 5 minutes. An ask leaves it when its issue closes or is answered, and a pull request leaves it when it is merged. If the job stops, this block turns red and says when it last ran.</p>`;
   const { now: due, later } = split(found.rows, now);
   const first = later
     .map((row) => text(row.due))

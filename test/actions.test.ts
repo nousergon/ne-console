@@ -98,14 +98,37 @@ test('a ready pull request is missing from Home or loses its place ahead of an a
   assert.match(shown, /<th>To do<\/th><th>Where<\/th><th>How<\/th>/);
   assert.match(
     shown,
-    /href="https:\/\/github.com\/acme\/widgets\/pull\/12"[^>]*>Show the price<\/a><\/td><td>widgets#12<\/td><td>Merge it/,
+    /href="https:\/\/github.com\/acme\/widgets\/pull\/12"[^>]*>Show the price<\/a> \(no sentence yet\)<\/td><td>widgets#12<\/td><td>Merge it/,
   );
   assert.match(
     shown,
-    /Merge it.*href="https:\/\/github.com\/acme\/widgets\/issues\/7"[^>]*>Renew the domain<\/a><\/td><td>widgets#7<\/td><td>Open it/,
+    /Merge it.*href="https:\/\/github.com\/acme\/widgets\/issues\/7"[^>]*>Renew the domain<\/a> \(no sentence yet\)<\/td><td>widgets#7<\/td><td>Open it/,
   );
   assert.doesNotMatch(shown, /gh pr merge/);
   assert.equal(waiting(rows, now), 2);
+});
+
+test('a sentence becomes markup or links to an unsafe address instead of the pull request', () => {
+  for (const link of [
+    'javascript:alert(1)',
+    'http://example.org/',
+    'https://user@example.org/',
+    'https://:pass@example.org/',
+  ]) {
+    const shown = show([{ ...merge, say: 'Check <total>', link }]);
+    assert.ok(shown.includes(`href="${merge.url}"`));
+    assert.match(shown, />Check &#60;total&#62;<\/a>/);
+    assert.doesNotMatch(shown, /Show the price|no sentence yet/);
+  }
+});
+
+test('a blank or non-text sentence hides the title or loses the direct link', () => {
+  const link = 'https://example.org/review';
+  for (const say of ['', '  ', 1]) {
+    const shown = show([{ ...merge, link, say }]);
+    assert.ok(shown.includes(`href="${link}"`));
+    assert.match(shown, />Show the price<\/a> \(no sentence yet\)/);
+  }
 });
 
 test('a merge by command loses its command or treats it as markup', () => {

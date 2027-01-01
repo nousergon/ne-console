@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { page } from '../src/home.ts';
+import { type Parts, page } from '../src/home.ts';
 
 const now = new Date('2026-12-24T18:00:00Z');
 
-test('home never says nothing waits or nothing is broken when its records could not be read', () => {
-  const unread = { rows: [], unread: 'The record could not be read.' };
-  const html = page(
+const unread = { rows: [], unread: 'The record could not be read.' };
+const homeWithAsks = (waiting: Parts['waiting']) =>
+  page(
     {
-      waiting: unread,
+      waiting,
       lines: [],
       components: unread,
       trading: { reconciliations: [], champions: [], problems: [] } as never,
@@ -19,10 +19,47 @@ test('home never says nothing waits or nothing is broken when its records could 
     },
     now,
   );
+
+test('home never says nothing waits or nothing is broken when its records could not be read', () => {
+  const html = homeWithAsks(unread);
   assert.doesNotMatch(html, /nothing waits for you|no job is failing|inside budget/);
   assert.match(html, /the asks could not be read/);
   assert.match(html, /the table of jobs could not be read/);
   assert.match(html, /spend is not known/);
+});
+
+const queue = {
+  status: 'attention',
+  summary: 'Missing <sentence>',
+  ranAt: now,
+  validUntil: now,
+  rows: [
+    { kind: 'ask', item: 'a#1', title: 'First', url: 'https://github.com/o/a/issues/1', say: 'Check the date' },
+    { kind: 'ask', item: 'a#2', title: 'Second', url: 'https://github.com/o/a/issues/2' },
+  ],
+};
+
+test('one missing sentence hides the whole queue or makes its count unknown', () => {
+  const html = homeWithAsks(queue);
+  assert.match(html, /2 asks wait for you/);
+  assert.doesNotMatch(html, /the asks could not be read/);
+  assert.match(
+    html,
+    /Its check has a remark: Missing &#60;sentence&#62;.*<table>.*Check the date.*Second<\/a> \(no sentence yet\)/,
+  );
+});
+
+test('Home shows or counts rows after an error, a mismatched run, a failed read or expiry', () => {
+  for (const change of [
+    { status: 'error' },
+    { status: 'from another run' },
+    { unread: 'Read failed' },
+    { validUntil: new Date(now.getTime() - 1) },
+  ]) {
+    const html = homeWithAsks({ ...queue, ...change });
+    assert.match(html, /the asks could not be read/);
+    assert.doesNotMatch(html, /Check the date|Second|asks wait for you|Its check has a remark/);
+  }
 });
 
 test('home does not say no component needs someone while one cannot be told', () => {
