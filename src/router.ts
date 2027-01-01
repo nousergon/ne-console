@@ -4,6 +4,7 @@
  * and the funded-routes check.
  */
 import { heading, type Tile, type Tone, table, top, usageDay, usageEnd, verdict } from './blocks.ts';
+import { callers } from './callers.ts';
 import { line } from './chart.ts';
 import { DAILY_MAX_MS, type Json, json, list, num, object, stale, text, verdictOf } from './record.ts';
 import type { S3 } from './s3.ts';
@@ -29,6 +30,8 @@ export async function read(s3: S3 | undefined): Promise<Read> {
 
 const seconds = (ms: number | undefined): string => (ms === undefined ? '–' : `${(ms / 1000).toFixed(1)} s`);
 const dollars = (value: number | undefined): string => (value === undefined ? '–' : `$${value.toFixed(2)}`);
+
+const modelName = (key: string): string => (key === 'unknown' ? 'no model name recorded' : key);
 
 function sum(
   rows: Json[],
@@ -75,14 +78,15 @@ export function page(found: Read, components: string, now: Date): string {
         !Number.isNaN(Date.parse(text(row.day))),
     )
     .sort((a, b) => text(a.day).localeCompare(text(b.day)));
-  const latest = totals.filter((row) => row.state === 'complete').at(-1) ?? {};
+  const complete = totals.filter((row) => row.state === 'complete');
+  const days = [...new Set(complete.map((row) => text(row.day)))];
+  const latest = complete.at(-1) ?? {};
   const day = text(latest.day);
   const weekBefore = day ? new Date(Date.parse(`${day}T00:00:00Z`) - 7 * 86_400_000).toISOString().slice(0, 10) : '';
   const weekAgo = day ? totals.find((row) => row.day === weekBefore) : undefined;
   // Only the per-source rows: a total across sources would count every call twice.
-  const detail = rows.filter(
-    (row) => day && row.day === day && row.model !== 'ALL' && row.category !== 'ALL' && row.source !== 'ALL',
-  );
+  const details = rows.filter((row) => row.model !== 'ALL' && row.category !== 'ALL' && row.source !== 'ALL');
+  const detail = details.filter((row) => day && row.day === day);
   const programs = sum(detail, 'category');
   const models = sum(detail, 'model');
   const calls = num(latest.calls);
@@ -101,11 +105,7 @@ export function page(found: Read, components: string, now: Date): string {
   const todayUtc = now.toISOString().slice(0, 10);
   const yesterdayUtc = new Date(Date.parse(`${todayUtc}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
   const windowStart = new Date(Date.parse(`${yesterdayUtc}T00:00:00Z`) - 13 * 86_400_000).toISOString().slice(0, 10);
-  const completeDays = new Set(
-    totals
-      .filter((row) => row.state === 'complete' && text(row.day) >= windowStart && text(row.day) <= yesterdayUtc)
-      .map((row) => text(row.day)),
-  ).size;
+  const completeDays = days.filter((date) => date >= windowStart && date <= yesterdayUtc).length;
   // A routes check that says bad is bad, with or without the findings that name the routes.
   const routesBad = verdictOf(found.funded, now) === 'bad';
   const tone: Tone =
@@ -180,8 +180,8 @@ export function page(found: Read, components: string, now: Date): string {
   const spend = line('Spend by day, in dollars (days end at 7 PM PT)', [
     { name: 'Spend', points: totals.map((row) => [usageEnd(row), num(row.spend_usd) ?? 0]) },
   ]);
-  const byProgram = table(
-    ['Program', 'Calls', 'Spend', 'Unpriced calls', 'Slowest 5%'],
+  const byKind = table(
+    ['Kind of work', 'Calls', 'Spend', 'Unpriced calls', 'Slowest 5%'],
     programs.map((row) => ({
       cells: [row.key, String(row.calls), dollars(row.spend), String(row.unpriced), seconds(row.p95)],
       ...(row.key === 'unattributed' && over ? { tone: 'bad' as const } : {}),
@@ -192,12 +192,7 @@ export function page(found: Read, components: string, now: Date): string {
     ['Model', 'Calls', 'Spend', 'Slowest 5%'],
     models.slice(0, 12).map((row) => ({
       // Calls a tracer recorded without a model name sum under "unknown"; the row says so, never reads as a model.
-      cells: [
-        row.key === 'unknown' ? 'no model name recorded' : row.key,
-        String(row.calls),
-        dollars(row.spend),
-        seconds(row.p95),
-      ],
+      cells: [modelName(row.key), String(row.calls), dollars(row.spend), seconds(row.p95)],
     })),
     'No calls on that day.',
   );
@@ -216,8 +211,9 @@ export function page(found: Read, components: string, now: Date): string {
     }),
     '<p class="note">The model router, which every program sends its model calls through: calls by program and model, how fast they answer, what they cost, and routes that cannot be used now.</p>',
     `<div class="charts">${chart}${spend}</div>`,
-    heading(`By program, ${day ? usageDay(latest, now).said : 'no current day'}`),
-    byProgram,
+    callers(details, days, modelName, dollars),
+    heading(`By kind of work, ${day ? usageDay(latest, now).said : 'no current day'}`),
+    byKind,
     heading(`By model, ${day ? usageDay(latest, now).said : 'no current day'}`),
     byModel,
     `<h2>Routes that cannot be used</h2>${routes}`,
