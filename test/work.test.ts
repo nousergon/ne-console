@@ -128,12 +128,12 @@ test('old track links cannot filter work or persist through a refresh', async ()
       },
     },
   });
-  const get = (query: string): Promise<string> =>
+  const get = (query: string, format = 'p'): Promise<string> =>
     new Promise((resolve, reject) => {
       let status = 0;
       server.emit(
         'request',
-        { url: `/next/p/work?${query}` },
+        { url: `/next/${format}/work?${query}` },
         {
           writeHead(code: number) {
             status = code;
@@ -150,6 +150,8 @@ test('old track links cannot filter work or persist through a refresh', async ()
   const all = await get('track=plan');
   assert.match(all, /Plan track.*a#1.*run#1.*untracked#1/);
   assert.doesNotMatch(all, /Unused track|No such track|Track:|track=/);
+  const plain = await get('track=plan', 'text');
+  assert.match(plain, /a#1 Plan track · Direct.*run#1 gen#1 · Shipru .*untracked#1 Other fixes and improvements/);
   const byHolder = await get('who=shipru&track=gen%231-rejected');
   assert.match(byHolder, /fetch\("\/next\/own\/work\?who=shipru"\)/);
   assert.doesNotMatch(byHolder, /Plan track|rejected/);

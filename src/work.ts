@@ -730,7 +730,8 @@ export function page(found: Read, now: Date, who?: Who, query = new URLSearchPar
   };
   // Accept plain ledger keys as well as issue links retained across refreshes.
   const keys = query.get('leads');
-  const valid = new Set([OTHER_KEY, ...plan.titles.keys().map(leadKey)]);
+  const valid = new Set([OTHER_KEY]);
+  for (const track of plan.titles.keys()) valid.add(leadKey(track));
   const invalid =
     query.getAll('leads').length > 1 ||
     query.getAll('only').length > 1 ||
