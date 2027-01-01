@@ -17,7 +17,7 @@ import { read as nightly } from './overnight.ts';
 import { render } from './page.ts';
 import { itemKey, read as moves, page as path } from './path.ts';
 import { page as plan, read as tracks } from './plan.ts';
-import { read as box, page as platform } from './platform.ts';
+import { read as box, page as platform, readShared } from './platform.ts';
 import { read as goals, page as priorities } from './priorities.ts';
 import { components } from './products.ts';
 import { json, record } from './record.ts';
@@ -164,7 +164,10 @@ export const OWN: Record<string, (records: Records, at: Date, log: Log, query: U
   },
   platform: async (records, at, log) => {
     const [found, parts] = await Promise.all([
-      recent(records, 'platform', at, () => box(records.s3)),
+      box(
+        records.s3,
+        recent(records, 'platform', at, () => readShared(records.s3)),
+      ),
       recent(records, 'components', at, () => record(records.s3, records.components, 'table of components')),
     ]);
     log('platform', {

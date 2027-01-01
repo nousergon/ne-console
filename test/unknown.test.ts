@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 import { page as crucible, read as crucibleRead } from '../src/crucible.ts';
-import { CHECK, ROWS } from '../src/faults.ts';
-import { serve } from '../src/main.ts';
+import { CHECK, MESSAGES, ROWS } from '../src/faults.ts';
+import { OWN, serve } from '../src/main.ts';
 import { page as media } from '../src/media.ts';
 import { MENU } from '../src/menu.ts';
 import { LEDGER, PLAN } from '../src/plan.ts';
@@ -477,4 +477,66 @@ test('a missing issue or unusable item state leaves the repair count unknown', a
   ]) {
     assert.match(await repairs([{ work_link: issue(1) }], items), /Open faults without a started repair: unknown/);
   }
+});
+
+const messages = { day: '2026-12-27', telegram_delivered: 10, asked_nothing: 5, asked_action: 3, not_known: 2 };
+
+test('missing counts look like a quiet day', async () => {
+  for (const record of [
+    undefined,
+    { generated_utc: '2026-12-28T09:29:59Z', rows: [messages] },
+    { generated_utc: snapshot, rows: [{ ...messages, day: '2026-12-26' }] },
+    { generated_utc: snapshot, rows: [messages, messages] },
+    ...[undefined, -1, 1.5, '2', 11].map((asked_action) => ({
+      generated_utc: snapshot,
+      rows: [messages, { ...messages, day: '2026-12-26', asked_action }],
+    })),
+  ]) {
+    const page = await repairs([], [], { [MESSAGES]: record });
+    assert.match(page, /Telegram messages yesterday that asked nothing of you: unknown\./);
+    assert.match(page, /No fault is open/);
+  }
+});
+
+test('messages without evidence vanish from the count', async () => {
+  const rows = Array.from({ length: 7 }, (_, i) => ({
+    ...messages,
+    day: `2026-12-${21 + i}`,
+    telegram_delivered: 16 - i,
+    asked_action: 9 - i,
+  }));
+  const page = await repairs([], [], { [MESSAGES]: { generated_utc: snapshot, rows } });
+  assert.match(
+    page,
+    /Open faults without a started repair: 0.*?<\/p><p>Telegram messages yesterday that asked nothing of you: 5 of 10 \(2 not known\)\./,
+  );
+  assert.deepEqual(
+    [...page.matchAll(/<tr><td>2026-12-\d\d<\/td>.*?<\/tr>/g)].map((match) => match[0]),
+    rows
+      .reverse()
+      .map(
+        ({ day, telegram_delivered, asked_action }) =>
+          `<tr><td>${day}</td><td>${telegram_delivered}</td><td>5</td><td>${asked_action}</td><td>2</td></tr>`,
+      ),
+  );
+});
+
+test('a second Platform request does not reuse message counts after a failed read', async () => {
+  let record = JSON.stringify({ generated_utc: snapshot, rows: [messages] });
+  const records = {
+    sources: {},
+    s3: {
+      list: async () => [],
+      get: async (key: string) => {
+        if (key === MESSAGES) return record;
+        throw new Error('missing');
+      },
+    },
+  };
+  const render = OWN.platform;
+  assert.ok(render);
+  const page = () => render(records, new Date(snapshot), () => {}, new URLSearchParams());
+  assert.match(await page(), /asked nothing of you: 5 of 10/);
+  record = '{';
+  assert.match(await page(), /asked nothing of you: unknown/);
 });

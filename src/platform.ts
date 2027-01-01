@@ -3,7 +3,7 @@
  * whose daily size check carries the root disk's use; never the host itself.
  */
 import { ago, checks as checkTable, type Tile, type Tone, table, top, worst } from './blocks.ts';
-import { ROWS as FAULTS, CHECK as FAULTS_CHECK, type Faults, block as faultBlock } from './faults.ts';
+import { ROWS as FAULTS, CHECK as FAULTS_CHECK, type Faults, block as faultBlock, MESSAGES } from './faults.ts';
 import { type Read as Issues, issueLedger, LEDGER, PLAN } from './plan.ts';
 import {
   DAILY_MAX_MS,
@@ -36,7 +36,12 @@ export type Read = {
   issues?: Issues;
 };
 
-export async function read(s3: S3 | undefined): Promise<Read> {
+export async function read(s3: S3 | undefined, shared = readShared(s3)): Promise<Read> {
+  const [found, messages] = await Promise.all([shared, json(s3, MESSAGES)]);
+  return { ...found, faults: { ...found.faults, messages } };
+}
+
+export async function readShared(s3: S3 | undefined): Promise<Read> {
   if (s3 === undefined) return { units: [], checks: [], faults: { rows: {}, check: {} } };
   const [units, faultRows, faultCheck, ledger, plan, ...checks] = await Promise.all([
     json(s3, UNITS),

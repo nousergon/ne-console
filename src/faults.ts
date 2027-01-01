@@ -8,6 +8,7 @@ import { instant, type Json, list, num, sameRun, stale, standing, text, waitsFor
 import { LEDGER_STEPS } from './work.ts';
 
 export const ROWS = 'ops/checks/alerts-catalog-load/rows.json';
+export const MESSAGES = 'ops/checks/alerts-catalog-load/messages.json';
 export const CHECK = 'ops/checks/alerts-catalog-load/latest.json';
 /** The load runs hourly; a table older than this has missed more than two runs. */
 const MAX_MS = 3 * 3_600_000;
@@ -39,7 +40,40 @@ const BANDS: [string, (hours: number) => boolean][] = [
   ['Over 7 days', (h) => h >= 168],
 ];
 
-export type Faults = { rows: Json; check: Json };
+export type Faults = { rows: Json; check: Json; messages?: Json };
+
+function messages(found: Json | undefined, now: Date): string {
+  const label = 'Telegram messages yesterday that asked nothing of you';
+  const unknown = `<p>${label}: unknown.</p>`;
+  const at = instant(found?.generated_utc);
+  if (at === undefined || at > now.getTime() || now.getTime() - at > MAX_MS) return unknown;
+  const byDay = new Map<string, number[]>();
+  for (const row of list(found?.rows)) {
+    const day = text(row.day);
+    if (instant(`${day}T00:00:00Z`) === undefined || byDay.has(day)) return unknown;
+    const counts = [row.telegram_delivered, row.asked_nothing, row.asked_action, row.not_known];
+    if (!counts.every((n): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0)) return unknown;
+    const [sent, ...categories] = counts;
+    if (sent === undefined || categories.some((n) => n > sent)) return unknown;
+    byDay.set(day, counts);
+  }
+  if (!byDay.size) return unknown;
+  const week = Array.from({ length: 7 }, (_, i) => {
+    const day = new Date(now.getTime() - (i + 1) * 86_400_000).toISOString().slice(0, 10);
+    return { day, counts: byDay.get(day) };
+  });
+  const [sent, nothing, , unclassified] = week[0]?.counts ?? [];
+  const note = unclassified ? ` (${unclassified} not known)` : '';
+  const line = sent === undefined ? unknown : `<p>${label}: ${nothing} of ${sent}${note}.</p>`;
+  return (
+    line +
+    table(
+      ['Day', 'Sent', 'Asked nothing', 'Asked for an action', 'Not known'],
+      week.map(({ day, counts }) => ({ cells: [day, ...(counts?.map(String) ?? ['–', '–', '–', '–'])] })),
+      'No message counts are known.',
+    )
+  );
+}
 
 /** Why the table cannot be trusted now, or undefined when it can. */
 function problem(found: Faults, now: Date): string | undefined {
@@ -101,9 +135,10 @@ export function block(found: Faults, now: Date, ledger?: Json[]): { html: string
   const at = wrong ? undefined : instant(generated);
   const count = at === undefined ? undefined : withoutRepair(rows, at, ledger);
   const repairs = `<p>Open faults without a started repair: ${count ?? 'unknown'}${at === undefined ? '' : ` (as of ${html(generated)})`}.</p>`;
+  const summary = repairs + messages(found.messages, now);
   if (wrong)
     return {
-      html: `${repairs}<p>${html(wrong)} Open faults are not known.</p>`,
+      html: `${summary}<p>${html(wrong)} Open faults are not known.</p>`,
       tone: 'unknown',
       said: 'open faults are not known',
     };
@@ -157,7 +192,7 @@ export function block(found: Faults, now: Date, ledger?: Json[]): { html: string
     'No fault is open.',
   );
   return {
-    html: `${repairs}${grid}${rows.length ? `<h3>Oldest ${Math.min(OLDEST, rows.length)}</h3>${oldest}` : ''}`,
+    html: `${summary}${grid}${rows.length ? `<h3>Oldest ${Math.min(OLDEST, rows.length)}</h3>${oldest}` : ''}`,
     tone,
     said: urgent.length
       ? `${urgent.length} open fault${urgent.length === 1 ? '' : 's'} with no known treatment or an open incident`
