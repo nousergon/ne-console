@@ -158,39 +158,43 @@ const stop = { table: 'issue', stage: 'stopped', item: 'a#1', ended: at, why: 't
 
 test('a completed stop needs no action and cannot turn the row or tile red', () => {
   const html = page(record([{ ...stop, issue_state: 'completed' }]), '', '', now);
-  assert.ok(html.includes('<tr><td>a#1</td>'));
-  assert.ok(html.includes('<td>Nothing: the issue is closed.</td>'));
+  assert.ok(html.includes('1 needs nobody: 1 other.</p><p>None needs anyone.</p>'));
   assert.ok(html.includes('background:#d7f5dd"><b>0</b><span>Stopped, last 24 hours</span><small>1 more needs nobody'));
   assert.match(html, /1 of 1 finished issues stopped/);
 });
 
-test('an unready issue does not turn red or count alongside an open refusal', () => {
-  const html = page(record([{ ...stop, item: 'a#2', why: 'unready' }, stop]), '', '', now);
-  assert.ok(html.includes('<b>1</b><span>Stopped, last 24 hours</span><small>1 more needs nobody</small>'));
-  assert.match(html, /0 waiting, 1 stopped\./);
-  assert.match(html, /background:#fdd8d8">a#1<.*<tr><td>a#2<\/td>/s);
-});
-
-test('open refusals stay red and precede newer closed stops, newest first in each group', () => {
+test('only the four stops needing someone appear below the count of the other 37', () => {
   const older = '2026-12-28T12:00:00Z';
   const html = page(
     record([
-      { ...stop, item: 'a#6', stage: 'withdrawn', drafts: 1, ended: older },
-      { ...stop, item: 'a#5', why: 'taken_over' },
-      { ...stop, item: 'a#4', issue_state: 'completed', ended: older },
-      { ...stop, item: 'a#3', issue_state: 'not_planned' },
-      { ...stop, item: 'a#2', issue_state: 'unexpected', ended: older },
-      stop,
+      ...Array.from({ length: 17 }, (_, i) => ({ ...stop, item: `u#${i}`, why: 'unready' })),
+      ...Array.from({ length: 14 }, (_, i) => ({ ...stop, item: `w#${i}`, stage: 'withdrawn', drafts: 1 })),
+      ...Array.from({ length: 5 }, (_, i) => ({ ...stop, item: `t#${i}`, why: 'taken_over' })),
+      { ...stop, item: 'a#5', issue_state: 'not_planned' },
+      { ...stop, item: 'a#4', issue_state: 'unexpected', ended: older },
+      { ...stop, item: 'a#3', why: 'new_code' },
+      { ...stop, item: 'a#3', ended: older, why: 'taken_over' },
+      { ...stop, item: 'a#2', issue_state: 'open' },
+      { ...stop, item: 'a#2', taken: '2026-12-28T10:00:00Z', ended: older, why: 'unready' },
+      { ...stop, taken: '2026-12-28T16:00:00Z' },
+      { ...stop, taken: '2026-12-28T10:00:00Z', ended: older, why: 'unready' },
     ]),
     '',
     '',
     now,
   );
-  assert.ok(html.includes('The review refused it twice. The lead of its track writes a smaller or a different issue.'));
-  assert.ok(html.includes('<b>2</b><span>Stopped, last 24 hours</span><small>4 more need nobody'));
-  assert.match(
-    html.slice(0, html.indexOf('<h2>Why issues stopped')),
-    /background:#fdd8d8">a#1<.*a#2<.*a#5<.*a#6<.*a#3<.*a#4</s,
+  assert.ok(html.includes('<b>4</b><span>Stopped, last 24 hours</span><small>37 more need nobody</small>'));
+  assert.match(html, /0 waiting, 4 stopped\./);
+  const daily = html.slice(html.indexOf('<h2>Stopped in'), html.indexOf('<h2>Why issues stopped'));
+  assert.ok(
+    daily.includes(
+      '37 need nobody: 17 start label taken off, 14 withdrawn after a draft, 5 taken over by a person, 1 other.</p><table>',
+    ),
+  );
+  assert.equal(daily.match(/<tr>/g)?.length, 5); // Header and four stops.
+  assert.match(daily, /background:#fdd8d8">a#3<.*a#2<.*a#1<.*a#4</s);
+  assert.ok(
+    daily.includes('The review refused it twice. The lead of its track writes a smaller or a different issue.'),
   );
 });
 

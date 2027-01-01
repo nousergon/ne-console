@@ -57,7 +57,7 @@ function start(t: TestContext, record?: string) {
 test('a script tag and a javascript link in the wiki body cannot become markup', async (t) => {
   const body = '<script>alert(1)</script>\n[click](javascript:alert(2))';
   const get = start(t, JSON.stringify(snapshot([entry('index.md', 'Welcome', body)])));
-  const html = await get('/p/wiki');
+  const html = await get('/p/wiki?page=index.md');
   assert.match(html, /pre\{white-space:pre-wrap/);
   assert.deepEqual(
     [...html.matchAll(/<pre>([\s\S]*?)<\/pre>/g)].map((match) => match[1]),
@@ -83,6 +83,26 @@ test('unknown wiki query values do not leak into the HTML or its refresh script'
   assert.doesNotMatch(agent, /unknown-agent-token/);
 });
 
+test('the shared index does not list each page twice in HTML or text', async (t) => {
+  const index = entry('index.md', 'Welcome', '');
+  const pages = [index, ...Array.from({ length: 12 }, (_, i) => entry(`${i}.md`, `Page ${i}`, ''))];
+  index.body = pages.map(({ name, description }) => `- ${name} — ${description}`).join('\n');
+  const get = start(t, JSON.stringify(snapshot(pages)));
+  const html = await get('/p/wiki');
+  assert.doesNotMatch(html, /<pre>/);
+  assert.equal(html.match(/<li><a href="\?page=/g)?.length, 13);
+  const text = await get('/text/wiki');
+  assert.deepEqual(
+    text.match(/^- .*$/gm),
+    pages.map(({ name, path, description, updated }) => `- ${name} (${path}) — ${description} — Updated ${updated}`),
+  );
+});
+
+test('a snapshot without the shared index cannot look complete', async (t) => {
+  const get = start(t, JSON.stringify(snapshot([entry('notes.md', 'Notes', '')])));
+  assert.match(await get('/text/wiki'), /The wiki is not known: the snapshot has no shared index\./);
+});
+
 test('a new experts folder is not omitted from the wiki or counted once per page', async (t) => {
   const get = start(
     t,
@@ -97,7 +117,7 @@ test('a new experts folder is not omitted from the wiki or counted once per page
     ),
   );
   const shared = await get('/p/wiki');
-  assert.match(shared, /<pre>\nShared opening<\/pre>/);
+  assert.match(shared, /href="\?page=index.md">Welcome/);
   assert.match(shared, /href="\?page=notes.md">Shared notes/);
   assert.doesNotMatch(shared, /Agent notes|Agent opening/);
   assert.equal(shared.match(/href="\?agent=new\+teammate">new teammate/g)?.length, 1);

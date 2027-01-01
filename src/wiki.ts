@@ -10,7 +10,7 @@ const INDEX = 'index.md';
 const EXPERTS = 'experts/';
 
 type Page = { path: string; name: string; description: string; updated: string; body: string };
-type Read = { commit: string; made: number; index: Page; pages: Map<string, Page> } | { problem: string };
+type Read = { commit: string; made: number; pages: Map<string, Page> } | { problem: string };
 
 export async function read(s3: S3 | undefined): Promise<Read> {
   const found = await json(s3, SNAPSHOT);
@@ -40,9 +40,8 @@ export async function read(s3: S3 | undefined): Promise<Read> {
       return fail('the snapshot has an invalid or duplicate page');
     pages.set(path, { path, name, description, updated, body });
   }
-  const index = pages.get(INDEX);
-  if (!index) return fail('the snapshot has no shared index');
-  return { commit, made, index, pages };
+  if (!pages.has(INDEX)) return fail('the snapshot has no shared index');
+  return { commit, made, pages };
 }
 
 const link = (key: 'page' | 'agent', value: string, name: string): string =>
@@ -108,5 +107,5 @@ export function page(found: Read, now: Date, query: URLSearchParams): string {
     query.set('agent', askedAgent);
     return `${top}${body(opening)}${heading('Pages')}${links(pages)}`;
   }
-  return `${top}${body(found.index)}${heading('Shared pages')}${links(shared)}${heading('Agents')}${list([...agents.keys()].map((name) => link('agent', name, name)))}`;
+  return `${top}${heading('Shared pages')}${links(shared)}${heading('Agents')}${list([...agents.keys()].map((name) => link('agent', name, name)))}`;
 }

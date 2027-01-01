@@ -22,8 +22,6 @@ const DAY_MS = 86_400_000;
  */
 const NEXT: Record<string, string> = {
   turned_down: 'The review refused it twice. The lead of its track writes a smaller or a different issue.',
-  unready: 'Someone took the start label off. Nothing, until it is marked ready again.',
-  taken_over: 'A person is building it. Nothing for Shipru.',
   used_up: 'Its tries are used up. The lead of its track rewrites or splits it.',
   no_agent:
     "No model was free to take it. Shipru's owner checks its model list; the issue is taken again once one is free.",
@@ -40,24 +38,27 @@ const CAUSES = new Map([
   ['used_up', 'its tries were used up'],
 ]);
 
+const WITHDRAWN = 'withdrawn after a draft';
+
 function cause({ why, stage }: Json): string {
-  if (why == null || why === '') return stage === 'withdrawn' ? 'withdrawn after a draft' : 'not recorded';
+  if (why == null || why === '') return stage === 'withdrawn' ? WITHDRAWN : 'not recorded';
   if (typeof why === 'string') return CAUSES.get(why) ?? why.replaceAll('_', ' ');
   const issue = text(object(why).issue);
   return issue ? `the issue's text: ${issue.replaceAll('_', ' ')}` : 'not readable';
 }
 
-const closed = (row: Json) => row.issue_state === 'completed' || row.issue_state === 'not_planned';
+// A withdrawal before any draft was never work, so it is no stop.
+const isStop = (row: Json) => row.stage === 'stopped' || (row.stage === 'withdrawn' && (num(row.drafts) ?? 0) > 0);
 
 function stopGroup(row: Json) {
-  if (closed(row)) return 'closed';
-  if (row.stage === 'withdrawn' || row.why === 'unready' || row.why === 'taken_over') return 'idle';
+  if (row.stage === 'withdrawn') return WITHDRAWN;
+  if (row.why === 'unready') return 'start label taken off';
+  if (row.why === 'taken_over') return 'taken over by a person';
+  if (row.issue_state === 'completed' || row.issue_state === 'not_planned') return 'other';
   return 'action';
 }
 
 function nextStep(row: Json, why: string): string {
-  if (closed(row)) return 'Nothing: the issue is closed.';
-  if (row.stage === 'withdrawn') return 'It was withdrawn. Nothing.';
   if (text(object(row.why).issue)) return "The issue's text has to be repaired, then it is marked ready again.";
   return text(NEXT[text(row.why)]) || `Not known for "${why}": its last comment on the issue says what went wrong.`;
 }
@@ -201,18 +202,27 @@ export function page(
   const latest = new Map<string, Json>();
   for (const row of issues) {
     const seen = latest.get(text(row.item));
-    if (!seen || (at(row.taken) ?? 0) >= (at(seen.taken) ?? 0)) latest.set(text(row.item), row);
+    if (seen) {
+      const taken = at(row.taken);
+      const previous = at(seen.taken);
+      if (isStop(row) && isStop(seen) && (taken === undefined || previous === undefined || taken === previous)) {
+        if (newest(row, seen) > 0) continue;
+      } else if ((taken ?? 0) < (previous ?? 0)) continue;
+    }
+    latest.set(text(row.item), row);
   }
   const landed = [...latest.values()].filter((row) => text(row.stage) === 'landed' && ended(row, DAY_MS));
-  // A withdrawal before any draft was never work, so it is no stop.
-  const stopped = [...latest.values()].filter(
-    (row) =>
-      (text(row.stage) === 'stopped' || (text(row.stage) === 'withdrawn' && (num(row.drafts) ?? 0) > 0)) &&
-      ended(row, DAY_MS),
-  );
+  const stopped = [...latest.values()].filter((row) => isStop(row) && ended(row, DAY_MS));
   const groups = Map.groupBy(stopped.sort(newest), stopGroup);
   const action = groups.get('action') ?? [];
+  groups.delete('action');
   const other = stopped.length - action.length;
+  const needNobody = other === 1 ? 'needs nobody' : 'need nobody';
+  const breakdown = [...groups]
+    .sort((a, b) => b[1].length - a[1].length)
+    .map(([kind, rows]) => `${rows.length} ${kind}`)
+    .join(', ');
+  const summary = other ? `<p class="note">${other} ${needNobody}: ${breakdown}.</p>` : '';
   const open = [...latest.values()].filter((row) => !text(row.ended) && text(row.stage) !== 'ready');
   const waiting = [...latest.values()].filter((row) => !text(row.ended) && text(row.stage) === 'ready');
   const unknown = read.problem ? 'not known' : undefined;
@@ -226,7 +236,7 @@ export function page(
     {
       label: 'Stopped, last 24 hours',
       value: unknown ?? String(action.length),
-      note: read.problem ? '' : `${other} more ${other === 1 ? 'needs' : 'need'} nobody`,
+      note: read.problem ? '' : `${other} more ${needNobody}`,
       tone: read.problem ? 'unknown' : action.length ? 'bad' : 'good',
     },
     {
@@ -240,7 +250,7 @@ export function page(
     : `Shipru landed ${landed.length} in the last 24 hours; ${open.length} being worked on, ${waiting.length} waiting, ${action.length} stopped.`;
   const stops = table(
     ['Issue', 'Stopped', 'Why', 'Next step'],
-    [...action, ...(groups.get('idle') ?? []), ...(groups.get('closed') ?? [])].map((row, index) => {
+    action.map((row) => {
       const why = cause(row);
       return {
         cells: [
@@ -249,10 +259,10 @@ export function page(
           why,
           nextStep(row, why),
         ],
-        ...(index < action.length ? { tone: 'bad' as const } : {}),
+        tone: 'bad' as const,
       };
     }),
-    read.problem ? 'Not known: see the reason above.' : 'Nothing stopped in the last 24 hours.',
+    read.problem ? 'Not known: see the reason above.' : 'None needs anyone.',
   );
   const models = table(
     ['Model', 'Role', 'Sessions', 'Landed', 'Minutes per session', 'Cost'],
@@ -299,7 +309,7 @@ export function page(
     top(said, 'plain', numbers, { problems: [read.problem] }),
     '<p class="note">Shipru takes issues marked ready, drafts the change, checks it, has it reviewed and merges it. This page shows what it landed, what it holds now and what stopped.</p>',
     switches(rows, form),
-    `<h2>Stopped in the last 24 hours</h2>${stops}`,
+    `<h2>Stopped in the last 24 hours</h2>${summary}${stops}`,
     '<h2>Why issues stopped, last 7 days</h2>',
     read.problem ? '<p>Not known: see the reason above.</p>' : weeklyStops(latest, now),
     `<h2>Work in flight</h2>${work}`,

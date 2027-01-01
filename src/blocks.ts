@@ -37,14 +37,14 @@ export type Signal = [name: string, tone: Tone];
 /**
  * The page's verdict, its problems and its numbers, judged together. The verdict's colour is the worst of the page's
  * own, every number's, every named signal's, and unknown for any record problem; and the line names each number or
- * signal at that worst level. So nothing wrong or not known on the page can sit
+ * signal at that worst level unless the caller summarizes missing figures. Nothing wrong or not known can sit
  * under a green line, or under a red one that does not say why. This is the only way a page shows its numbers.
  */
 export function top(
   said: string,
   tone: Tone,
   numbers: Tile[],
-  more: { problems?: (string | undefined)[]; signals?: Signal[]; below?: Tile[] } = {},
+  more: { problems?: (string | undefined)[]; signals?: Signal[]; below?: Tile[]; summarizeUnknown?: boolean } = {},
 ): string {
   const all = numbers.map(judged);
   const below = (more.below ?? []).map(judged);
@@ -54,7 +54,6 @@ export function top(
     ...(more.signals ?? []),
   ];
   const final = worst(tone, ...items.map(([, one]) => one), found.length ? 'unknown' : 'plain');
-  // Every item at the worst level is named, even if the words mention it: a mention need not say it is wrong.
   const named = (want: Tone) => [
     ...new Set(items.filter(([, one]) => one === want).map(([name]) => name.toLowerCase())),
   ];
@@ -63,7 +62,7 @@ export function top(
   const extra =
     final === 'bad' && bad.length
       ? ` Not ok: ${bad.join(', ')}.`
-      : final === 'unknown' && unknown.length
+      : final === 'unknown' && unknown.length && !more.summarizeUnknown
         ? ` Not known: ${unknown.join(', ')}.`
         : final === 'unknown' && found.length && tone === 'good'
           ? ' Some figures are not current; see below.'
