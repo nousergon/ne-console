@@ -46,9 +46,11 @@ function shipruDays(record: Json, now: number) {
     if (!seen || (taken ?? 0) >= (at(seen.taken) ?? 0)) latest.set(key, row);
   }
   const counts = new Map<string, number>();
+  let firstLanded = Infinity;
   for (const row of latest.values()) {
     const ended = at(row.ended);
     if (row.stage !== 'landed' || ended === undefined || ended > now) continue;
+    firstLanded = Math.min(firstLanded, ended);
     const day = utcDay(ended);
     counts.set(day, (counts.get(day) ?? 0) + 1);
   }
@@ -60,7 +62,7 @@ function shipruDays(record: Json, now: number) {
     const date = utcDay(day);
     points.push([date, counts.get(date) ?? 0]);
   }
-  return { counts, points };
+  return { counts, points, firstLanded };
 }
 
 const signed = (value: number): string => `${value > 0 ? '+' : ''}${value.toLocaleString('en-US')}`;
@@ -76,7 +78,8 @@ export function page(found: Read, now: Date): string {
     [...shipru.counts].reduce((total, [day, count]) => (day >= from && day < until ? total + count : total), 0);
   const shipruKnown = shipruRead.problem === undefined;
   const landedTotal = shipruKnown ? week(start, utcDay(now.getTime() + DAY_MS)) : undefined;
-  const beforeTotal = shipruKnown ? week(before, start) : undefined;
+  // A record that starts inside the week before holds only part of it, so that week has no total.
+  const beforeTotal = shipruKnown && shipru.firstLanded <= Date.parse(before) ? week(before, start) : undefined;
   // The open tracks' own counts, as the ledger writes them; a track without them leaves the total not known.
   const tracks = list(plan.value.rows).filter((row) => row.table === 'track' && text(row.state) === 'open');
   const sum = (field: string): number | undefined =>
@@ -115,20 +118,14 @@ export function page(found: Read, now: Date): string {
       : undefined;
   const since = scanDays[0] ?? '';
   const tone: Tone =
-    open === undefined || net === undefined
-      ? 'unknown'
-      : net > 0
-        ? 'bad'
-        : // Fewer lines is the target: growth is not green.
-          !shipruKnown || (codeChange !== undefined && codeChange > 0)
-          ? 'unknown'
-          : 'good';
+    open === undefined || net === undefined ? 'unknown' : net > 0 ? 'bad' : !shipruKnown ? 'unknown' : 'good';
   const said = `${open === undefined || net === undefined ? 'Open plan items are not known' : `${open} plan items open in ${tracks.length} tracks (${net > 0 ? 'up' : 'down'} ${Math.abs(net)} in 7 days: ${opened} opened, ${closed} closed)`}; ${landedTotal === undefined ? 'items landed not known' : `${landedTotal} items landed in 7 days`}; code ${code === undefined ? 'size unknown' : `${code.toLocaleString('en-US')} lines`}${codeChange === undefined ? '' : `, ${signed(codeChange)} since ${since}`}.`;
-  const change =
-    landedTotal === undefined || beforeTotal === undefined ? 'change not known' : signed(landedTotal - beforeTotal);
-  const landedNote = shipruKnown
-    ? `${change} on the 7 days before`
-    : `Shipru is not known: ${shipruRead.problem ?? 'the Shipru record is not current'}`;
+  const landedNote =
+    landedTotal === undefined
+      ? `Shipru is not known: ${shipruRead.problem ?? 'the Shipru record is not current'}`
+      : beforeTotal === undefined
+        ? 'the week before is not covered by the record'
+        : `${signed(landedTotal - beforeTotal)} on the 7 days before`;
   const numbers: Tile[] = [
     {
       label: 'Plan items open',
@@ -145,11 +142,17 @@ export function page(found: Read, now: Date): string {
     {
       label: 'Lines of code',
       value: code === undefined ? '–' : code.toLocaleString('en-US'),
-      note: codeChange === undefined ? 'one day so far' : `${signed(codeChange)} since ${since}; fewer is better`,
+      note:
+        codeChange === undefined
+          ? 'one day so far'
+          : `${codeChange > 0 ? `grew ${codeChange.toLocaleString('en-US')}` : signed(codeChange)} since ${since}; fewer is better`,
       tone:
-        code === undefined || dayBehind(lastDay, now) || (codeChange !== undefined && codeChange > 0)
+        code === undefined || dayBehind(lastDay, now)
           ? 'unknown'
-          : 'plain',
+          : // Fewer lines is the target: growth is not green.
+            codeChange !== undefined && codeChange > 0
+            ? 'watch'
+            : 'plain',
     },
   ];
   const landed = line('Items landed by day', [{ name: 'Shipru', points: shipru.points }]);

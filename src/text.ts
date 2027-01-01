@@ -8,6 +8,7 @@
 const COLOUR: Record<string, string> = {
   '#fdd8d8': 'RED',
   '#fde9c8': 'AMBER, not known',
+  '#fdecb8': 'AMBER',
   '#d7f5dd': 'GREEN',
   '#f3f4f6': 'GREY',
 };

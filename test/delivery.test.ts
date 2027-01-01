@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { page } from '../src/delivery.ts';
+import { text } from '../src/text.ts';
 
 const now = new Date('2027-01-10T18:00:00Z');
 const recent = new Date(now.getTime() - 600_000).toISOString();
@@ -102,11 +103,47 @@ test('the seven-day window starts at UTC midnight six days back', () => {
   const shipru = {
     generated_utc: recent,
     rows: [
+      { table: 'issue', stage: 'landed', ended: '2026-12-28T00:00:00Z' },
       { table: 'issue', stage: 'landed', ended: '2027-01-03T23:59:59Z' },
       { table: 'issue', stage: 'landed', ended: '2027-01-04T00:00:00Z' },
     ],
   };
   const shown = tile(page({ plan, shipru, lines: [] }, now));
   assert.equal(shown.value, '1');
-  assert.match(shown.note, /^0 on the 7 days before/);
+  assert.match(shown.note, /^-1 on the 7 days before/);
+});
+
+const landings = (count: number, daysAgo: number) =>
+  Array.from({ length: count }, () => ({
+    table: 'issue',
+    stage: 'landed',
+    ended: new Date(now.getTime() - daysAgo * 86_400_000).toISOString(),
+  }));
+
+test('a week before that the record only partly holds is never compared with', () => {
+  const note = (rows: object[]) => tile(page({ plan, shipru: { generated_utc: recent, rows }, lines: [] }, now)).note;
+  const older = { table: 'issue', stage: 'stopped', taken: '2026-12-01T00:00:00Z', ended: '2026-12-02T00:00:00Z' };
+  assert.equal(note([older, ...landings(2, 9), ...landings(562, 1)]), 'the week before is not covered by the record');
+  assert.equal(note([...landings(1, 20), ...landings(300, 9), ...landings(562, 1)]), '+262 on the 7 days before');
+});
+
+test('code that grew is amber and said to have grown, and only a late count is named as not known', () => {
+  const html = (last: string) =>
+    page(
+      {
+        plan,
+        shipru: { generated_utc: recent, rows: landings(1, 1) },
+        lines: [
+          { day: '2027-01-01', repo: 'a', code: 1_000 },
+          { day: last, repo: 'a', code: 121_354 },
+        ],
+      },
+      now,
+    );
+  const grown = html('2027-01-10');
+  const read = text(grown);
+  assert.match(read, /^\[AMBER\] .*\+120,354 since 2027-01-01\.$/m);
+  assert.match(read, /- Lines of code: 121,354 \(grew 120,354 since 2027-01-01; fewer is better\) \[AMBER\]/);
+  assert.doesNotMatch(read, /not known/i);
+  assert.match(html('2027-01-05'), /Not known: lines of code\./);
 });
