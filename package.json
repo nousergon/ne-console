@@ -14,7 +14,7 @@
     "check": "biome ci . && tsc && node --test \"test/**/*.test.ts\""
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.10",
+    "@biomejs/biome": "2.6.11",
     "@types/node": "^26.0.0",
     "typescript": "~7.1.0"
   }
