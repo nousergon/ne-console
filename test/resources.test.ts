@@ -49,4 +49,5 @@ test('the page names what is near a limit and says each reading time, and an unr
   assert.match(html, /At or near a limit: Claude plan, this week \(near the limit\)/);
   assert.match(html, />Server memory<\/td>(<td>[^<]*<\/td>){3}<td>not known<\/td>/);
   assert.doesNotMatch(html, /Every resource/);
+  assert.match(html, /not known: Server memory, Server CPU/);
 });

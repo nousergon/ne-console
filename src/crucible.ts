@@ -56,7 +56,10 @@ export type Read = {
 /** An ISO 8601 calendar day, round-tripped through Date to reject impossible dates. */
 function datedDay(key: string, prefix: string, suffix = '.json'): string | undefined {
   if (!key.startsWith(prefix) || !key.endsWith(suffix)) return undefined;
-  const day = key.slice(prefix.length, -suffix.length);
+  return calendarDay(key.slice(prefix.length, -suffix.length));
+}
+
+function calendarDay(day: string): string | undefined {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return undefined;
   const at = new Date(`${day}T00:00:00Z`);
   return Number.isFinite(at.getTime()) && at.toISOString().slice(0, 10) === day ? day : undefined;
@@ -371,6 +374,17 @@ export function todayBook(found: Read, now: Date): Omit<Tile, 'label'> {
   };
 }
 
+function weeklyReason(reason: string): string {
+  const row = /^worst row: (\w+) \(([^()]+)\)$/.exec(reason);
+  const code = row?.[2] ?? reason;
+  const why = code === 'N/A-MISSING-INPUT' ? 'an input was missing' : code;
+  const metric = row?.[1];
+  if (!metric) return why;
+  const name =
+    metric === 'portfolio_excess_return_s_ratio' ? 'portfolio excess return ratio' : metric.replaceAll('_', ' ');
+  return `${why} (${name})`;
+}
+
 function weeklyRun(report: Read['weekly'], now: Date): Omit<Tile, 'label'> {
   const unknown = (note: string): Omit<Tile, 'label'> => ({ value: 'Not known', note, tone: 'unknown' });
   if (!report) return unknown('The report folders could not be listed.');
@@ -391,10 +405,11 @@ function weeklyRun(report: Read['weekly'], now: Date): Omit<Tile, 'label'> {
   const grade = text(record.grade).trim();
   const reason = text(record.grade_reason).trim();
   const verified = grade === 'VERIFIED';
+  const verdict = grade === 'UNVERIFIED' ? 'not verified' : grade;
   return {
     value: day,
-    note: !grade ? 'Grade not known' : verified ? grade : `${grade}: ${reason || 'reason not known'}`,
-    tone: generated < saturday.getTime() ? 'bad' : !grade || (!verified && !reason) ? 'unknown' : 'good',
+    note: !grade ? 'Grade not known' : verified ? grade : `${verdict}: ${weeklyReason(reason) || 'reason not known'}`,
+    tone: generated < saturday.getTime() ? 'bad' : verified ? 'good' : 'unknown',
   };
 }
 
@@ -594,36 +609,51 @@ export function page(found: Read, components: string, now: Date, nameLimitPct?: 
     keyDay !== undefined && calendarDaysBehind(keyDay, now) > LATEST_DAY_MAX_DAYS
       ? `The latest trading day table is out of date: its newest record is for ${keyDay}, more than ${LATEST_DAY_MAX_DAYS} calendar days ago.`
       : undefined;
-  const latestDayTable = table(
-    [
-      'Trading day',
-      'Symbol',
-      'Side',
-      'Shares',
-      'Decision price',
-      'Fill price',
-      'Filled shares',
-      'Shortfall vs decision price (bps)',
-    ],
-    (orderList ?? []).map((order) => ({
-      cells: [
-        keyDay !== undefined && text(order.trading_day) === keyDay ? keyDay : 'unknown',
-        text(order.symbol),
-        text(order.side),
-        String(num(order.quantity) ?? '–'),
-        num(order.decision_price)?.toFixed(2) ?? '–',
-        num(order.fill_price)?.toFixed(2) ?? '–',
-        String(num(order.filled_quantity) ?? '–'),
-        num(order.shortfall_bps)?.toFixed(0) ?? '–',
-      ],
-      tone: (num(order.filled_quantity) ?? 0) === (num(order.quantity) ?? -1) ? 'good' : 'bad',
-    })),
-    keyDay === undefined || found.orders === undefined
-      ? 'Not known: the latest trading day record is missing or could not be read.'
-      : orderList === undefined
-        ? 'Not known: the latest trading day record has no orders list.'
-        : `No orders were sent for ${keyDay}.`,
-  );
+  const recordDay = calendarDay(text(found.orders?.trading_day)) ?? keyDay;
+  const orderRows = (orderList ?? []).map((order) => ({ order, orderDay: calendarDay(text(order.trading_day)) }));
+  const byDay = Map.groupBy(orderRows, (row) => row.orderDay ?? recordDay);
+  if (!byDay.size) byDay.set(recordDay, []);
+  const sessionDay = calendarDay(day);
+  const orderTables = [...byDay].map(([date, group]) => {
+    const note = date && sessionDay && date < sessionDay ? ` (the session record is for ${sessionDay})` : '';
+    return (
+      `<h3>${html(`Orders sent for ${date ?? 'an unknown day'}${note}`)}</h3>` +
+      table(
+        [
+          'Trading day',
+          'Symbol',
+          'Side',
+          'Shares',
+          'Decision price',
+          'Fill price',
+          'Filled shares',
+          'Shortfall vs decision price (bps)',
+        ],
+        group.map(({ order, orderDay }) => ({
+          cells: [
+            orderDay ?? 'not known',
+            text(order.symbol),
+            text(order.side),
+            String(num(order.quantity) ?? '–'),
+            num(order.decision_price)?.toFixed(2) ?? '–',
+            num(order.fill_price)?.toFixed(2) ?? '–',
+            String(num(order.filled_quantity) ?? '–'),
+            num(order.shortfall_bps)?.toFixed(0) ?? '–',
+          ],
+          tone: !orderDay
+            ? 'unknown'
+            : (num(order.filled_quantity) ?? 0) === (num(order.quantity) ?? -1)
+              ? 'good'
+              : 'bad',
+        })),
+        keyDay === undefined || found.orders === undefined
+          ? 'Not known: the latest trading day record is missing or could not be read.'
+          : orderList === undefined
+            ? 'Not known: the latest trading day record has no orders list.'
+            : `No orders were sent for ${date}.`,
+      )
+    );
+  });
   const reconDay = found.reconciliationDay;
   const reconSkipped = found.reconciliationSkipped ?? 0;
   const reconRecord = found.reconciliations.at(-1);
@@ -688,8 +718,7 @@ export function page(found: Read, components: string, now: Date, nameLimitPct?: 
     heading('The latest trading day'),
     staleOrders ? `<p class="problem">${html(staleOrders)}</p>` : '',
     skippedNote(skipped),
-    `<h3>${html(`Orders sent for ${keyDay ?? 'an unknown day'}`)}</h3>`,
-    latestDayTable,
+    ...orderTables,
     statementTable(found, now),
     staleRecon ? `<p class="problem">${html(staleRecon)}</p>` : '',
     skippedNote(reconSkipped),

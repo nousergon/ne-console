@@ -128,19 +128,29 @@ export function page(found: Read, now: Date): string {
   const memory: Row = {
     name: 'Server memory',
     capacity: total === undefined ? 'not known' : gib(total),
-    used:
-      total !== undefined && free !== undefined ? gib(total - free) : heldKnown ? `${mib(heldSum)} by services` : '–',
+    // What the services hold is the figure people act on; the server's own use is the note beside it.
+    used: heldKnown ? `${mib(heldSum)} by services` : '–',
     left: free === undefined ? '–' : gib(free),
     at: scanned,
     ...(total !== undefined && free !== undefined && total > 0 ? { pct: (100 * (total - free)) / total } : {}),
-    ...(total === undefined && units.known ? { note: 'the scan does not give the total yet' } : {}),
+    note:
+      total !== undefined && free !== undefined
+        ? `the server as a whole uses ${gib(total - free)}`
+        : units.known
+          ? 'the scan does not give the total yet'
+          : undefined,
   };
   const vcpus = num(host.vcpus);
   const load = num(host.load_1m);
   const cpu: Row = {
     name: 'Server CPU',
     capacity: vcpus === undefined ? 'not known' : `${vcpus} vCPUs`,
-    used: load === undefined ? '–' : `load ${load.toFixed(2)}`,
+    used:
+      load === undefined
+        ? '–'
+        : vcpus
+          ? `${share((100 * load) / vcpus)} (load ${load.toFixed(2)})`
+          : `load ${load.toFixed(2)}`,
     left: vcpus === undefined || load === undefined ? '–' : `${Math.max(0, vcpus - load).toFixed(2)} vCPUs`,
     at: scanned,
     ...(vcpus && load !== undefined ? { pct: (100 * load) / vcpus } : {}),
@@ -175,7 +185,12 @@ export function page(found: Read, now: Date): string {
   const near = rows
     .filter((row) => ['at', 'near'].includes(sign(row)))
     .map((row) => `${row.name} (${sign(row) === 'at' ? 'at' : 'near'} the limit)`);
-  const said = near.length ? `At or near a limit: ${near.join(', ')}` : 'Every resource that can be read has room';
+  // The verdict names what can't be read too, even when a resource at its limit colours it red.
+  const unread = rows.filter((row) => sign(row) === 'not known').map((row) => row.name);
+  const said = [
+    near.length ? `At or near a limit: ${near.join(', ')}` : 'Every resource that can be read has room',
+    ...(unread.length ? [`not known: ${unread.join(', ')}`] : []),
+  ].join('; ');
   const numbers: Tile[] = [
     {
       label: 'Memory held by services',
