@@ -4,7 +4,7 @@
  * missing, unreadable or late reads Unknown or Not responding, never Idle. Nothing here touches the database.
  */
 import { html } from './page.ts';
-import { clock, time } from './record.ts';
+import { clock, instant, time } from './record.ts';
 import type { S3 } from './s3.ts';
 
 export type State = 'Working' | 'Stuck' | 'Idle' | 'Not responding' | 'Unknown';
@@ -64,7 +64,7 @@ type Row = {
   stage_minutes?: unknown;
 };
 
-/** Shipru: its 5-minute report. Late, or a worker sentence other than "ok", reads Not responding. */
+/** Shipru: its 5-minute report. A worker warning can coexist with active or recently finished work. */
 export function shipru(found: NonNullable<Read['shipru']>, now: Date): Line[] {
   const report = found.report;
   if (report === undefined || typeof report !== 'object' || report === null)
@@ -75,15 +75,14 @@ export function shipru(found: NonNullable<Read['shipru']>, now: Date): Line[] {
   const rows = (Array.isArray(report.rows) ? report.rows : []).filter(
     (row): row is Row => typeof row === 'object' && row !== null,
   );
-  const worker = rows.find((row) => row.table === 'feed')?.worker;
-  if (worker !== 'ok')
-    return [
-      { runner: 'Shipru', state: 'Not responding', note: text(worker) ?? 'Its report does not say whether it runs.' },
-    ];
+  const worker = text(rows.find((row) => row.table === 'feed')?.worker);
+  if (worker === undefined)
+    return [{ runner: 'Shipru', state: 'Not responding', note: 'Its report does not say whether it runs.' }];
+  const warning = worker === 'ok' ? undefined : worker;
   const issues = rows.filter((row) => row.table === 'issue');
   const working = issues
-    .filter((row) => row.ended === null)
-    .map((row) => {
+    .filter((row) => row.ended === null || (warning && row.ended === undefined))
+    .map((row, index) => {
       // Stuck, not working: its tries keep ending on the same trouble, or it has not left its step within the lease.
       const tries = typeof row.tries === 'number' ? row.tries : 0;
       const stepMinutes = typeof row.stage_minutes === 'number' ? row.stage_minutes : undefined;
@@ -92,6 +91,7 @@ export function shipru(found: NonNullable<Read['shipru']>, now: Date): Line[] {
       const note = [
         failing ? `${tries} tries in a row ended by ${text(row.trouble)}` : '',
         still ? `in ${text(row.stage) ?? 'its step'} for ${stepMinutes} min` : '',
+        index === 0 ? warning : undefined,
       ]
         .filter(Boolean)
         .join('; ');
@@ -107,15 +107,20 @@ export function shipru(found: NonNullable<Read['shipru']>, now: Date): Line[] {
     });
   if (working.length) return working;
   const last = issues
-    .filter((row) => time(row.ended))
+    .filter((row) => {
+      if (!warning) return time(row.ended);
+      const ended = instant(row.ended);
+      return ended !== undefined && ended <= now.getTime() && now.getTime() - ended <= 60 * 60_000;
+    })
     .sort((a, b) => (time(b.ended)?.getTime() ?? 0) - (time(a.ended)?.getTime() ?? 0))[0];
+  if (warning && !last) return [{ runner: 'Shipru', state: 'Not responding', note: warning }];
   return [
     {
       runner: 'Shipru',
       state: 'Idle',
       item: text(last?.item),
       since: time(last?.ended),
-      note: last ? 'Last finished item shown.' : 'Nothing finished in its report.',
+      note: [last ? 'Last finished item shown.' : 'Nothing finished in its report.', warning].filter(Boolean).join(' '),
     } satisfies Line,
   ];
 }

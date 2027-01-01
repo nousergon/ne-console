@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 import { serve } from '../src/main.ts';
-import { lines } from '../src/now.ts';
+import { lines, shipru } from '../src/now.ts';
 import type { S3 } from '../src/s3.ts';
 
 const now = new Date('2026-12-24T18:00:00Z');
@@ -58,8 +58,7 @@ test('an own page refresh answers from the records, and an inherited name is no 
   assert.match(await answer.text(), /Unknown/);
 });
 
-test('a Shipru issue whose tries keep failing, or that has not left its step within the lease, is stuck, not working', async () => {
-  const { shipru } = await import('../src/now.ts');
+test('a Shipru issue whose tries keep failing, or that has not left its step within the lease, is stuck, not working', () => {
   const report = (row: Record<string, unknown>) => ({
     report: {
       ran_at: ago(60_000),
@@ -74,4 +73,53 @@ test('a Shipru issue whose tries keep failing, or that has not left its step wit
   assert.equal(failing?.state, 'Stuck');
   assert.match(failing?.note ?? '', /16 tries in a row ended by credential/);
   assert.equal(shipru(report({ trouble: null, tries: 0, stage_minutes: 267 }), now)[0]?.state, 'Stuck');
+});
+
+const warning = 'Agent "x" failed in 3 sessions';
+const reported = (
+  issues: Record<string, unknown>[],
+  ran_at = ago(60_000),
+  feed: { worker?: unknown } = { worker: warning },
+) =>
+  shipru(
+    { report: { ran_at, rows: [{ table: 'feed', ...feed }, ...issues.map((row) => ({ table: 'issue', ...row }))] } },
+    now,
+  );
+
+test('a model failure does not hide a working issue', () => {
+  const [line] = reported([{ ended: null }]);
+  assert.equal(line?.state, 'Working');
+  assert.equal(line?.note, warning);
+});
+
+test('a worker warning follows the stuck reason only on the first issue', () => {
+  const [first, second] = reported([{ stage: 'reviewing', stage_minutes: 267 }, { ended: null }]);
+  assert.equal(first?.state, 'Stuck');
+  assert.equal(first?.note, `in reviewing for 267 min; ${warning}`);
+  assert.equal(second?.state, 'Working');
+  assert.equal(second?.note, undefined);
+});
+
+test('an issue finished exactly an hour ago still shows Idle with the warning', () => {
+  const [line] = reported([{ ended: ago(3_600_000) }]);
+  assert.equal(line?.state, 'Idle');
+  assert.equal(line?.note, `Last finished item shown. ${warning}`);
+});
+
+test('old, broken or future end times cannot clear Not responding', () => {
+  for (const ended of [ago(2 * 3_600_000), 'broken', ago(-60_000)]) {
+    assert.deepEqual(reported([{ ended }]), [{ runner: 'Shipru', state: 'Not responding', note: warning }]);
+  }
+});
+
+test('an open issue cannot revive a late report', () => {
+  assert.equal(reported([{ ended: null }], ago(16 * 60_000))[0]?.state, 'Not responding');
+});
+
+test('an open issue cannot replace a missing or non-text worker', () => {
+  for (const feed of [{}, { worker: 1 }]) {
+    assert.deepEqual(reported([{ ended: null }], ago(60_000), feed), [
+      { runner: 'Shipru', state: 'Not responding', note: 'Its report does not say whether it runs.' },
+    ]);
+  }
 });
