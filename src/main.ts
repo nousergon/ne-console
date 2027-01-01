@@ -13,6 +13,7 @@ import { AGENTS, page as agentPage, read as agentRead } from './gen.ts';
 import { page as home, merges } from './home.ts';
 import { page as media, read as readings } from './media.ts';
 import { MENU } from './menu.ts';
+import { page as models } from './models.ts';
 import {
   choices,
   read as episodes,
@@ -216,6 +217,11 @@ export const OWN: Record<
     const found = await recent(records, 'back-office', at, () => waitingReviews(records.trading));
     log('back-office', { read: !('problem' in found) });
     return backOffice(found, at);
+  },
+  models: async (records, at, log) => {
+    const found = await recent(records, 'router', at, () => routes(records.s3));
+    log('models', { rows: found.rows.length });
+    return models(found, at);
   },
   costs: async (records, at, log) => {
     const found = await recent(records, 'costs', at, () => ledger(records.s3));
