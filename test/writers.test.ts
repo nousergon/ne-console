@@ -42,6 +42,14 @@ test('a missing refusal, broken date or non-text writer is reported and never ad
   assert.doesNotMatch(writers(rows.slice(1), now), /No first review/);
 });
 
+test('repeated keys do not inflate the omission count or hide a complete review', () => {
+  const incomplete = { ...review, key: 'one', refused: undefined };
+  const missing = { ...incomplete, key: 'two' };
+  const html = writers([incomplete, { ...review, key: 'one' }, missing, { ...missing }], now);
+  assert.match(html, /Not known: 1 of 2 review rows were left out/);
+  assert.match(html, /too few \(1 of 1\)/);
+});
+
 test('a repeated key counts once and writers stay together by total, then in level order', () => {
   const other = { ...review, writer: 'b', key: 'one' };
   const rows = [

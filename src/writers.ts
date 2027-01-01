@@ -14,28 +14,26 @@ function level(row: Json): string {
 /** Shipru's own first reviews, busiest writer first across all levels. */
 export function writers(rows: Json[], now: Date): string {
   const heading = `<h2>How often each writer's work passes its first review, last ${DAYS} days</h2>`;
-  const all = rows.filter((row) => row.table === 'review');
-  if (!all.length) return `${heading}<p>Not known: the record has no review rows.</p>`;
-
   const end = now.getTime();
   const start = end - DAYS * 86_400_000;
-  const seen = new Set<unknown>();
-  let unread = 0;
-  const reviews = all.filter((row) => {
-    if (row.whose !== 'own' || row.first !== true) return false;
+  const all = new Set<unknown>();
+  const first = new Map<unknown, Json | undefined>();
+  for (const row of rows) {
+    if (row.table !== 'review') continue;
+    const key = row.key == null || row.key === '' ? Symbol() : row.key;
+    all.add(key);
+    if (row.whose !== 'own' || row.first !== true || first.get(key)) continue;
     const at = instant(row.at);
-    if (at !== undefined && (at < start || at > end)) return false;
-    if (at === undefined || !text(row.writer).trim() || typeof row.refused !== 'boolean') {
-      unread++;
-      return false;
-    }
-    if (row.key != null && row.key !== '') {
-      if (seen.has(row.key)) return false;
-      seen.add(row.key);
-    }
-    return true;
-  });
-  const note = unread ? `<p class="note">Not known: ${unread} of ${all.length} review rows were left out.</p>` : '';
+    if (at !== undefined && (at < start || at > end)) continue;
+    // An incomplete copy counts as unread only until a complete one turns up.
+    const readable = at !== undefined && text(row.writer).trim() && typeof row.refused === 'boolean';
+    first.set(key, readable ? row : undefined);
+  }
+  if (!all.size) return `${heading}<p>Not known: the record has no review rows.</p>`;
+
+  const reviews = [...first.values()].filter((row) => row !== undefined);
+  const unread = first.size - reviews.length;
+  const note = unread ? `<p class="note">Not known: ${unread} of ${all.size} review rows were left out.</p>` : '';
   if (!reviews.length && unread) return heading + note;
 
   const body = [...Map.groupBy(reviews, (row) => text(row.writer))]
