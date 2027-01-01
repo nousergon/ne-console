@@ -8,6 +8,7 @@ import { bucket, type S3 } from './s3.ts';
 
 export const SETTING = 'schedule/model.json';
 export const MODEL_PATH = '/own/morning-signal/model';
+const FEED = 'CONSOLE_PODCAST_FEED';
 const DEFAULT = 'GPT Sol, subscription';
 const UNKNOWN = 'not known';
 const INTRO =
@@ -26,7 +27,7 @@ export function config(env: NodeJS.ProcessEnv) {
   return {
     ...(authorize && { authorize }),
     store: name && region ? bucket(name, region) : undefined,
-    feed: configured('CONSOLE_PODCAST_FEED'),
+    feed: configured(FEED),
     models: configured('CONSOLE_MODEL_LIST'),
     missing,
   };
@@ -197,6 +198,34 @@ function current({ pick, models }: Awaited<ReturnType<typeof read>>, names: Map<
   return { label: `${name ?? model} — picked by ${by}, ${date.format(at)} ${when(at)}`, selected: model };
 }
 
+function history({ feed, decisions, missing }: Awaited<ReturnType<typeof read>>) {
+  if (!feed) {
+    return problems([
+      missing.includes(FEED)
+        ? `The last 14 days are not known: ${FEED} is not set.`
+        : 'not known: the feed could not be read',
+    ]);
+  }
+  const rows = decisions.map(({ date, decision }) => {
+    const at = instant(decision.ts);
+    const used = text(decision.used_model).trim();
+    const lengths = feed.get(date);
+    const episode = lengths ? `out, ${lengths.join(', ')}` : 'no episode';
+    const tone: Tone = lengths ? 'plain' : 'bad';
+    return {
+      tone,
+      cells: [
+        episode,
+        date,
+        at === undefined ? UNKNOWN : when(at),
+        used || UNKNOWN,
+        lengths ? '' : 'reason in the run log',
+      ],
+    };
+  });
+  return table(['Episode', 'Day', 'Time', 'Model', 'Note'], rows, UNKNOWN);
+}
+
 export function page(found: Awaited<ReturnType<typeof read>>, now: Date, action?: string): string {
   const names = choices(found.models, now);
   const { label: model, selected } = current(found, names);
@@ -208,24 +237,6 @@ export function page(found: Awaited<ReturnType<typeof read>>, now: Date, action?
         ${available.map(([id, name]) => `<option value="${html(id)}"${id === selected ? ' selected' : ''}>${html(name)}</option>`).join('')}
       </select><button>Use from the next run</button></form>`
       : '';
-  const rows = found.decisions.map(({ date, decision }) => {
-    const at = instant(decision.ts);
-    const used = text(decision.used_model).trim();
-    const lengths = found.feed?.get(date);
-    const missing = found.feed !== undefined && !lengths;
-    const episode = lengths ? `out, ${lengths.join(', ')}` : missing ? 'no episode' : UNKNOWN;
-    const tone: Tone = missing ? 'bad' : !lengths ? 'unknown' : 'plain';
-    return {
-      tone,
-      cells: [
-        episode,
-        date,
-        at === undefined ? UNKNOWN : when(at),
-        used || UNKNOWN,
-        missing ? 'reason in the run log' : '',
-      ],
-    };
-  });
   return [
     verdict(INTRO, !available?.length || !found.feed || model.startsWith(UNKNOWN) ? 'unknown' : 'plain'),
     problems(found.missing.map((key) => `${key} is missing.`)),
@@ -241,7 +252,6 @@ export function page(found: Awaited<ReturnType<typeof read>>, now: Date, action?
               : 'not known: the model list is unreadable or out of date',
           ])),
     heading('Last 14 days'),
-    found.feed ? '' : problems(['not known: the feed could not be read']),
-    table(['Episode', 'Day', 'Time', 'Model', 'Note'], rows, UNKNOWN),
+    history(found),
   ].join('');
 }

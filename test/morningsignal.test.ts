@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { OWN } from '../src/main.ts';
-import { MODEL_PATH, page, read, SETTING } from '../src/morningsignal.ts';
+import { config, MODEL_PATH, page, read, SETTING } from '../src/morningsignal.ts';
 import type { S3 } from '../src/s3.ts';
 import { text } from '../src/text.ts';
 
@@ -22,6 +22,8 @@ const rss = `<?xml version="1.0"?><rss version="2.0" xmlns:itunes="urn:itunes"><
   ${item('Fri, 01 Jan 2027 01:00:00 GMT', '9:10')}
 </channel></rss>`;
 
+const feedUrl = (xml: string) => `data:application/rss+xml,${encodeURIComponent(xml)}`;
+
 async function load(setting: unknown = pick, feed = rss, record: unknown = router, at = now) {
   const store: S3 = {
     list: async () => [],
@@ -34,11 +36,7 @@ async function load(setting: unknown = pick, feed = rss, record: unknown = route
     },
   };
   const records: S3 = { list: async () => [], get: async () => JSON.stringify(record) };
-  return read(
-    records,
-    { store, models: 'fixture', feed: `data:application/rss+xml,${encodeURIComponent(feed)}`, missing: [] },
-    at,
-  );
+  return read(records, { store, models: 'fixture', feed: feedUrl(feed), missing: [] }, at);
 }
 
 test('models sharing a name stay distinct in router order and the pick uses Pacific time', async () => {
@@ -86,9 +84,7 @@ test('an unreadable or truncated feed never reports a missed episode', async () 
     rss.replace('Wed, 30 Dec 2026 13:00:00 GMT', '1'),
   ]) {
     const out = text(page(await load(pick, feed), now));
-    assert.match(out, /not known: the feed could not be read/);
-    assert.match(out, /writer/);
-    assert.doesNotMatch(out, /no episode/);
+    assert.equal(out.split('## Last 14 days\n')[1], 'not known: the feed could not be read\n');
   }
 });
 
@@ -96,6 +92,7 @@ test('missing configuration names each absent setting', async () => {
   const build = OWN['morning-signal'];
   assert.ok(build);
   const out = text(await build({ sources: {} }, now, () => {}, new URLSearchParams()));
+  assert.equal(out.split('## Last 14 days\n')[1], 'The last 14 days are not known: CONSOLE_PODCAST_FEED is not set.\n');
   for (const name of ['CONSOLE_PODCAST_BUCKET', 'CONSOLE_PODCAST_REGION', 'CONSOLE_PODCAST_FEED', 'CONSOLE_MODEL_LIST'])
     assert.ok(out.includes(name));
 });
@@ -103,7 +100,7 @@ test('missing configuration names each absent setting', async () => {
 test('a cached read just before Pacific midnight cannot hide the new day', async () => {
   const build = OWN['morning-signal'];
   assert.ok(build);
-  const records = { sources: {} };
+  const records = { sources: {}, podcast: config({ CONSOLE_PODCAST_FEED: feedUrl(rss) }) };
   const show = async (at: string) => text(await build(records, new Date(at), () => {}, new URLSearchParams()));
   assert.match(await show('2027-01-02T07:59:59Z'), /2027-01-01/);
   assert.match(await show('2027-01-02T08:00:00Z'), /2027-01-02/);
