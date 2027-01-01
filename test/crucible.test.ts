@@ -34,11 +34,11 @@ const render = async (files: Record<string, string>, failed: string[] = []) => {
   return page(await read(s3, s3), '', now);
 };
 
-test('the latest trading day never shows an older key or guesses the heading date from inside the record', async () => {
+test('the latest trading day shows only the newest orders and distinguishes their day from the session', async () => {
   const record = (symbol: string, day: string) =>
     JSON.stringify({
       trading_day: day,
-      calendar_date: '2026-12-24',
+      calendar_date: '2026-12-31',
       summary: { n_orders: 1, n_filled: 1 },
       orders: [
         {
@@ -53,32 +53,66 @@ test('the latest trading day never shows an older key or guesses the heading dat
         },
       ],
     });
-  const html = await render({
-    [key('2026-12-22')]: record('OLDER', '2026-12-22'),
-    [key('2026-12-23')]: record('NEWEST', '2026-12-23'),
+  const s3 = store({
+    [key('2026-12-29')]: record('OLDER', '2026-12-29'),
+    [key('2026-12-30')]: record('NEWEST', '2026-12-30'),
   });
+  const html = page(await read(s3, s3), '', new Date('2027-01-01T12:00:00Z'));
   assert.match(html, /<h2>The latest trading day<\/h2>/);
-  assert.match(html, /<h3>Orders sent for 2026-12-23<\/h3>/);
+  assert.match(html, /Trading day 2026-12-31: 1 of 1 orders filled/);
+  assert.ok(html.includes('<h3>Orders sent for 2026-12-30 (the session record is for 2026-12-31)</h3>'));
   assert.match(
     html,
-    /<td[^>]*>2026-12-23<\/td><td>NEWEST<\/td><td>buy<\/td><td>10<\/td><td>100\.00<\/td><td>100\.50<\/td>/,
+    /<td[^>]*>2026-12-30<\/td><td>NEWEST<\/td><td>buy<\/td><td>10<\/td><td>100\.00<\/td><td>100\.50<\/td>/,
   );
   assert.doesNotMatch(html, /OLDER/);
-  assert.match(plain(html), /## The latest trading day[\s\S]*Orders sent for 2026-12-23/);
+  assert.match(plain(html), /## The latest trading day[\s\S]*Orders sent for 2026-12-30/);
 });
 
-test('an order row whose trading_day is missing or differs from the key date shows its date as unknown', async () => {
+test('an impossible session date is never quoted in the orders heading', async () => {
+  const s3 = store({
+    [key('2026-02-27')]: JSON.stringify({
+      calendar_date: '2026-02-30',
+      orders: [{ trading_day: '2026-02-27', symbol: 'FIRST' }],
+    }),
+  });
+  const html = page(await read(s3, s3), '', new Date('2026-03-03T12:00:00Z'));
+  assert.match(html, /<h3>Orders sent for 2026-02-27<\/h3>/);
+});
+
+test('a missing or impossible order day stays amber even for a complete fill', async () => {
   const html = await render({
     [key('2026-12-23')]: JSON.stringify({
+      trading_day: '2026-12-22',
       orders: [
-        { symbol: 'MISSING', side: 'buy', quantity: 1 },
-        { trading_day: '2026-12-22', symbol: 'DIFFERS', side: 'sell', quantity: 2 },
+        { symbol: 'MISSING', quantity: 1, filled_quantity: 1 },
+        { trading_day: '2026-02-30', symbol: 'INVALID', quantity: 2 },
       ],
     }),
   });
-  assert.match(html, /<td[^>]*>unknown<\/td><td>MISSING<\/td>/);
-  assert.match(html, /<td[^>]*>unknown<\/td><td>DIFFERS<\/td>/);
-  assert.match(html, /<h3>Orders sent for 2026-12-23<\/h3>/);
+  assert.match(html, /<h3>Orders sent for 2026-12-22<\/h3>/);
+  assert.match(html, /<td style="background:#fde9c8">not known<\/td><td>MISSING<\/td>/);
+  assert.match(plain(html), /\| not known \[AMBER, not known\] \| INVALID \|/);
+});
+
+test('orders from different trading days appear under their own headings', async () => {
+  const html = await render({
+    [key('2026-12-23')]: JSON.stringify({
+      calendar_date: '2026-12-23',
+      orders: [
+        { trading_day: '2026-12-22', symbol: 'FIRST' },
+        { trading_day: '2026-12-23', symbol: 'SECOND' },
+      ],
+    }),
+  });
+  assert.match(
+    html,
+    /<h3>Orders sent for 2026-12-22 .*?<\/h3><table>.*?<tbody><tr><td[^>]*>2026-12-22<\/td><td>FIRST<\/td>/,
+  );
+  assert.match(
+    html,
+    /<h3>Orders sent for 2026-12-23<\/h3><table>.*?<tbody><tr><td[^>]*>2026-12-23<\/td><td>SECOND<\/td>/,
+  );
 });
 
 test('a missing or unreadable latest trading day record says the table is not known, never that nothing happened', async () => {
