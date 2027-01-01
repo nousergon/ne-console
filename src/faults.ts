@@ -4,7 +4,7 @@
  */
 import { type Tone, table } from './blocks.ts';
 import { html } from './page.ts';
-import { instant, type Json, list, num, sameRun, stale, standing, text, waitsForProof } from './record.ts';
+import { instant, type Json, list, num, sameRun, stale, text, waitsForProof } from './record.ts';
 import { LEDGER_STEPS } from './work.ts';
 
 export const ROWS = 'ops/checks/alerts-catalog-load/rows.json';
@@ -108,27 +108,28 @@ const issue = (value: unknown): string | undefined =>
     .exec(text(value).trim())?.[1]
     ?.toLowerCase();
 
-function withoutRepair(rows: Json[], at: number, ledger?: Json[]): number | undefined {
+function withoutRepair(rows: Json[], at: number, ledger?: Json[]) {
   if (!ledger) return undefined;
-  const started = new Map<string, boolean | undefined>();
+  const states = new Map<string, string | undefined>();
   for (const row of ledger) {
     if (row.table !== 'item') continue;
     const key = issue(row.url);
     if (!key) continue;
     const usable = Object.hasOwn(LEDGER_STEPS, text(row.state));
-    const active = standing(row).state === 'in progress' || waitsForProof(row);
+    const state = waitsForProof(row) ? 'proof' : text(row.state);
     // Conflicting entries cannot vouch for a repair.
-    started.set(key, usable && (!started.has(key) || started.get(key) === active) ? active : undefined);
+    states.set(key, usable && (!states.has(key) || states.get(key) === state) ? state : undefined);
   }
-  let count = 0;
+  const counts = { without: 0, under: 0, outside: 0 };
   for (const row of rows) {
     if (row.treatment === 'waiting' && (instant(row.wait_until) ?? -Infinity) > at) continue;
     const key = issue(row.work_link);
-    const active = key ? started.get(key) : false;
-    if (active === undefined) return undefined;
-    if (!active) count++;
+    const state = key && states.get(key);
+    if (key && state === undefined) counts.outside++;
+    else if (state === 'in progress' || state === 'proof') counts.under++;
+    else counts.without++;
   }
-  return count;
+  return counts;
 }
 
 export function block(found: Faults, now: Date, ledger?: Json[]): { html: string; tone: Tone; said: string } {
@@ -136,9 +137,15 @@ export function block(found: Faults, now: Date, ledger?: Json[]): { html: string
   const rows = list(found.rows.rows);
   const generated = text(found.rows.generated_utc);
   const at = wrong ? undefined : instant(generated);
-  const count = at === undefined ? undefined : withoutRepair(rows, at, ledger);
-  const repairs = `<p>Open faults without a started repair: ${count ?? 'unknown'}${at === undefined ? '' : ` (as of ${html(generated)})`}.</p>`;
-  const summary = repairs + messages(found.messages, now);
+  const counts = at === undefined ? undefined : withoutRepair(rows, at, ledger);
+  let repairs = 'unknown';
+  if (counts) {
+    repairs = `${counts.without} without a started repair`;
+    if (counts.under) repairs += `, ${counts.under} under repair`;
+    if (counts.outside) repairs += `, ${counts.outside} with a repair issue that the plan doesn't hold`;
+  }
+  const line = `<p>Open faults: ${repairs}${at === undefined ? '' : ` (as of ${html(generated)})`}.</p>`;
+  const summary = line + messages(found.messages, now);
   if (wrong)
     return {
       html: `${summary}<p>${html(wrong)} Open faults are not known.</p>`,

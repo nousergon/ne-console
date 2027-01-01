@@ -226,7 +226,7 @@ export function issueLedger(found: Read | undefined, now: Date) {
     (ledger.value.status === 'ok'
       ? undefined
       : `The issue ledger says ${text(ledger.value.status)}: ${text(ledger.value.summary)}`);
-  return { plan, ledgerProblem };
+  return { plan, ledger, ledgerProblem };
 }
 
 export function page(found: Read, now: Date): string {

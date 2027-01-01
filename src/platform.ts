@@ -145,9 +145,11 @@ export function page(found: Read, components: string, now: Date, changes = ''): 
   const delivered = delivery === 'ok';
   // Every signal is judged on its own, and every box check counts: one that is not ok is never hidden by another
   // that can't be told.
-  const { plan, ledgerProblem } = issueLedger(found.issues, now);
+  const { plan, ledger } = issueLedger(found.issues, now);
   const items =
-    !ledgerProblem && !plan.problem && sameRun(plan.value.generated_utc, found.issues?.ledger.ran_at)
+    (ledger.value.status === 'ok' || ledger.value.status === 'attention') &&
+    [plan.value.generated_utc, ledger.value.ran_at].every((at) => (instant(at) ?? Infinity) <= now.getTime()) &&
+    sameRun(plan.value.generated_utc, ledger.value.ran_at)
       ? list(plan.value.rows)
       : undefined;
   const faults = faultBlock(found.faults, now, items);

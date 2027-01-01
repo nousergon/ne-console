@@ -420,7 +420,20 @@ test('an issue link alone does not mean a repair started, even beyond the five o
       { url: issue(5), state: 'waiting', waits_for: 'proof: next run' },
     ],
   );
-  assert.ok(page.includes(`Open faults without a started repair: 5 (as of ${snapshot})`));
+  assert.ok(page.includes(`Open faults: 5 without a started repair, 2 under repair (as of ${snapshot})`));
+});
+
+test('a ledger finding and an issue outside the plan do not hide known repairs', async () => {
+  const page = await repairs(
+    [{}, { work_link: issue(1) }, { work_link: issue(2) }],
+    [{ url: issue(1), state: 'in progress' }],
+    { [LEDGER]: { ran_at: snapshot, status: 'attention' } },
+  );
+  assert.ok(
+    page.includes(
+      `Open faults: 1 without a started repair, 1 under repair, 1 with a repair issue that the plan doesn't hold (as of ${snapshot})`,
+    ),
+  );
 });
 
 test('expired or invalid waits and repeated faults on a dropped issue still count', async () => {
@@ -433,12 +446,12 @@ test('expired or invalid waits and repeated faults on a dropped issue still coun
     ],
     [{ url: issue(1), state: 'dropped' }],
   );
-  assert.match(page, /Open faults without a started repair: 4/);
+  assert.match(page, /Open faults: 4 without a started repair/);
 });
 
 test('waiting for approval does not count as waiting for proof', async () => {
   const page = await repairs([{ work_link: issue(1) }], [{ url: issue(1), state: 'waiting', waits_for: 'approval' }]);
-  assert.match(page, /Open faults without a started repair: 1/);
+  assert.match(page, /Open faults: 1 without a started repair/);
 });
 
 test('an open blocker cannot undo a repair already waiting for proof', async () => {
@@ -446,12 +459,12 @@ test('an open blocker cannot undo a repair already waiting for proof', async () 
     [{ work_link: issue(1) }],
     [{ url: issue(1), state: 'waiting', waits_for: 'proof', blocked_by: [{ open: true }] }],
   );
-  assert.match(page, /Open faults without a started repair: 0/);
+  assert.match(page, /Open faults: 0 without a started repair, 1 under repair/);
 });
 
 test('missing evidence never reads as zero or hides a validated fault table', async () => {
-  assert.match(await repairs([], []), /Open faults without a started repair: 0/);
-  const unknown = /Open faults without a started repair: unknown/;
+  assert.match(await repairs([], []), /Open faults: 0 without a started repair \(as of/);
+  const unknown = /Open faults: unknown/;
   assert.match(
     await repairs([], [], {
       [ROWS]: { generated_utc: OLD, rows: [] },
@@ -461,7 +474,14 @@ test('missing evidence never reads as zero or hides a validated fault table', as
   );
   for (const changes of [
     { [LEDGER]: undefined },
-    { [LEDGER]: { ran_at: snapshot, status: 'attention' } },
+    { [LEDGER]: { ran_at: snapshot } },
+    { [LEDGER]: { ran_at: snapshot.slice(0, -1), status: 'attention' } },
+    {
+      [LEDGER]: { ran_at: '2026-12-28T13:00:00Z', status: 'attention' },
+      [PLAN]: { generated_utc: '2026-12-28T13:00:00Z', rows: [] },
+    },
+    { [LEDGER]: { ran_at: snapshot, status: 'error' } },
+    { [LEDGER]: { ran_at: snapshot, status: 'attention', valid_until: OLD } },
     { [LEDGER]: { ran_at: OLD, status: 'ok' } },
     { [LEDGER]: { ran_at: '2026-12-28T11:00:00Z', status: 'ok' } },
     { [PLAN]: { generated_utc: OLD, rows: [] } },
@@ -473,7 +493,7 @@ test('missing evidence never reads as zero or hides a validated fault table', as
   }
 });
 
-test('a missing issue or unusable item state leaves the repair count unknown', async () => {
+test('missing, unusable or conflicting items count outside the plan', async () => {
   for (const items of [
     [{ url: issue(1).replace('example', 'other'), state: 'in progress' }],
     [{ url: issue(1).replace('project', 'other'), state: 'in progress' }],
@@ -482,9 +502,17 @@ test('a missing issue or unusable item state leaves the repair count unknown', a
     [
       { url: issue(1), state: 'in progress' },
       { url: issue(1), state: 'done' },
+      { url: issue(1), state: 'in progress' },
+    ],
+    [
+      { url: issue(1), state: 'in progress' },
+      { url: issue(1), state: 'waiting', waits_for: 'proof' },
     ],
   ]) {
-    assert.match(await repairs([{ work_link: issue(1) }], items), /Open faults without a started repair: unknown/);
+    assert.match(
+      await repairs([{ work_link: issue(1) }], items),
+      /Open faults: 0 without a started repair, 1 with a repair issue that the plan doesn't hold/,
+    );
   }
 });
 
@@ -520,7 +548,7 @@ test('a day with unknown delivery disappears from Platform', async () => {
   const page = await repairs([], [], { [MESSAGES]: { generated_utc: snapshot, rows } });
   assert.match(
     page,
-    /Open faults without a started repair: 0.*?<\/p><p>Telegram messages yesterday that asked nothing of you: 5 of 10 \(2 not known\)\./,
+    /Open faults: 0 without a started repair.*?<\/p><p>Telegram messages yesterday that asked nothing of you: 5 of 10 \(2 not known\)\./,
   );
   assert.deepEqual(
     [...page.matchAll(/<tr><td>2026-12-\d\d<\/td>.*?<\/tr>/g)].map((match) => match[0]),
