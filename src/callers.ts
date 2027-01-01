@@ -4,38 +4,45 @@ import { checkedSummary, isCount } from './price.ts';
 import { type Json, text } from './record.ts';
 
 export function modelKey(row: Json) {
-  const name = text(row.model);
+  const name = text(row.model).trim() || 'unknown';
   return name.replace(/^(?:openai\/(?:responses\/)?|anthropic\/)/, '') || name;
 }
 
 /** Calls a tracer recorded without a model name sum under "unknown"; the row says so, never reads as a model. */
 export const modelName = (key: string): string => (key === 'unknown' ? 'no model name recorded' : key);
 
-export function usage(rows: Json[]) {
-  let input = 0;
-  let cached = 0;
-  let output = 0;
-  let measured = 0;
-  for (const row of rows) {
-    const { input_tokens: total, cached_tokens: read, output_tokens: out } = row;
-    if (!isCount(total) || !isCount(read) || !isCount(out) || read > total) continue;
-    input += total - read;
-    cached += read;
-    output += out;
-    measured++;
-  }
+function added(counts: unknown[]) {
+  const known = counts.filter(isCount);
   return {
-    input,
-    cached,
-    output,
-    tokens: input + output,
-    measured,
-    missing: measured < rows.length,
+    sum: known.reduce((total, count) => total + count, 0),
+    measured: known.length > 0,
+    missing: known.length < counts.length,
   };
 }
 
-export const millions = (value: number, { measured, missing }: { measured: number; missing: boolean }): string =>
-  measured ? `${(value / 1_000_000).toFixed(1)}M${missing ? '+' : ''}` : '–';
+/** Each count is added up on its own: a row without one still gives its others, unless they contradict each other. */
+export function usage(rows: Json[]) {
+  const counts = rows.map(({ input_tokens: all, cached_tokens: cached, output_tokens: output }): Json => {
+    if (!isCount(all) || !isCount(cached)) return { all, cached, output };
+    return cached > all ? {} : { all, cached, output, fresh: all - cached };
+  });
+  const all = added(counts.map((row) => row.all));
+  const fresh = added(counts.map((row) => row.fresh));
+  const cached = added(counts.map((row) => row.cached));
+  const output = added(counts.map((row) => row.output));
+  return {
+    all,
+    fresh,
+    cached,
+    output,
+    tokens: fresh.sum + output.sum,
+    measured: fresh.measured || output.measured,
+    missing: fresh.missing || output.missing,
+  };
+}
+
+export const millions = ({ sum, measured, missing }: ReturnType<typeof added>): string =>
+  measured ? `${(sum / 1_000_000).toFixed(1)}M${missing ? '+' : ''}` : '–';
 export const failures = (failed: number | undefined, calls: number | undefined): string =>
   failed === undefined || !calls ? '–' : `${failed} (${Math.round((100 * failed) / calls)}%)`;
 export const UNCOUNTED = '<p class="note">+ some calls have no token count</p>';
@@ -53,7 +60,7 @@ export function splitProbes(rows: Json[]) {
   return { work: split.get(false) ?? [], note };
 }
 
-/** `recent`: the rows of the days that `period` names. `problem`: why there are none, when the record can't be used. */
+/** `recent`: the rows of the days that `period` names. `problem`: why some or all are missing. */
 export function callers(recent: Json[], period: string, problem: string | undefined): string {
   const { work, note } = splitProbes(recent);
   let missing = false;
@@ -85,9 +92,9 @@ export function callers(recent: Json[], period: string, problem: string | undefi
             modelName(model),
             String(calls),
             failures(failed, calls),
-            millions(group.input, group),
-            millions(group.cached, group),
-            millions(group.output, group),
+            millions(group.fresh),
+            millions(group.cached),
+            millions(group.output),
             measured && total ? `${Math.round((100 * tokens) / total)}%` : '–',
             price,
           ],
@@ -109,7 +116,7 @@ export function callers(recent: Json[], period: string, problem: string | undefi
         'Spend',
       ],
       rows,
-      problem ? `Not known: ${problem}` : recent.length ? 'No caller rows to show.' : 'No caller usage available.',
+      recent.length ? 'No caller rows to show.' : problem ? `Not known: ${problem}` : 'No caller usage available.',
     ),
     note,
     hidden.length

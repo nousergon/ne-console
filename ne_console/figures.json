@@ -117,12 +117,12 @@
     {
       "page": "models",
       "label": "Spend, last 7 complete days",
-      "unit": "usd",
+      "unit": "text",
       "check": "script",
       "sources": {
         "usage": "ops/checks/llm_usage/table.json"
       },
-      "sql": "select case when count(v)=count(*) then sum(v) end from (select json_extract(j,'$.spend_usd') as v from usage where json_extract(j,'$.model')='ALL' and json_extract(j,'$.source')='ALL' and json_extract(j,'$.category')='ALL' and json_extract(j,'$.state')='complete' group by json_extract(j,'$.day') order by json_extract(j,'$.day') desc limit 7)"
+      "sql": "select coalesce(case when min(coalesce(spend_usd_type in ('integer','real') and spend_usd>=0 and calls_type in ('integer','real') and calls between 0 and 9007199254740991 and calls=cast(calls as integer) and calls_unpriced_type in ('integer','real') and calls_unpriced between 0 and 9007199254740991 and calls_unpriced=cast(calls_unpriced as integer),0)) and sum(calls_unpriced)<sum(calls) then printf('$%.2f',sum(spend_usd))||case when sum(calls_unpriced)>0 then ' + '||cast(sum(calls_unpriced) as integer)||' unpriced' else '' end end,'not known') from (select json_extract(j,'$.day') as day, json_extract(j,'$.spend_usd') as spend_usd, json_type(j,'$.spend_usd') as spend_usd_type, json_extract(j,'$.calls') as calls, json_type(j,'$.calls') as calls_type, json_extract(j,'$.calls_unpriced') as calls_unpriced, json_type(j,'$.calls_unpriced') as calls_unpriced_type from usage where json_extract(j,'$.model')='ALL' and json_extract(j,'$.source')='ALL' and json_extract(j,'$.category')='ALL' and json_extract(j,'$.state')='complete' and json_extract(j,'$.day')=date(json_extract(j,'$.day'),'+0 days') group by day order by day desc limit 7)"
     },
     {
       "page": "models",
@@ -132,7 +132,7 @@
       "sources": {
         "usage": "ops/checks/llm_usage/table.json"
       },
-      "sql": "select case when count(v)=count(*) then sum(v) end from (select json_extract(j,'$.calls') as v from usage where json_extract(j,'$.model')='ALL' and json_extract(j,'$.source')='ALL' and json_extract(j,'$.category')='ALL' and json_extract(j,'$.state')='complete' group by json_extract(j,'$.day') order by json_extract(j,'$.day') desc limit 7)"
+      "sql": "select case when min(coalesce(calls_type in ('integer','real') and calls between 0 and 9007199254740991 and calls=cast(calls as integer),0)) then sum(calls) end from (select json_extract(j,'$.day') as day, json_extract(j,'$.calls') as calls, json_type(j,'$.calls') as calls_type from usage where json_extract(j,'$.model')='ALL' and json_extract(j,'$.source')='ALL' and json_extract(j,'$.category')='ALL' and json_extract(j,'$.state')='complete' and json_extract(j,'$.day')=date(json_extract(j,'$.day'),'+0 days') group by day order by day desc limit 7)"
     },
     {
       "page": "crucible",

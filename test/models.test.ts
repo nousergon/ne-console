@@ -87,7 +87,14 @@ test('the two tables cannot disagree on a model, and the price counts input, cac
 test('a call without a price or a token count cannot give a wrong price for each million', () => {
   const rate = (more: Json) => byModel(show([total(30), detail(30, {}), detail(30, { source: 'trace', ...more })]))[0];
   assert.deepEqual(rate({ spend_usd: null })?.slice(-2), ['$3.00 + 20 unpriced', 'not known']);
-  assert.deepEqual(rate({ output_tokens: null })?.slice(-5), ['4.0M+', '75%', '1.0M+', '$6.00', 'not known']);
+  assert.deepEqual(rate({ output_tokens: null })?.slice(-5), ['8.0M', '75%', '1.0M+', '$6.00', 'not known']);
+  // 8M input, of which 3M from cache: the missing output count hides neither.
+  assert.deepEqual(rate({ cached_tokens: 0, output_tokens: null })?.slice(3, 6), ['8.0M', '38%', '1.0M+']);
+  assert.deepEqual(rate({ cached_tokens: null })?.slice(3, 5), ['8.0M', 'not known']);
+  // Two of the 20 calls have no price, whatever the rest cost.
+  assert.deepEqual(rate({ calls_unpriced: 2 })?.slice(-2), ['$6.00 + 2 unpriced', 'not known']);
+  const free = show([total(30), detail(30, { spend_usd: 0, calls_unpriced: 2 })]);
+  assert.deepEqual(byModel(free)[0]?.slice(-2), ['$0.00 + 2 unpriced', 'not known']);
   // Calls that failed and cost nothing used no tokens, so they don't hide the price.
   const failed = { calls_failed: 20, spend_usd: null, input_tokens: null, output_tokens: null };
   assert.deepEqual(rate(failed)?.slice(-2), ['$3.00', '$0.60']);
@@ -135,20 +142,49 @@ test('fewer than seven complete days are counted in both headings, and a day wit
   );
 });
 
-test('the daily check works out the same spend and calls as the tiles', () => {
-  const rows = [total(23, { calls: 999 }), ...two, total(31, { state: 'partial' })];
+test('calls missing from the rows by model are said, and test calls are not missing', () => {
+  const said = /do not add up to the day.{1,6}s total on 1 of 1 days/g;
+  const probe = detail(30, { app: 'probe', calls: 30 });
+  assert.doesNotMatch(show([total(30), detail(30, {}), probe]), /do not add up/);
+  assert.equal(show([total(30), detail(30, {})]).match(said)?.length, 1);
+  // No rows at all: the problem line and both tables.
+  assert.equal(show([total(30)]).match(said)?.length, 3);
+});
+
+test('calls without a model name are one row that says so', () => {
+  const html = show([total(30), detail(30, { model: undefined }), detail(30, { model: 'unknown' })]);
+  assert.deepEqual(
+    byModel(html).map((row) => row.slice(0, 2)),
+    [['no model name recorded', '40']],
+  );
+  assert.match(text(html), /\| a \| no model name recorded \| 40 /);
+});
+
+test('the daily check works out the same spend and calls as the tiles, whatever the record holds', () => {
+  const good = [total(23, { calls: 999 }), ...two, total(31, { state: 'partial' })];
   const db = new DatabaseSync(':memory:');
   try {
     db.exec('CREATE TABLE usage(j)');
-    for (const row of rows) db.prepare('INSERT INTO usage VALUES (?)').run(JSON.stringify(row));
-    const checked = figures.figures
-      .filter((one) => one.page === 'models' && one.sql)
-      .map((one) => Object.values(db.prepare(one.sql ?? '').get() ?? {})[0]);
-    assert.deepEqual(checked, [42, 350]);
-    assert.deepEqual(
-      tiles(show(rows)).map((tile) => tile.value),
-      ['$42.00', '350'],
-    );
+    for (const [rows, spend, calls] of [
+      [good, '$42.00', '350'],
+      [[...good, total(1, { day: undefined }), total(1, { day: '2027-02-30' })], '$42.00', '350'],
+      [[total(29), total(30, { spend_usd: 0, calls_unpriced: 2 })], '$6.00 + 2 unpriced', '100'],
+      [[total(30, { spend_usd: 0, calls_unpriced: 50 })], 'not known', '50'],
+      [[total(29), total(30, { spend_usd: '6' })], 'not known', '100'],
+      [[total(29), total(30, { calls: '50' })], 'not known', 'not known'],
+      [[total(30, { day: '2026-02-30' })], 'not known', 'not known'],
+    ] as const) {
+      db.exec('DELETE FROM usage');
+      for (const row of rows) db.prepare('INSERT INTO usage VALUES (?)').run(JSON.stringify(row));
+      const checked = figures.figures
+        .filter((one) => one.page === 'models' && one.sql)
+        .map((one) => String(Object.values(db.prepare(one.sql ?? '').get() ?? {})[0] ?? 'not known'));
+      assert.deepEqual(checked, [spend, calls]);
+      assert.deepEqual(
+        tiles(show([...rows])).map((tile) => tile.value),
+        checked,
+      );
+    }
   } finally {
     db.close();
   }

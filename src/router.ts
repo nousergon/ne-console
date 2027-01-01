@@ -6,7 +6,7 @@
 import { heading, type Tile, table, top, usageDay, usageEnd, verdict } from './blocks.ts';
 import { line } from './chart.ts';
 import { dollars, summary } from './price.ts';
-import { DAILY_MAX_MS, type Json, json, list, num, stale, text, verdictOf } from './record.ts';
+import { DAILY_MAX_MS, instant, type Json, json, list, num, stale, text, verdictOf } from './record.ts';
 import type { S3 } from './s3.ts';
 
 export const USAGE = 'ops/checks/llm_usage/table.json';
@@ -14,7 +14,6 @@ export const DAILY = 'ops/checks/llm_usage_daily/latest.json';
 export const MODELS = 'ops/checks/model_check/latest.json';
 /** Calls no program owns are calls nobody can be asked about; past this share the gap needs closing. */
 export const UNATTRIBUTED_LIMIT_PCT = 10;
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 export type Read = { rows: Json[]; written?: string; daily: Json; models: Json; problem?: string };
 
@@ -43,8 +42,7 @@ export function usable(found: Read, now: Date) {
         row.model === 'ALL' &&
         row.source === 'ALL' &&
         row.category === 'ALL' &&
-        DAY.test(text(row.day)) &&
-        !Number.isNaN(Date.parse(text(row.day))),
+        instant(`${text(row.day)}T00:00:00Z`) !== undefined,
     )
     .sort((a, b) => text(a.day).localeCompare(text(b.day)));
   const complete = totals.filter((row) => row.state === 'complete');

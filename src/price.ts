@@ -21,8 +21,11 @@ export function summary(rows: Json[]) {
     calls += count;
     const cost = num(row.spend_usd);
     failed = addCount(failed, row.calls_failed, count);
-    if (cost !== undefined && cost >= 0) spend += cost;
-    else if (row.calls_failed !== count) unpriced += count;
+    const priced = cost !== undefined && cost >= 0;
+    if (priced) spend += cost;
+    // A row can hold a spend and still say that some of its calls have no price.
+    const { calls_unpriced: without = 0 } = row;
+    if (row.calls_failed !== count) unpriced += priced && isCount(without) && without <= count ? without : count;
     if ((num(row.output_tokens) ?? 0) > 0) hasOutput = true;
     // A p95 can't be added up: the group shows the p95 of its busiest row.
     const latency = num(row.latency_ms_p95);

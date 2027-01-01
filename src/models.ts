@@ -4,7 +4,7 @@
  */
 import { heading, type Tile, table, top, usageDay } from './blocks.ts';
 import { callers, failures, millions, modelKey, modelName, splitProbes, UNCOUNTED, usage } from './callers.ts';
-import { checkedSummary, dollars } from './price.ts';
+import { checkedSummary, dollars, isCount } from './price.ts';
 import { clock, type Json, num, text } from './record.ts';
 import { type Read, usable } from './router.ts';
 import { type Meters, weekly } from './usage.ts';
@@ -16,21 +16,24 @@ function byModel(rows: Json[]) {
     .map(([key, group]) => {
       const used = usage(group);
       const { calls, failed, price, plan, spend } = checkedSummary(group);
-      const input = used.input + used.cached;
-      const tokens = input + used.output;
-      // Failed calls that cost nothing may lack a token count; any other call without one would raise the price.
-      const uncounted = usage(group.filter((row) => row.calls_failed !== row.calls || num(row.spend_usd))).missing;
+      // Failed calls that cost nothing may lack token counts; any other call without one would make a ratio wrong.
+      const { all, cached, output } = usage(
+        group.filter((row) => row.calls_failed !== row.calls || num(row.spend_usd) || isCount(row.input_tokens)),
+      );
+      const fromCache =
+        all.missing || cached.missing ? 'not known' : all.sum ? `${Math.round((100 * cached.sum) / all.sum)}%` : '–';
+      const tokens = all.sum + output.sum;
       const perMillion = plan
         ? 'in the plan'
-        : spend === undefined || uncounted
+        : spend === undefined || all.missing || output.missing
           ? 'not known'
           : tokens
             ? dollars((spend * 1_000_000) / tokens)
             : '–';
-      return { key, used, input, calls, failed, price, perMillion };
+      return { key, used, fromCache, calls, failed, price, perMillion };
     })
     .filter((row) => row.calls !== 0)
-    .sort((a, b) => b.input - a.input || (b.calls ?? 0) - (a.calls ?? 0));
+    .sort((a, b) => b.used.all.sum - a.used.all.sum || (b.calls ?? 0) - (a.calls ?? 0));
 }
 
 export function page(found: Read, plans: Meters, now: Date): string {
@@ -47,10 +50,25 @@ export function page(found: Read, plans: Meters, now: Date): string {
       ? undefined
       : totals.reduce<number | undefined>((total, row) => {
           const value = num(row[field]);
-          return total === undefined || value === undefined || value < 0 ? undefined : total + value;
+          const valid = field === 'spend_usd' ? value !== undefined && value >= 0 : isCount(value);
+          return total === undefined || value === undefined || !valid ? undefined : total + value;
         }, 0);
   const calls = sum('calls');
-  const spend = sum('spend_usd');
+  const recorded = sum('spend_usd');
+  const unpriced = sum('calls_unpriced');
+  const counted = calls !== undefined && recorded !== undefined && unpriced !== undefined;
+  // The number itself says what it leaves out: the list of tiles shows no notes.
+  const spend =
+    counted && unpriced < calls ? `${dollars(recorded)}${unpriced ? ` + ${unpriced} unpriced` : ''}` : 'not known';
+  const recent = details.filter((row) => days.includes(text(row.day)));
+  // Test calls are in the day's total, so they count here too.
+  const partial = days.filter((day, at) => {
+    const found = checkedSummary(recent.filter((row) => row.day === day)).calls;
+    return found === undefined || found !== totals[at]?.calls;
+  }).length;
+  const gap = partial
+    ? `The calls by model do not add up to the day's total on ${partial} of ${days.length} days, so the tables may leave calls out.`
+    : undefined;
   const short = days.length < DAYS ? `only ${days.length} complete; ` : '';
   const numbers: Tile[] = [
     ...plans.map(({ name, found: meter }): Tile => {
@@ -63,12 +81,14 @@ export function page(found: Read, plans: Meters, now: Date): string {
     }),
     {
       label: 'Spend, last 7 complete days',
-      value: spend === undefined ? 'not known' : dollars(spend),
+      value: spend,
       note:
         problem ??
-        (spend === undefined
-          ? 'A complete day has no spend recorded.'
-          : `${short}${sum('calls_unpriced') ?? '–'} calls unpriced; test calls included`),
+        (!counted
+          ? 'A complete day lacks its spend, its calls or its calls without a price.'
+          : spend === 'not known'
+            ? 'No call has a price.'
+            : `${short}test calls included`),
     },
     {
       label: 'Model calls, last 7 complete days',
@@ -79,31 +99,30 @@ export function page(found: Read, plans: Meters, now: Date): string {
   const newest = usageDay(complete.at(-1) ?? {}, now);
   const said = problem
     ? 'What the models used and cost is not known.'
-    : `${days.length} complete day${days.length === 1 ? '' : 's'} up to ${newest.said}: ${calls ?? '–'} model calls cost ${dollars(spend)}.`;
-  const recent = details.filter((row) => days.includes(text(row.day)));
+    : `${days.length} complete day${days.length === 1 ? '' : 's'} up to ${newest.said}: ${calls ?? '–'} model calls, spend ${spend}.`;
   const models = byModel(splitProbes(recent).work);
   return [
     '<p class="note">Every language model we use: what it cost, what it wrote, and how good that was.</p>',
-    top(said, problem || newest.late ? 'unknown' : 'plain', numbers, { problems: [problem] }),
+    top(said, problem || newest.late ? 'unknown' : 'plain', numbers, { problems: [problem, gap] }),
     heading(`What each model used and cost, ${period}`),
     table(
       ['Model', 'Calls', 'Failed', 'Input', 'Share from cache', 'Output', 'Spend', 'Spend per 1M tokens'],
-      models.map(({ key, used, input, calls, failed, price, perMillion }) => ({
+      models.map(({ key, used, fromCache, calls, failed, price, perMillion }) => ({
         cells: [
           modelName(key),
           String(calls ?? 'not known'),
           failures(failed, calls),
-          millions(input, used),
-          input ? `${Math.round((100 * used.cached) / input)}%` : '–',
-          millions(used.output, used),
+          millions(used.all),
+          fromCache,
+          millions(used.output),
           price,
           perMillion,
         ],
         ...(calls !== undefined && calls >= 5 && failed === calls ? { tone: 'bad' as const } : {}),
       })),
-      problem ? `Not known: ${problem}` : 'No usage by model available.',
+      problem || gap ? `Not known: ${problem ?? gap}` : 'No usage by model available.',
     ),
     models.some((row) => row.used.missing) ? UNCOUNTED : '',
-    callers(recent, period, problem),
+    callers(recent, period, problem ?? gap),
   ].join('');
 }
