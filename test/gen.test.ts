@@ -4,6 +4,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { AGENTS, page, read } from '../src/gen.ts';
 import { USAGE } from '../src/router.ts';
+import { text } from '../src/text.ts';
+import { GEN_LEADS, LEDGER_ROWS } from '../src/work.ts';
 
 const now = new Date('2026-12-24T18:00:00Z');
 const ran_at = '2026-12-24T17:30:00Z';
@@ -36,6 +38,46 @@ test('Gen keeps calls recorded under its old category and shows its own failed c
   assert.match(html, /<b>11<\/b><span>Calls a day/);
   assert.match(html, /<td>gen<\/td><td>11<\/td><td>not known<\/td><td>\$1\.00<\/td>/);
   assert.match(html, /greeting.*<p>Work<\/p>.*<p>Components<\/p>/);
+});
+
+test('Gen links the ledger title in the lead summary and each run only while the ledger is fresh', async () => {
+  const track = 'sample/plans#139';
+  const rows = Array.from({ length: 37 }, (_, i) => ({ table: 'lead_run', track, taken: ran_at, fire: String(i) }));
+  const show = async (generated_utc: string) => {
+    const get = async (key: string) => {
+      if (key === GEN_LEADS) return JSON.stringify({ generated_utc: ran_at, rows });
+      if (key === LEDGER_ROWS)
+        return JSON.stringify({
+          generated_utc,
+          rows: [{ table: 'track', track: 'plans#139', title: 'Shipru lands reliably' }],
+        });
+      return store.get(key);
+    };
+    return page(AGENTS[0], await read({ ...store, get }, AGENTS[0]), '', now);
+  };
+  const html = await show(ran_at);
+  assert.match(text(html), /Shipru lands reliably · Runs: 37/);
+  const link =
+    /<a href="https:\/\/github\.com\/sample\/plans\/issues\/139"[^>]*title="sample\/plans#139">Shipru lands reliably<\/a>/g;
+  assert.equal(html.match(link)?.length, rows.length + 1);
+  const stale = await show('2026-12-23T17:30:00Z');
+  assert.ok(stale.includes(`<p>${track} · Runs: 37`));
+  assert.ok(stale.includes(`<td>${track}</td>`));
+});
+
+test('Gen cannot label a lead with conflicting titles or another owner’s track', () => {
+  const tracks = ['sample/plans#1', 'sample/plans#2'];
+  const leads = { generated_utc: ran_at, rows: tracks.map((track) => ({ table: 'lead_run', track, taken: ran_at })) };
+  const ledger = {
+    generated_utc: ran_at,
+    rows: [
+      { table: 'track', track: 'plans#1', title: 'First' },
+      { table: 'track', track: 'plans#1', title: 'Second' },
+      { table: 'track', track: 'other/plans#2', title: 'Other' },
+    ],
+  };
+  const html = page(AGENTS[0], { checks: [], tests: {}, usage: [], leads, ledger }, '', now);
+  for (const track of tracks) assert.ok(html.includes(`<p>${track} · Runs: 1`));
 });
 
 async function genUsage(rows: object[]) {

@@ -6,7 +6,7 @@ import { checkedSummary } from './price.ts';
 import { fresh, instant, type Json, json, list, num, text, verdictOf } from './record.ts';
 import { USAGE } from './router.ts';
 import type { S3 } from './s3.ts';
-import { GEN_LEADS } from './work.ts';
+import { GEN_LEADS, LEDGER_ROWS } from './work.ts';
 
 export const AGENTS = [
   { slug: 'gen', title: 'Gen', role: 'the Slack teammate' },
@@ -27,21 +27,23 @@ function ids(agent: string) {
 /** The newest build is tested within hours of a commit; a record older than this is not about it. */
 const TESTS_MAX_MS = 2 * 86_400_000;
 
-export type Read = { checks: { id: string; found: Json }[]; tests: Json; usage: Json[]; leads?: Json };
+export type Read = { checks: { id: string; found: Json }[]; tests: Json; usage: Json[]; leads?: Json; ledger?: Json };
 
 export async function read(s3: S3 | undefined, agent: Agent): Promise<Read> {
   const keys = ids(agent.slug);
   const checks = Object.values(keys);
-  const [tests, usage, runs, ...found] = await Promise.all([
+  const [tests, usage, runs, ledger, ...found] = await Promise.all([
     json(s3, `ops/checks/${keys.slot}/record.json`),
     json(s3, USAGE),
     json(s3, agent.slug === 'gen' ? GEN_LEADS : undefined),
+    json(s3, agent.slug === 'gen' ? LEDGER_ROWS : undefined),
     ...checks.map((id) => json(s3, `ops/checks/${id}/latest.json`)),
   ]);
   return {
     checks: checks.map((id, at) => ({ id, found: found[at] ?? {} })),
     tests,
     leads: runs,
+    ledger,
     usage: list(usage.rows).filter(
       (row) =>
         (row.app ?? row.category) === agent.slug &&
@@ -181,7 +183,7 @@ export function page({ slug, title, role }: Agent, found: Read, components: stri
     `<h2>Calls by kind of work</h2>${byKind}`,
     `<h2>Conversation tests that failed on the newest build</h2>${tests}`,
     work ? `<h2>${title}'s work in flight</h2>${work}` : '',
-    slug === 'gen' ? leads(found.leads, now) : '',
+    slug === 'gen' ? leads(found.leads, now, found.ledger) : '',
     `<h2>${title}'s checks</h2>${checks(found.checks, now)}`,
     components,
   ].join('');

@@ -27,6 +27,19 @@ export async function read(s3: S3 | undefined): Promise<Read> {
   return { ledger, plan, week };
 }
 
+export function trackTitles(rows: Json[]) {
+  const titles = new Map<string, string>();
+  for (const row of rows) {
+    if (row.table !== 'track') continue;
+    const key = text(row.track);
+    const title = text(row.title).trim();
+    const previous = titles.get(key);
+    // A missing or conflicting title must not be replaced by another row's title.
+    titles.set(key, previous === undefined || previous === title ? title : '');
+  }
+  return titles;
+}
+
 type Track = { row: Json; items: Json[]; done: number; planned: number; moving: boolean; late: boolean };
 
 const link = (row: Json, name: string): Cell => {
@@ -320,16 +333,7 @@ export function page(found: Read, now: Date): string {
   ];
 
   const titleOf = new Map(open.map((track) => [text(track.row.track), named(track.row)]));
-  const titles = new Map<string, string>();
-  for (const row of rows) {
-    if (row.table !== 'track') continue;
-    const key = text(row.track);
-    const title = text(row.title).trim();
-    const previous = titles.get(key);
-    // A missing or conflicting title must not be replaced by another row's title.
-    titles.set(key, previous === undefined || previous === title ? title : '');
-  }
-  const plan7 = week(found.week, titles, now);
+  const plan7 = week(found.week, trackTitles(rows), now);
   numbers.unshift(plan7.tile);
   const wrongRows = [
     ...late.map((track) => ({
