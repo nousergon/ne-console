@@ -175,3 +175,49 @@ test('legacy due and outcome fields cannot hide a queued item', () => {
   assert.match(show(rows), /Show the price.*1 more is due later, the first on 2027-01-05/);
   assert.equal(waiting(rows, now), 1);
 });
+
+test('scheduled and completed work inflates the waiting count or hides a bad start', () => {
+  const rows = [
+    { ...merge, say: 'Ready', starts: null, done: null },
+    { ...merge, say: 'In three days', starts: '2026-12-27T08:00:00Z' },
+    { ...merge, say: 'In an hour', starts: '2026-12-24T11:00:00-08:00', link: 'https://example.org/review' },
+    { ...merge, say: 'Finished', done: '2026-12-24T17:00:00Z' },
+    { ...merge, say: 'Bad start', starts: '2027-02-30T08:00:00Z' },
+  ];
+  const shown = show(rows);
+  assert.equal(waiting(rows, now), 2);
+  assert.match(shown, /<table>.*Ready.*Bad start.*<\/table>.*Scheduled.*Recently completed/);
+  assert.doesNotMatch(shown, /In three days.*<\/table>|In an hour.*<\/table>|Finished.*<\/table>|due later|12:00 AM/);
+  assert.match(
+    shown,
+    /Scheduled.*Dec 24, 11:00 AM PT.*href="https:\/\/example.org\/review"[^>]*>In an hour.*Dec 27 — <a [^>]*>In three days/,
+  );
+  assert.match(shown, /Recently completed.*Dec 24, 9:00 AM PT.*<a [^>]*>Finished/);
+});
+
+test('a scheduled command appears too early or stays hidden at its start', () => {
+  const starts = '2026-12-24T19:00:00Z';
+  const at = new Date(starts);
+  const rows = [{ ...merge, step: 'command', starts }];
+  const found = { rows, status: 'ok', ranAt: now, validUntil: at };
+  const before = asks(found, now);
+  assert.match(before, /Nothing is waiting.*Scheduled.*Show the price/);
+  assert.doesNotMatch(before, /<table>|gh pr merge|Recently completed/);
+  const ready = asks(found, at);
+  assert.match(ready, /<table>.*Show the price.*Run this: <code>gh pr merge/);
+  assert.doesNotMatch(ready, /Scheduled/);
+  assert.equal(waiting(rows, at), 1);
+});
+
+test('a bad completion hides work or completed rows appear in record order', () => {
+  const starts = '2026-12-27T08:00:00Z';
+  const rows = [
+    { ...merge, say: 'Older', done: '2026-12-24T08:00:00Z' },
+    { ...merge, say: 'Newer', starts, done: '2026-12-24T17:00:00Z' },
+    { ...merge, say: 'Unreadable finish', starts, done: 'bad' },
+  ];
+  assert.equal(waiting(rows, now), 1);
+  const shown = show(rows);
+  assert.match(shown, /Unreadable finish.*<\/table>.*Recently completed.*Newer.*12:00 AM PT.*Older/);
+  assert.doesNotMatch(shown, /Scheduled/);
+});
