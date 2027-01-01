@@ -12,7 +12,7 @@ type Entry = {
   label_prefix?: string;
   label_suffix?: string;
   unit: string;
-  check: string;
+  check?: string;
   why?: string;
   sources?: Record<string, string>;
   sql?: string;
@@ -82,19 +82,32 @@ test('an entry that names no tile, or a prefix that names two tiles on its page,
   assert.deepEqual(wrong, []);
 });
 
+const SCRIPT_FIELDS = ['check', 'page', 'label', 'unit', 'sources', 'sql', 'tolerance'];
+
+function entryErrors(entry: Entry): string[] {
+  const name = `${entry.page}: ${entry.label ?? entry.label_prefix ?? entry.label_suffix}`;
+  if (!['usd', 'pct', 'count', 'fraction', 'text'].includes(entry.unit)) return [`${name}: unit ${entry.unit}`];
+  if (entry.check === 'judged') return entry.why ? [] : [`${name}: judged with no why`];
+  if (entry.check !== 'script') return [`${name}: missing or unknown check`];
+  if (Object.keys(entry).some((field) => !SCRIPT_FIELDS.includes(field))) return [`${name}: unknown script field`];
+  if (!entry.sql || !entry.sources || Object.keys(entry.sources).length === 0) return [`${name}: no sql or sources`];
+  return Object.keys(entry.sources)
+    .filter((source) => !new RegExp(`\\b${source}(_doc)?\\b`).test(entry.sql ?? ''))
+    .map((source) => `${name}: source ${source} is never read`);
+}
+
 test('a scripted figure gives one query that reads every source it names, and a judged one says why', () => {
-  const wrong = entries().flatMap((entry) => {
-    const name = `${entry.page}: ${entry.label ?? entry.label_prefix ?? entry.label_suffix}`;
-    if (!['usd', 'pct', 'count', 'fraction', 'text'].includes(entry.unit)) return [`${name}: unit ${entry.unit}`];
-    if (entry.check === 'judged' || entry.check === 'judgement')
-      return entry.why ? [] : [`${name}: judged with no why`];
-    if (entry.check !== 'script') return [`${name}: check ${entry.check}`];
-    if (!entry.sql || !entry.sources || Object.keys(entry.sources).length === 0) return [`${name}: no sql or sources`];
-    return Object.keys(entry.sources)
-      .filter((source) => !new RegExp(`\\b${source}(_doc)?\\b`).test(entry.sql ?? ''))
-      .map((source) => `${name}: source ${source} is never read`);
-  });
-  assert.deepEqual(wrong, []);
+  assert.deepEqual(entries().flatMap(entryErrors), []);
+});
+
+test('a missing or unknown check and an extra script field name the offending figure', () => {
+  const tile = { page: 'example', label: 'Calls', unit: 'count' };
+  assert.deepEqual(entryErrors(tile), ['example: Calls: missing or unknown check']);
+  assert.deepEqual(entryErrors({ ...tile, check: 'judgement', why: 'manual' }), [
+    'example: Calls: missing or unknown check',
+  ]);
+  const script = { ...tile, check: 'script', sources: { calls: 'calls.json' }, sql: 'SELECT count(*) FROM calls' };
+  assert.deepEqual(entryErrors({ ...script, why: 'manual' }), ['example: Calls: unknown script field']);
 });
 
 test('a text figure cannot declare a numeric tolerance', () => {
