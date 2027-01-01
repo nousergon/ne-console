@@ -32,7 +32,7 @@ One row per module. A new module adds its row.
 | `src/sprints.ts`          | Sprints: weekly plans and results by track, priorities, retrospectives and ad hoc issues from the ledger                               |
 | `src/plan.ts`             | Plan: each track's items done, in progress and next, and the week's plan score by track, from the ledger                               |
 | `src/cycle.ts`            | The week's plans from the ledger's cycle record, read strictly once: any row its contract does not allow makes the record not known    |
-| `src/work.ts`             | Work: a read-only board of every issue in flight by track and step, from the ledger and Shipru, colored by Gen's leads; Shipru's slice |
+| `src/work.ts`             | Work: a read-only board of issues by step, from the ledger and Shipru, with selectable track boxes and Gen lead states; Shipru's slice |
 | `src/path.ts`             | One item's path from its Work card: its ledger moves and Shipru runs, from the ledger's paths and Shipru's record                      |
 | `src/delivery.ts`         | Delivery: open plan items, items landed and lines of code                                                                              |
 | `src/backoffice.ts`       | Back office: waiting proposals, recent decisions and HTML forms posting to the existing writer at `/back-office/decide`                |

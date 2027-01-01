@@ -31,7 +31,7 @@ export const DAY_MS = 86_400_000;
 /** Count stops this far back and show those whose issues are not known to be closed. */
 const STOPPED_MS = 7 * DAY_MS;
 /** The records the board reads: the ledger, Shipru and Gen. */
-/** The records that make cards: the ledger and Shipru. Gen's lead record colours them and makes none. */
+/** The records that make cards: the ledger and Shipru. Gen's lead record makes none. */
 const SOURCES = 2;
 /** To do shows its count and only the next few. */
 const NEXT = 3;
@@ -136,7 +136,7 @@ const SHIPRU_STEPS: Record<string, Step> = {
 const FOUND = new Set(['already_done']);
 
 type Source = { work: Work[]; written?: number | undefined; problem?: string; samples?: Record<Timed, number[]> };
-type Track = { title: string; rank: number | undefined };
+type Track = { title: string; rank: number | undefined; focus: boolean };
 const ENDED: Step[] = ['proof', 'landed', 'stopped'];
 
 const namedItem = (row: Json): boolean => Boolean(text(row.title) || text(row.item));
@@ -163,12 +163,13 @@ function ledger(
     ),
     titles: new Map(
       rows
-        .filter((row) => row.table === 'track')
+        .filter((row) => row.table === 'track' && text(row.track))
         .map((row) => [
           issue(text(row.track)).key,
           {
             title: text(row.title) || text(row.track),
             rank: num(row.rank),
+            focus: row.focus === true,
           },
         ]),
     ),
@@ -418,7 +419,7 @@ function questions(value: unknown): string {
     .join(' · ');
 }
 
-// Day and night edges in track number order.
+// Day and night edges in box order.
 const PALETTE = [
   ['#1e54ce', '#80baff'],
   ['#126d35', '#72dc91'],
@@ -430,7 +431,16 @@ const PALETTE = [
   ['#0d6961', '#53e0c9'],
 ];
 
-const leadKey = (track: string) => track.replace('#', '-');
+// Keep existing issue links. Plain keys must not collide with those links, the fallback or the list separator.
+const OTHER_KEY = 'other';
+const ISSUE_LINK = /^[\w.-]+-\d+$/;
+function leadKey(track: string): string {
+  if (!track) return OTHER_KEY;
+  if (/^[\w.-]+#\d+$/.test(track)) return track.replace('#', '-');
+  if (track === OTHER_KEY || ISSUE_LINK.test(track) || track.startsWith(':') || track.includes(','))
+    return `:${encodeURIComponent(track.toWellFormed())}`;
+  return track;
+}
 
 function firstReviews(leads: { name: string; planned: Set<string> }[], runner: ReturnType<typeof shipru>, now: Date) {
   if (runner.problem) return `<p class="problem">First reviews are not known. ${html(runner.problem)}</p>`;
@@ -470,12 +480,10 @@ function genLeads(
   runner: ReturnType<typeof shipru>,
   plan: ReturnType<typeof ledger>,
   now: Date,
-  view: URLSearchParams,
 ) {
   const unknown = (why: string) => ({
     running: 'not known',
-    selected: undefined,
-    member: undefined,
+    states: undefined,
     body: `<p class="problem">${html(`Gen's leads are not known. ${why} First reviews are not known.`)}</p>`,
   });
   if (generator.problem) return unknown(generator.problem);
@@ -496,47 +504,57 @@ function genLeads(
     if (!seen || taken >= seen.taken) latest.set(track, { row, taken, planned });
   }
   const leads = [];
+  const states = new Map<string, { state: string; details: string }>();
   for (const [track, { row, taken, planned }] of latest) {
     const { state, progress, running } = leadState(row);
     if (!state) return unknown('A lead has an unknown step.');
     // A lead whose runs are used up has ended; a trial on a track the plan no longer lists is not a lead.
     if (state === 'ended' || (!plan.problem && !plan.titles.has(track))) continue;
     const name = plan.titles.get(track)?.title ?? track;
-    leads.push({ track, name, planned, row, taken, state, progress, running });
+    leads.push({ track, name, planned, running });
+    const reason = row.step === 'stopped' ? ` (${text(row.reason) || 'reason not known'})` : '';
+    const asks = questions(row.needs_person);
+    const details = `${progress}, model ${text(row.model) || 'not known'} · ${clock(new Date(taken))}${reason}${asks ? ` · Waits for Brian: ${asks}` : ''}`;
+    states.set(track, { state, details });
   }
   const number = (key: string) => Number(key.split('#')[1]);
   leads.sort((a, b) => number(a.track) - number(b.track) || a.track.localeCompare(b.track));
-  const tracks = leads.map((one) => one.track);
+  return {
+    running: String(leads.filter((one) => one.running).length),
+    states,
+    body: leads.length ? firstReviews(leads, runner, now) : '',
+  };
+}
+
+function boxes(groups: Group[], states: ReturnType<typeof genLeads>['states'], view: URLSearchParams) {
+  const tracks = groups.map((group) => group.track);
   const asked = view.get('leads')?.split(',') ?? [];
   const selected = new Set(tracks.filter((track) => asked.includes(leadKey(track))));
-  const members = new Map<string, { name: string; colour?: string }>();
   const only = view.get('only') === '1';
   const switchView = new URLSearchParams(view);
   if (only) switchView.delete('only');
   else switchView.set('only', '1');
   const toggle = `<a role="switch" aria-checked="${only}" href="?${html(switchView.toString())}">Show only selected</a>`;
-  const body = leads.map(({ track, name, row, taken, state, progress }, index) => {
-    const reason = row.step === 'stopped' ? ` (${text(row.reason) || 'reason not known'})` : '';
+  const body = groups.map((group, index) => {
+    const { track, name, cards } = group;
     const pair = PALETTE[index];
     const colour = pair && `--day:${pair[0]};--night:${pair[1]}`;
     const on = selected.has(track);
-    members.set(track, on && colour ? { name, colour } : { name });
+    if (on && colour) group.colour = colour;
     const next = new URLSearchParams(view);
     const keys = tracks.filter((key) => selected.has(key) !== (key === track)).map(leadKey);
     if (keys.length) next.set('leads', keys.join(','));
     else next.delete('leads');
-    const asks = questions(row.needs_person);
-    const details = `${progress}, model ${text(row.model) || 'not known'} · ${clock(new Date(taken))}${reason}${asks ? ` · Waits for Brian: ${asks}` : ''}`;
-    return `<a class="lead${colour ? ' tinted' : ''}"${colour ? ` style="${colour}"` : ''} role="switch" aria-checked="${on}" href="?${html(next.toString())}" title="${html(details)}">${html(name)}<small>${state}${colour ? '' : ' · no color'}</small></a>`;
+    const lead = states?.get(track);
+    const title = lead ? ` title="${html(lead.details)}"` : '';
+    const count = (step: Step) => cards.filter((one) => one.step === step).length;
+    const counts = STEPS.filter((step) => !ENDED.includes(step))
+      .map((step) => `${count(step)} ${COLUMN[step].toLowerCase()}`)
+      .join(' · ');
+    const facts = [counts, lead?.state, !colour && 'no color'].filter(Boolean).join(' · ');
+    return `<a class="lead${colour ? ' tinted' : ''}"${colour ? ` style="${colour}"` : ''} role="switch" aria-checked="${on}" href="?${html(next.toString())}"${title}>${html(name)}<small>${facts}</small></a>`;
   });
-  return {
-    running: String(leads.filter((one) => one.running).length),
-    selected,
-    member: (key: string) => members.get(plan.trackOf.get(key) ?? ''),
-    body:
-      toggle +
-      (body.length ? `<p class="leads">${body.join('')}</p>${firstReviews(leads, runner, now)}` : '<p>No leads.</p>'),
-  };
+  return { selected, body: body.length ? `${toggle}<p class="leads">${body.join('')}</p>` : '' };
 }
 
 type Late = 'slow' | 'very slow' | undefined;
@@ -552,7 +570,7 @@ const closure = (one: Work): string =>
   one.closedDay ?? (one.since === undefined ? '' : (new Date(one.since).toJSON() ?? ''));
 
 /** Waiting in the plan's own order; ended work newest first; open work oldest first, so what has sat longest is on top. */
-const placed = (step: Step, all: Work[]): Work[] =>
+const placed = <T extends Work>(step: Step, all: T[]): T[] =>
   step === 'waiting'
     ? [...all].sort((a, b) => (a.order ?? 1e9) - (b.order ?? 1e9) || (a.since ?? 0) - (b.since ?? 0))
     : ENDED.includes(step)
@@ -562,7 +580,7 @@ const placed = (step: Step, all: Work[]): Work[] =>
 /** A card: its name opens its path (each move and run, with the issue and pull request linked there); slowness and
  * blocks are said in words. The link is relative to /p/, so a card shown on another page (slice) still opens Work. A
  * card with no issue key links to its issue or pull request. */
-function card(one: Work, now: Date, limit: Limit | undefined, track?: string, colour?: string): string {
+function card(one: Work, now: Date, limit: Limit | undefined, track: string, colour?: string): string {
   const slow = late(one, now, limit);
   const name = one.label.length > 70 ? `${one.label.slice(0, 69)}…` : one.label;
   const link = /#\d+$/.test(one.key)
@@ -586,17 +604,24 @@ function card(one: Work, now: Date, limit: Limit | undefined, track?: string, co
   return `<div class="card${slow ? ' late' : ''}${colour ? ' tinted' : ''}${one.blocked ? ' blocked' : ''}"${style}>${link}<small>${html(facts.join(' · '))}</small></div>`;
 }
 
-type BoardRow = { track: string; name: string; cards: Work[]; stops: Stop[] };
+type Group = { colour?: string; track: string; name: string; cards: Work[]; stops: Stop[] };
 
-/** Tracks by priority, then unranked tracks by name, then work outside every track. */
-function boardRows(all: Work[], titles: Map<string, Track>, now: Date): BoardRow[] {
+/** Focus first, then other tracks, each by rank with unranked tracks by name. Unlisted work comes last. */
+function boardGroups(all: Work[], plan: ReturnType<typeof ledger>, now: Date): Group[] {
+  const { titles } = plan;
   const recent = all.filter(
     (one) =>
       (one.step !== 'landed' || (one.since !== undefined && now.getTime() - one.since <= DAY_MS)) &&
       (one.step !== 'stopped' || (one.since !== undefined && now.getTime() - one.since <= STOPPED_MS)),
   );
   const place = (track: string): number => titles.get(track)?.rank ?? Number.POSITIVE_INFINITY;
-  return [...Map.groupBy(recent, (one) => one.track)]
+  const focus = (track: string) => Number(titles.get(track)?.focus === true);
+  return [
+    ...Map.groupBy(recent, (one) => {
+      const key = issue(one.track).key;
+      return key && titles.has(key) ? key : '';
+    }),
+  ]
     .map(([track, items]) => {
       const stops: Stop[] = [];
       const cards = items.flatMap((one): Work[] => {
@@ -617,22 +642,20 @@ function boardRows(all: Work[], titles: Map<string, Track>, now: Date): BoardRow
         track,
         cards,
         stops,
-        name: track ? (titles.get(track)?.title ?? track) : 'Other fixes and improvements',
+        name: plan.problem ? 'Tracks not known' : (titles.get(track)?.title ?? 'Other fixes and improvements'),
       };
     })
     .sort(
-      (a, b) => Number(!a.track) - Number(!b.track) || place(a.track) - place(b.track) || a.name.localeCompare(b.name),
+      (a, b) =>
+        Number(!a.track) - Number(!b.track) ||
+        focus(b.track) - focus(a.track) ||
+        place(a.track) - place(b.track) ||
+        a.name.localeCompare(b.name),
     );
 }
 
-/** The board: one row per track, one column per step. */
-function board(
-  shown: BoardRow[],
-  now: Date,
-  rules: Limits,
-  unknown: boolean,
-  member?: ReturnType<typeof genLeads>['member'],
-): string {
+/** One row across all tracks, with a separate To do allowance for each track. */
+function board(shown: Group[], now: Date, rules: Limits, unknown: boolean): string {
   const stops = shown.flatMap((row) => row.stops);
   const count = (state: Stop) => stops.filter((one) => one === state).length;
   const summary = stops.length
@@ -641,29 +664,24 @@ function board(
   const visible = shown.filter((row) => row.cards.length);
   if (visible.length === 0)
     return `${summary}<p>${unknown ? 'Not known: a record above could not be read, so an empty board proves nothing.' : 'No work on the board.'}</p>`;
-  const rows = visible
-    .map((row) => {
-      const cells = STEPS.map((step) => {
-        const here = placed(
-          step,
-          row.cards.filter((one) => one.step === step),
-        );
-        const cards = (step === 'waiting' ? here.slice(0, NEXT) : here).map((one) => {
-          const lead = member?.(one.key);
-          return card(one, now, rules[step], lead?.name, lead?.colour);
-        });
-        if (step === 'proof' && cards.length > NEWEST) {
-          const more = cards.splice(NEWEST);
-          cards.push(`<details><summary>${more.length} more</summary>${more.join('')}</details>`);
-        }
-        const more = step === 'waiting' && here.length > NEXT ? `<small>and ${here.length - NEXT} more</small>` : '';
-        return `<td>${here.length ? `<b>${here.length}</b>` : ''}${cards.join('')}${more}</td>`;
-      });
-      const note = row.track ? '' : "<small>Small work that isn't linked to a track.</small>";
-      return `<tr><td>${html(row.name)}${note}</td>${cells.join('')}</tr>`;
-    })
-    .join('');
-  return `${summary}<div class="board"><table><thead><tr><th>Track</th>${STEPS.map((step) => `<th>${html(COLUMN[step])}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
+  const cells = STEPS.map((step) => {
+    let total = 0;
+    const here = visible.flatMap(({ cards, name, colour }) => {
+      const items = cards.filter((one) => one.step === step);
+      total += items.length;
+      const next = step === 'waiting' ? placed(step, items).slice(0, NEXT) : items;
+      return next.map((one) => ({ ...one, name, colour }));
+    });
+    const ordered = step === 'waiting' ? here : placed(step, here);
+    const cards = ordered.map((one) => card(one, now, rules[step], one.name, one.colour));
+    if (step === 'proof' && cards.length > NEWEST) {
+      const more = cards.splice(NEWEST);
+      cards.push(`<details><summary>${more.length} more</summary>${more.join('')}</details>`);
+    }
+    const more = total > here.length ? `<small>and ${total - here.length} more</small>` : '';
+    return `<td>${total ? `<b>${total}</b>` : ''}${cards.join('')}${more}</td>`;
+  });
+  return `${summary}<div class="board"><table><thead><tr>${STEPS.map((step) => `<th>${html(COLUMN[step])}</th>`).join('')}</tr></thead><tbody><tr>${cells.join('')}</tr></tbody></table></div>`;
 }
 
 /** The holder a page view asks for, from its `who` query value; anything else is everyone. */
@@ -672,29 +690,22 @@ export const holder = (value: string | null | undefined): Who | undefined =>
 
 /** One holder's slice of the board, for its own page; every record problem is said, never shown as an empty board. */
 export function slice(found: Read, who: Who, now: Date): string {
-  const { work: all, titles, problems, samples } = gather(found, now);
-  const rows = boardRows(
+  const { work: all, plan, problems, samples } = gather(found, now);
+  const groups = boardGroups(
     all.filter((one) => one.who === who),
-    titles,
+    plan,
     now,
   );
-  return `${problems.map((one) => `<p class="problem">${html(one)}</p>`).join('')}${board(rows, now, limits(samples), problems.length > 0)}`;
+  return `${problems.map((one) => `<p class="problem">${html(one)}</p>`).join('')}${board(groups, now, limits(samples), problems.length > 0)}`;
 }
 
 /** Work by holder and track. Keep the selected filters in the query the shell will use to refresh the board. */
 export function page(found: Read, now: Date, who?: Who, query = new URLSearchParams()): string {
-  const { work: gathered, totals, titles, problems, samples, generator, runner, plan } = gather(found, now);
+  const { work: gathered, totals, problems, samples, generator, runner, plan } = gather(found, now);
   const held = (one: Work) => !who || one.who === who;
   const all = totals.filter(held);
-  const rows = boardRows(
-    gathered.filter(held).map((one) => (GEN_ISSUE.test(one.track) ? { ...one, track: issue(one.track).key } : one)),
-    titles,
-    now,
-  );
-  const asked = query.get('track');
-  const selected = asked ? rows.find((row) => row.track === asked) : undefined;
-  if (selected) query.set('track', selected.track);
-  else query.delete('track');
+  const groups = boardGroups(gathered.filter(held), plan, now);
+  query.delete('track');
   const rules = limits(samples);
   const recent = (one: Work, span: number): boolean => one.ended !== undefined && now.getTime() - one.ended <= span;
   // Work found already done is shown with the landed work but is not a landing, so it counts in neither figure.
@@ -715,32 +726,34 @@ export function page(found: Read, now: Date, who?: Who, query = new URLSearchPar
     const minutes = Math.floor((now.getTime() - written) / 60_000);
     return `${minutes} minute${minutes === 1 ? '' : 's'} ago`;
   };
-  // An explicit empty list selects nobody. A broken link must not look like that choice.
+  // Accept plain ledger keys as well as issue links retained across refreshes.
   const keys = query.get('leads');
   const invalid =
     query.getAll('leads').length > 1 ||
     query.getAll('only').length > 1 ||
     (query.has('only') && query.get('only') !== '1') ||
-    (keys !== null && keys !== '' && keys.split(',').some((key) => !/^[\w.-]+-\d+$/.test(key)));
+    (keys !== null &&
+      keys !== '' &&
+      keys.split(',').some((key) => !ISSUE_LINK.test(key) && !groups.some(({ track }) => leadKey(track) === key)));
   if (invalid) {
     query.delete('leads');
     query.delete('only');
   }
   const only = query.has('only');
-  const view = (holder?: Who, row?: BoardRow) => {
+  const view = (holder?: Who) => {
     const params = new URLSearchParams();
     if (holder) params.set('who', holder.toLowerCase());
-    if (row) params.set('track', row.track);
     if (!invalid && keys !== null) params.set('leads', keys);
     if (only) params.set('only', '1');
     return params;
   };
-  const section = genLeads(generator, runner, plan, now, view(who, selected));
-  const unavailable = only && !section.selected;
-  const visible = (row: BoardRow) => !only || section.selected?.has(row.track);
-  // A clicked lead's rows come first, so the colour shows where the eye starts.
-  const chosen = (row: BoardRow) => (section.selected?.has(row.track) ? 0 : 1);
-  const shown = rows.filter(visible).sort((a, b) => chosen(a) - chosen(b));
+  const section = genLeads(generator, runner, plan, now);
+  const tracks = boxes(
+    groups.filter((group) => group.cards.length),
+    section.states,
+    view(who),
+  );
+  const shown = only && tracks.selected.size ? groups.filter((group) => tracks.selected.has(group.track)) : groups;
   const numbers: Tile[] = [
     { label: "Gen's leads running", value: section.running, note: 'across all tracks' },
     { label: 'Landed, last 24 hours', value: count(landed.length), note: who ?? 'every holder' },
@@ -775,31 +788,17 @@ export function page(found: Read, now: Date, who?: Who, query = new URLSearchPar
     return one === who ? `<b>${label}</b>` : `<a href="?${html(view(one).toString())}">${label}</a>`;
   };
   const choices = [choice(), ...WHO.map(choice)];
-  const trackLink = (label: string, row?: BoardRow): string => {
-    if (row?.track === '') return html(label);
-    return `<a href="?${html(view(who, row).toString())}"${row === selected ? ' aria-current="true"' : ''}>${html(label)}</a>`;
-  };
-  const total = shown.reduce((sum, row) => sum + row.cards.length, 0);
-  const tracks = [
-    trackLink(none ? 'All' : `All (${total})`),
-    ...shown.filter((row) => row.cards.length).map((row) => trackLink(`${row.name} (${row.cards.length})`, row)),
-  ];
   return [
     top(said, 'plain', numbers, { problems }),
-    '<p class="note">What every runner and person is working on, by track. Read across a row to see where each issue in a track stands; a card moves right as its work moves on.</p>',
-    heading("Gen's leads"),
+    heading('Tracks'),
+    '<p class="note">Select tracks to color their cards. This week’s focus tracks come first, then the other tracks in priority order.</p>',
+    tracks.body,
     section.body,
     heading('Board'),
     `<p class="as-of">Issue ledger written ${age(plan)}; Shipru ${age(runner)}; Gen's leads ${age(generator)}</p>`,
     `<p class="note">${html(colours)} Blocked work stays in its column and says why. To do shows the next ${NEXT} of each track. Proof is a merged pull request that closes the issue or a <code>${html('Proof: <link>')}</code> comment.</p>`,
-    `<p class="note">Show: ${choices.join(' · ')}. A clicked lead's tracks come first. The other tracks follow in priority order. Work outside every track comes last. Shipru is the runner. Gen's leads color their tracks' issues and make no cards of their own. Direct is a plan item that no runner holds: a person or a session works it, or it waits.</p>`,
+    `<p class="note">Show: ${choices.join(' · ')}. Shipru is the runner. Direct is a plan item that no runner holds: a person or a session works it, or it waits.</p>`,
     invalid ? '<p class="problem">Invalid lead selection.</p>' : '',
-    unavailable
-      ? '<p class="problem">Selected work is not known. <a href="?">Reset filters</a></p>'
-      : `<p class="note">Track: ${tracks.join(' · ')}</p>`,
-    asked && !selected ? '<p class="problem">No such track</p>' : '',
-    unavailable
-      ? ''
-      : board(selected ? [selected].filter(visible) : shown, now, rules, problems.length > 0, section.member),
+    board(shown, now, rules, problems.length > 0),
   ].join('');
 }
