@@ -4,6 +4,7 @@
  * and the funded-routes check.
  */
 import { heading, type Tile, type Tone, table, top, usageDay, usageEnd, verdict } from './blocks.ts';
+import { callers } from './callers.ts';
 import { line } from './chart.ts';
 import { DAILY_MAX_MS, type Json, json, list, num, object, stale, text, verdictOf } from './record.ts';
 import type { S3 } from './s3.ts';
@@ -38,39 +39,42 @@ function addCount(total: number | undefined, count: unknown, calls: number): num
     : undefined;
 }
 
-function sum(rows: Json[], by: string) {
-  const found = new Map<
-    string,
-    {
-      key: string;
-      calls: number;
-      failed: number | undefined;
-      spend: number;
-      unpriced: number | undefined;
-      p95?: number;
-      most: number;
-    }
-  >();
+const modelName = (key: string): string => (key === 'unknown' ? 'no model name recorded' : key);
+
+function summary(rows: Json[]) {
+  let calls = 0;
+  let failed: number | undefined = 0;
+  let spend = 0;
+  let unpriced: number | undefined = 0;
+  let p95: number | undefined;
+  let most = -1;
   for (const row of rows) {
-    const key = text(row[by]);
-    const at = found.get(key) ?? { key, calls: 0, failed: 0, spend: 0, unpriced: 0, most: -1 };
-    const calls = num(row.calls) ?? 0;
-    at.calls += calls;
-    const spend = num(row.spend_usd);
-    at.failed = addCount(at.failed, row.calls_failed, calls);
-    const unpriced = row.calls_unpriced ?? (spend === undefined ? calls : 0);
-    at.unpriced = addCount(at.unpriced, unpriced, calls);
-    if (spend !== undefined) at.spend += spend;
-    else if (unpriced !== calls) at.unpriced = undefined;
+    const count = num(row.calls) ?? 0;
+    calls += count;
+    const cost = num(row.spend_usd);
+    failed = addCount(failed, row.calls_failed, count);
+    const missing = row.calls_unpriced ?? (cost === undefined ? count : 0);
+    unpriced = addCount(unpriced, missing, count);
+    if (cost !== undefined) spend += cost;
+    else if (missing !== count) unpriced = undefined;
     // A p95 can't be added up: the group shows the p95 of its busiest row.
-    const p95 = num(row.latency_ms_p95);
-    if (calls > at.most && p95 !== undefined) {
-      at.most = calls;
-      at.p95 = p95;
+    const latency = num(row.latency_ms_p95);
+    if (count > most && latency !== undefined) {
+      most = count;
+      p95 = latency;
     }
-    found.set(key, at);
   }
-  return [...found.values()].sort((a, b) => b.calls - a.calls);
+  const price =
+    unpriced === undefined || unpriced === calls
+      ? 'not known'
+      : dollars(spend) + (unpriced ? ` + ${unpriced} unpriced` : '');
+  return { calls, failed, spend, unpriced, p95, price };
+}
+
+function sum(rows: Json[], by: string) {
+  return [...Map.groupBy(rows, (row) => text(row[by]))]
+    .map(([key, group]) => ({ key, ...summary(group) }))
+    .sort((a, b) => b.calls - a.calls);
 }
 
 export function page(found: Read, components: string, now: Date): string {
@@ -91,14 +95,15 @@ export function page(found: Read, components: string, now: Date): string {
         !Number.isNaN(Date.parse(text(row.day))),
     )
     .sort((a, b) => text(a.day).localeCompare(text(b.day)));
-  const latest = totals.filter((row) => row.state === 'complete').at(-1) ?? {};
+  const complete = totals.filter((row) => row.state === 'complete');
+  const days = [...new Set(complete.map((row) => text(row.day)))];
+  const latest = complete.at(-1) ?? {};
   const day = text(latest.day);
   const weekBefore = day ? new Date(Date.parse(`${day}T00:00:00Z`) - 7 * 86_400_000).toISOString().slice(0, 10) : '';
   const weekAgo = day ? totals.find((row) => row.day === weekBefore) : undefined;
   // Only the per-source rows: a total across sources would count every call twice.
-  const detail = rows.filter(
-    (row) => day && row.day === day && row.model !== 'ALL' && row.category !== 'ALL' && row.source !== 'ALL',
-  );
+  const details = rows.filter((row) => row.model !== 'ALL' && row.category !== 'ALL' && row.source !== 'ALL');
+  const detail = details.filter((row) => day && row.day === day);
   const programs = sum(detail, 'category');
   const models = sum(detail, 'model').filter((row) => row.calls > 0);
   const calls = num(latest.calls);
@@ -117,11 +122,7 @@ export function page(found: Read, components: string, now: Date): string {
   const todayUtc = now.toISOString().slice(0, 10);
   const yesterdayUtc = new Date(Date.parse(`${todayUtc}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
   const windowStart = new Date(Date.parse(`${yesterdayUtc}T00:00:00Z`) - 13 * 86_400_000).toISOString().slice(0, 10);
-  const completeDays = new Set(
-    totals
-      .filter((row) => row.state === 'complete' && text(row.day) >= windowStart && text(row.day) <= yesterdayUtc)
-      .map((row) => text(row.day)),
-  ).size;
+  const completeDays = days.filter((date) => date >= windowStart && date <= yesterdayUtc).length;
   // A routes check that says bad is bad, with or without the findings that name the routes.
   const routesBad = verdictOf(found.funded, now) === 'bad';
   const tone: Tone =
@@ -196,8 +197,8 @@ export function page(found: Read, components: string, now: Date): string {
   const spend = line('Spend by day, in dollars (days end at 7 PM PT)', [
     { name: 'Spend', points: totals.map((row) => [usageEnd(row), num(row.spend_usd) ?? 0]) },
   ]);
-  const byProgram = table(
-    ['Program', 'Calls', 'Spend', 'Unpriced calls', 'Slowest 5%'],
+  const byKind = table(
+    ['Kind of work', 'Calls', 'Spend', 'Unpriced calls', 'Slowest 5%'],
     programs.map((row) => ({
       cells: [row.key, String(row.calls), dollars(row.spend), String(row.unpriced ?? 'not known'), seconds(row.p95)],
       ...(row.key === 'unattributed' && over ? { tone: 'bad' as const } : {}),
@@ -209,12 +210,10 @@ export function page(found: Read, components: string, now: Date): string {
     models.slice(0, MODELS_SHOWN).map((row) => ({
       // Calls a tracer recorded without a model name sum under "unknown"; the row says so, never reads as a model.
       cells: [
-        row.key === 'unknown' ? 'no model name recorded' : row.key,
+        modelName(row.key),
         String(row.calls),
         row.failed === undefined ? 'not known' : `${row.failed} of ${row.calls}`,
-        row.unpriced === undefined || row.unpriced === row.calls
-          ? 'not known'
-          : dollars(row.spend) + (row.unpriced ? ` + ${row.unpriced} unpriced` : ''),
+        row.price,
         seconds(row.p95),
       ],
       ...(row.calls >= 5 && row.failed === row.calls ? { tone: 'bad' as const } : {}),
@@ -237,10 +236,11 @@ export function page(found: Read, components: string, now: Date): string {
     top(said, tone, numbers, {
       problems: [usageStale, routesKnown ? undefined : 'The routes check is missing or out of date.'],
     }),
-    '<p class="note">The model router, which every program sends its model calls through: calls by program and model, how fast they answer, what they cost, and routes that cannot be used now.</p>',
+    '<p class="note">The model router, which every program sends its model calls through: calls by caller, kind of work and model, how fast they answer, what they cost, and routes that cannot be used now.</p>',
     `<div class="charts">${chart}${spend}</div>`,
-    heading(`By program, ${day ? usageDay(latest, now).said : 'no current day'}`),
-    byProgram,
+    callers(details, days, modelName, summary),
+    heading(`By kind of work, ${day ? usageDay(latest, now).said : 'no current day'}`),
+    byKind,
     heading(`By model, ${day ? usageDay(latest, now).said : 'no current day'}`),
     byModel,
     hidden.length

@@ -42,7 +42,9 @@ test('the two models left out of fourteen are counted below the table with their
     { model: 'second', calls: 12, calls_failed: 10 },
     ...busiest,
   ]);
-  assert.doesNotMatch(html, />first<|>second</);
+  const [, byModel] = html.split('<h2>By model,');
+  assert.ok(byModel);
+  assert.doesNotMatch(byModel, />first<|>second</);
   assert.ok(
     html.includes('</table><p class="note">2 more models with 23 calls are not shown, 20 of these failed.</p>'),
   );
