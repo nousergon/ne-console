@@ -28,7 +28,7 @@ const row = (day: number, more: Json = {}): Json => ({
   source: 'router',
   calls: 10,
   calls_failed: 1,
-  calls_unpriced: 1,
+  calls_unpriced: 0,
   input_tokens: 3_000_000,
   cached_tokens: 1_000_000,
   output_tokens: 1_000_000,
@@ -79,8 +79,8 @@ test('a day whose rows miss calls of its total is left out and named by its end'
 test('a missing, impossible or unpriced figure never reads as a number', () => {
   for (const more of [
     { calls_unpriced: undefined },
-    { calls_unpriced: 2 },
-    { calls_failed: undefined },
+    { calls_unpriced: 1 },
+    { calls_unpriced: 1, calls_failed: undefined },
     { spend_usd: undefined },
     { spend_usd: -1 },
   ])
@@ -128,7 +128,9 @@ test('an old, undated or unusable record gives its reason and no table', () => {
   assert.match(show(two, '2026-12-01T12:00:00Z'), /The model usage table is out of date/);
   assert.match(show(two, 'never'), /does not say when it was written/);
   assert.match(show([total(18, 3)]), /no complete day that can be used\.\nLeft out: the day ending 2026-12-19/);
-  for (const out of [show(two, '2026-12-01T12:00:00Z'), show([total(18, 3)])]) assert.doesNotMatch(out, /\|/);
+  const undated = show([total(18, 10, { day: undefined }), row(18, { day: undefined })]);
+  assert.match(undated, /no complete day that can be used\.\nLeft out: the day ending 2026-12-19 \(not a real date\)/);
+  for (const out of [show(two, '2026-12-01T12:00:00Z'), show([total(18, 3)]), undated]) assert.doesNotMatch(out, /\|/);
 });
 
 test('the text view shows the table from the stored record, and the reason when it cannot be read', async () => {

@@ -36,12 +36,15 @@ const calls = count('calls');
 const failed = count('calls_failed', 'calls');
 const unpriced = count('calls_unpriced', 'calls');
 
-/** A row's spend, unless a successful call in it has no price: more calls without a price than failed ones. */
+/**
+ * A row's spend, unless a successful call in it may have no price: its counts do not say which calls lack one, so a
+ * call without a price is known to have failed only when every call did.
+ */
 function spent(row: Json): number | undefined {
   const cost = num(row.spend_usd);
   const without = unpriced(row);
   if (cost === undefined || cost < 0 || without === undefined) return undefined;
-  return without === 0 || without <= (failed(row) ?? 0) ? cost : undefined;
+  return without === 0 || failed(row) === row.calls ? cost : undefined;
 }
 
 /** Why a day can't be used, if it can't. */
@@ -108,7 +111,7 @@ export function page(found: Read, now: Date): string {
   if (problem) return about + verdict(problem, 'unknown');
   const { used, left } = pick(found.rows, now);
   const leftOut = left.length ? `<p class="note">Left out: ${html(left.join('; '))}.</p>` : '';
-  const newest = found.rows.find((row) => isTotal(row) && row.day === used[0]);
+  const newest = found.rows.find((row) => isTotal(row) && text(row.day) === used[0]);
   if (newest === undefined)
     return about + verdict('The model usage table has no complete day that can be used.', 'unknown') + leftOut;
   const { work, note } = splitProbes(found.rows.filter((row) => isDetail(row) && used.includes(text(row.day))));
