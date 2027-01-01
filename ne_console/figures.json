@@ -249,7 +249,7 @@
       "sources": {
         "usage": "ops/checks/llm_usage/table.json"
       },
-      "sql": "select sum(json_extract(j,'$.calls')) from usage where json_extract(j,'$.category')='gen' and json_extract(j,'$.model')<>'ALL' and json_extract(j,'$.source')<>'ALL' and json_extract(j,'$.day')=(select max(json_extract(j,'$.day')) from usage where json_extract(j,'$.category')='gen')"
+      "sql": "select (select case when min(coalesce(kind in ('integer','real') and calls between 0 and 9007199254740991 and calls=cast(calls as integer),0)) then sum(calls) end from (select json_extract(j,'$.day') as day, json_extract(j,'$.calls') as calls, json_type(j,'$.calls') as kind from usage where coalesce(json_extract(j,'$.app'),json_extract(j,'$.category'))='gen' and json_extract(j,'$.model') is not 'ALL' and json_extract(j,'$.category') is not 'ALL' and json_extract(j,'$.source') is not 'ALL') where day=date(day,'+0 days') group by day order by day desc limit 1)"
     },
     {
       "page": "neo",

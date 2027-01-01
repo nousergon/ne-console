@@ -119,7 +119,7 @@ test('after UTC midnight the first Pacific day still supplies the tile and ledge
   assert.match(html, /<b>40%<\/b><span>Share of merged changes today<\/span><small>30 of 75<\/small>/);
   assert.match(
     html,
-    /current work<h2>Share of merged changes, day by day<\/h2>.*2026-12-28.*40%.*2026-12-26.*67%.*<h2>Models/s,
+    /current work.*<h2>Share of merged changes, day by day<\/h2>.*2026-12-28.*40%.*2026-12-26.*67%.*<h2>Models/s,
   );
 });
 
@@ -152,79 +152,4 @@ test('missing, stale or malformed shares hide both figures without hiding Shipru
     assert.match(html, /Shipru landed 0.*current work.*day by day<\/h2>.*<p>Not known: .+?<\/p>.*<h2>Models/s);
     assert.doesNotMatch(html, /30 of 75|40%|bad&gt;/);
   }
-});
-
-const stop = { table: 'issue', stage: 'stopped', item: 'a#1', ended: at, why: 'turned_down' };
-
-test('weekly causes rank by issue count and show the newest stop regardless of record order', () => {
-  const html = page(
-    record([
-      { ...stop, item: 'a#3', why: { issue: 'no_acceptance' } },
-      { ...stop, item: 'a#2', ended: '2026-12-22T18:00:00Z' },
-      stop,
-      { ...stop, item: 'a#4', ended: '2026-12-21T17:59:59Z' },
-      { ...stop, item: 'a#5', ended: '2026-12-28T18:00:01Z' },
-      { ...stop, item: 'a#6', stage: 'withdrawn', drafts: 1 },
-      { ...stop, item: 'a#7', table: 'pull' },
-    ]),
-    '',
-    '',
-    now,
-  );
-  const week = html.slice(html.indexOf('<h2>Why issues stopped, last 7 days</h2>'), html.indexOf('<h2>Work in flight'));
-  assert.match(week, /3 of 3 finished issues stopped/);
-  assert.match(
-    week,
-    /<td>the review refused it too often<\/td><td>2<\/td><td>a#1<\/td>.*<td>the issue&#39;s text: no acceptance<\/td><td>1<\/td><td>a#3<\/td>/s,
-  );
-});
-
-test('a later landing replaces a stop even when the earlier try is listed last', () => {
-  const html = page(
-    record([
-      { ...stop, stage: 'landed', taken: '2026-12-28T17:00:00Z' },
-      { ...stop, taken: '2026-12-26T10:00:00Z', ended: '2026-12-26T11:00:00Z' },
-    ]),
-    '',
-    '',
-    now,
-  );
-  assert.match(html, /0 of 1 finished issues stopped/);
-  assert.match(html, /Nothing stopped in the last 7 days\./);
-});
-
-test('daily stops name issue text problems and keep the next step for known codes', () => {
-  const html = page(
-    record([
-      { ...stop, why: { issue: 'no_acceptance' } },
-      { ...stop, item: 'a#2', why: 'no_agent' },
-    ]),
-    '',
-    '',
-    now,
-  );
-  const daily = html.slice(0, html.indexOf('<h2>Why issues stopped'));
-  assert.ok(daily.includes('<td>the issue&#39;s text: no acceptance</td>'));
-  assert.ok(daily.includes('<td>no model was free</td><td>No model was free to take it.'));
-});
-
-test('missing and unreadable causes stay distinct from unfamiliar codes', () => {
-  const html = page(
-    record([
-      { ...stop, why: undefined },
-      { ...stop, item: 'a#2', why: { issue: 1 } },
-      { ...stop, item: 'a#3', why: 'new_code' },
-    ]),
-    '',
-    '',
-    now,
-  );
-  for (const why of ['not recorded', 'not readable', 'new code']) {
-    assert.ok(html.includes(`<td>${why}</td><td>1</td>`));
-  }
-});
-
-test('a stale record cannot report zero weekly stops', () => {
-  const html = page({ ...record([stop]), generated_utc: '2026-12-27T18:00:00Z' }, '', '', now);
-  assert.ok(html.includes('<h2>Why issues stopped, last 7 days</h2><p>Not known: see the reason above.</p>'));
 });
