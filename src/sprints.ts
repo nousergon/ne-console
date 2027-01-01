@@ -161,10 +161,16 @@ function beside(row: Sprint, now: Date): string {
 function sprint(row: Sprint, now: Date): string {
   const c = row.counts;
   const total = size(c);
+  const title = text(row.title);
+  const week = text(row.week);
+  const hasWeek = new RegExp(String.raw`(?<!\w)${RegExp.escape(week)}(?!\w)`).test(title);
+  const start = pacific(Date.parse(text(row.starts)));
+  const due = text(row.due);
+  const dates = title.includes(start) && title.includes(due) ? '' : `: ${start} to ${due}`;
   const balanced = total === c.finished + c.not_planned + c.moved + c.left + c.open;
   return [
-    `<h2>${html(text(row.week))} — ${link(row)}</h2>`,
-    `<p>${html(pacific(Date.parse(text(row.starts))))} to ${html(text(row.due))}${row.closed_at === null ? ' (still running)' : ''}</p>`,
+    `<h2>${hasWeek ? '' : `${html(week)} — `}${link(row)}${html(dates)}</h2>`,
+    row.closed_at === null ? '<p>(still running)</p>' : '',
     `<p>${html(`${c.planned} planned, ${c.added} added: ${c.finished} finished, ${c.not_planned} dropped, ${c.moved} moved, ${c.left} left, ${c.open} open`)}</p>`,
     balanced ? '' : '<p class="problem">The counts disagree.</p>',
     `<p>${html(`${c.finished} of ${total} finished (${score(c)})`)}</p>`,
@@ -200,7 +206,7 @@ export function page(found: Json, now: Date): string {
     'plain',
     [
       { label: 'Sprints recorded', value: ordered ? String(ordered.length) : 'not known' },
-      { label: 'Finished last sprint', value: last ? score(last.counts) : 'not known' },
+      { label: 'Finished last sprint', value: last ? score(last.counts) : ordered ? 'none ended yet' : 'not known' },
     ],
     { problems: [problem] },
   );

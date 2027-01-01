@@ -72,11 +72,27 @@ const extra = {
 };
 const show = (...rows: unknown[]) => page({ generated_utc, rows }, now);
 
+test('the first sprint repeats neither its name nor its dates and needs no previous score', () => {
+  const title = 'Sprint 1: 2026-12-30 to 2027-01-04';
+  const body = show({ ...running, week: 'Sprint 1', title, due: '2027-01-04' });
+  assert.equal(body.match(/<h2>(.*?)<\/h2>/)?.[1]?.replace(/<[^>]+>/g, ''), title);
+  assert.equal(body.match(/2026-12-30/g)?.length, 1);
+  assert.match(body, /background:#f3f4f6"><b>none ended yet<\/b><span>Finished last sprint/);
+});
+
+test('a reference to Sprint 10 cannot hide the Sprint 1 label', () => {
+  const body = show({ ...closed, title: 'Planning for Sprint 10' });
+  assert.match(body, /<h2>Sprint 1 — .*Planning for Sprint 10/);
+});
+
 test('the running sprint comes first but never supplies the last closed score', () => {
-  const body = show(closed, { ...running, counts: { ...counts, planned: 10, open: 4 } });
+  const body = show({ ...closed, counts: { ...counts, planned: 9, finished: 10, moved: 0, open: 0 } }, running);
   assert.match(body, /<b>2<\/b><span>Sprints recorded/);
-  assert.match(body, /<b>50%<\/b><span>Finished last sprint/);
-  assert.match(body, /Current plan.*2026-12-30 to 2027-01-05.*still running.*Past plan.*5 of 10 finished \(50%\)/);
+  assert.match(body, /<b>91%<\/b><span>Finished last sprint/);
+  assert.match(
+    body,
+    /Current plan.*2026-12-30 to 2027-01-05<\/h2>.*still running.*Past plan.*10 of 11 finished \(91%\)/,
+  );
   assert.match(body, /8 planned, 2 added: 5 finished, 1 dropped, 2 moved, 0 left, 2 open/);
   assert.match(body, /Retro: Start earlier.*Note: Short week/);
   assert.doesNotMatch(show(running), /Retro:|Note:|counts disagree/);
