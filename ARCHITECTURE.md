@@ -39,7 +39,8 @@ One row per module. A new module adds its row.
 | `src/delivery.ts`         | Delivery: open plan items, items landed and lines of code                                                                              |
 | `src/backoffice.ts`       | Back office: waiting proposals, recent decisions and HTML forms posting to the existing writer at `/back-office/decide`                |
 | `src/costs.ts`            | Costs: month against budget, lines over, closed months and their largest lines, subscription weeks used and paid CI minutes            |
-| `src/platform.ts`         | Platform: failed units, disk, CPU and memory by service, alert delivery and the box's checks                                           |
+| `src/platform.ts`         | Platform: failed units, the busiest services, alert delivery and the box's checks                                                      |
+| `src/resources.ts`        | Resources: each resource's capacity, use, what is left and a near-the-limit sign                                                       |
 | `src/changes.ts`          | The console's change log on Platform: the newest merges, written from git history by `npm run build`                                   |
 | `src/faults.ts`           | Open faults by treatment and age, from the alert catalog load and its verdict; shown on Platform                                       |
 | `src/wiki.ts`             | Shared and per-agent wiki views from one hourly S3 snapshot; freshness and literal Markdown                                            |

@@ -119,7 +119,7 @@ test('a text figure cannot declare a numeric tolerance', () => {
 
 for (const { page, label, source, row, field, examples } of [
   {
-    page: 'platform',
+    page: 'resources',
     label: 'Memory held by services',
     source: 'units',
     row: { kind: 'service', active_state: 'active' },

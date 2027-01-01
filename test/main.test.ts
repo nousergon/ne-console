@@ -12,7 +12,7 @@ async function started(base: string) {
   return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
 }
 
-test('the menu holds the approved pages and nothing else (Work and Shipru added by the owner on 12-26; Praxis and Shipru vs Praxis removed on 12-29; Priorities asked for on 12-30; Morning Signal asked for on 01-01)', () => {
+test('the menu holds the approved pages and nothing else (Work and Shipru added by the owner on 12-26; Praxis and Shipru vs Praxis removed on 12-29; Priorities asked for on 12-30; Morning Signal and Resources asked for on 01-01)', () => {
   assert.deepEqual(
     MENU.items.map((item) => item.title),
     [
@@ -32,6 +32,7 @@ test('the menu holds the approved pages and nothing else (Work and Shipru added 
       'Back office',
       'Costs',
       'Platform',
+      'Resources',
       'Wiki',
       'Media',
     ],
@@ -136,9 +137,6 @@ test('the tile route under the base serves uncached JSON and distinguishes a til
     assert.equal(platform.headers.get('cache-control'), 'no-store');
     assert.deepEqual(await platform.json(), [
       { label: 'Units failed', value: '–' },
-      { label: 'Disk used', value: '–' },
-      { label: 'CPU used by services', value: '–' },
-      { label: 'Memory held by services', value: '–' },
       { label: 'Alert delivery', value: 'not known' },
     ]);
     const wiki = await fetch(`${url}/next/tiles/wiki`);

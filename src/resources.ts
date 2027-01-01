@@ -1,0 +1,212 @@
+/**
+ * Resources: for each thing the fleet can run out of, its capacity, its use, what is left and whether it is near the
+ * limit. It reads only records other pages already read (the units scan and size check, the plan meters, the Actions
+ * meter, Shipru's report), so each figure says the time of its reading rather than pretending to be live.
+ */
+import { type Signal, type Tile, type Tone, table, top } from './blocks.ts';
+import { actionsToday } from './costs.ts';
+import { type Read as Box, disk, scan } from './platform.ts';
+import { clock, instant, type Json, list, num, object } from './record.ts';
+import { type Meters, weekly } from './usage.ts';
+
+/** From this share used a resource is near its limit; from the second it is at it. */
+export const NEAR = 80;
+export const AT = 95;
+const WEEK_MS = 7 * 86_400_000;
+/** Shipru reads its GitHub limit from every answer; a reading older than this says nothing about now. */
+const LIMIT_MAX_MS = 30 * 60_000;
+
+export type Read = { box: Box; meters: Meters; minutes: Json; shipru: Json };
+
+type Row = {
+  name: string;
+  capacity: string;
+  used: string;
+  left: string;
+  at: string;
+  pct?: number | undefined;
+  /** Below the share but heading past the limit before it resets (a plan's pace, Actions' projection). */
+  heading?: boolean;
+  note?: string | undefined;
+  /** A resource judged elsewhere (the disk, by its alarms): no sign here, so the two can never disagree. */
+  elsewhere?: string;
+};
+
+type Sign = 'at' | 'near' | 'room' | 'not known' | 'elsewhere';
+/** The sign: at or near the limit, room below it, not known without a figure. */
+export function sign(row: Pick<Row, 'pct' | 'heading' | 'elsewhere'>): Sign {
+  if (row.elsewhere) return 'elsewhere';
+  if (row.pct === undefined) return 'not known';
+  return row.pct >= AT ? 'at' : row.pct >= NEAR || row.heading ? 'near' : 'room';
+}
+/** Near is said in words; only at the limit, or not known, colours the verdict. */
+const TONE: Record<Sign, Tone> = {
+  at: 'bad',
+  near: 'plain',
+  room: 'plain',
+  'not known': 'unknown',
+  elsewhere: 'plain',
+};
+/** A row's colour: amber also for near, so it stands out in the table. */
+const ROW: Record<Sign, Tone> = {
+  at: 'bad',
+  near: 'unknown',
+  room: 'plain',
+  'not known': 'unknown',
+  elsewhere: 'plain',
+};
+const SAID: Record<Exclude<Sign, 'elsewhere'>, string> = {
+  at: 'At the limit',
+  near: 'Near the limit',
+  room: 'Room',
+  'not known': 'Not known',
+};
+const words = (row: Row): string => row.elsewhere ?? SAID[sign(row) as Exclude<Sign, 'elsewhere'>];
+
+const gib = (bytes: number): string => `${(bytes / 1_073_741_824).toFixed(1)} GiB`;
+const mib = (bytes: number): string => `${Math.round(bytes / 1_048_576)} MiB`;
+const share = (pct: number): string => `${Math.round(pct)}%`;
+
+/** A plan's week: used, and on pace for how much by its reset, which is what decides whether it runs out first. */
+export function plan(name: string, found: Json, now: Date): Row {
+  const week = weekly(found, now, name);
+  if (week.used === undefined || week.resets === undefined)
+    return {
+      name: `${name} plan, this week`,
+      capacity: '100%',
+      used: '–',
+      left: '–',
+      at: 'not known',
+      note: week.problem,
+    };
+  const gone = Math.min(1, Math.max(0, 1 - (week.resets.getTime() - now.getTime()) / WEEK_MS));
+  // Early in the week one hour's use says little: the pace counts only after a day has passed.
+  const pace = gone >= 1 / 7 ? week.used / gone : undefined;
+  const at = instant(object(found.meter).observed_at);
+  return {
+    name: `${name} plan, this week`,
+    capacity: '100%',
+    used: share(week.used),
+    left: share(100 - week.used),
+    at: at === undefined ? 'not known' : clock(new Date(at)),
+    pct: week.used,
+    heading: pace !== undefined && pace >= 100,
+    note: `resets ${clock(week.resets)}${pace === undefined ? '' : `; on pace for ${share(pace)} by then`}`,
+  };
+}
+
+/** Shipru's GitHub token: the limit GitHub states with every answer, and what is left of it. */
+export function githubLimit(report: Json, now: Date): Row {
+  const row = list(report.rows).find((one) => one.table === 'github_limit') ?? {};
+  const limit = num(row.limit);
+  const remaining = num(row.remaining);
+  const read = instant(row.read_at);
+  const name = "Shipru's GitHub limit, this hour";
+  if (limit === undefined || remaining === undefined || read === undefined || now.getTime() - read > LIMIT_MAX_MS)
+    return { name, capacity: '–', used: '–', left: '–', at: 'not known', note: 'Shipru does not report it yet' };
+  const resets = instant(row.resets);
+  return {
+    name,
+    capacity: limit.toLocaleString('en-US'),
+    used: (limit - remaining).toLocaleString('en-US'),
+    left: remaining.toLocaleString('en-US'),
+    at: clock(new Date(read)),
+    pct: limit > 0 ? (100 * (limit - remaining)) / limit : undefined,
+    ...(resets === undefined ? {} : { note: `resets ${clock(new Date(resets))}` }),
+  };
+}
+
+export function page(found: Read, now: Date): string {
+  const units = scan(found.box, now);
+  const host = units.known ? object(found.box.host) : {};
+  const scanned = found.box.unitsAt && units.known ? clock(new Date(found.box.unitsAt)) : 'not known';
+  const held = units.services.map((row) => num(row.memory_current_bytes));
+  const heldKnown = units.known && held.some((one) => one !== undefined);
+  const heldSum = held.reduce<number>((sum, one) => sum + (one ?? 0), 0);
+  const total = num(host.mem_total_bytes);
+  const free = num(host.mem_available_bytes);
+  const memory: Row = {
+    name: 'Server memory',
+    capacity: total === undefined ? 'not known' : gib(total),
+    used:
+      total !== undefined && free !== undefined ? gib(total - free) : heldKnown ? `${mib(heldSum)} by services` : '–',
+    left: free === undefined ? '–' : gib(free),
+    at: scanned,
+    ...(total !== undefined && free !== undefined && total > 0 ? { pct: (100 * (total - free)) / total } : {}),
+    ...(total === undefined && units.known ? { note: 'the scan does not give the total yet' } : {}),
+  };
+  const vcpus = num(host.vcpus);
+  const load = num(host.load_1m);
+  const cpu: Row = {
+    name: 'Server CPU',
+    capacity: vcpus === undefined ? 'not known' : `${vcpus} vCPUs`,
+    used: load === undefined ? '–' : `load ${load.toFixed(2)}`,
+    left: vcpus === undefined || load === undefined ? '–' : `${Math.max(0, vcpus - load).toFixed(2)} vCPUs`,
+    at: scanned,
+    ...(vcpus && load !== undefined ? { pct: (100 * load) / vcpus } : {}),
+    note: 'load over the last minute',
+  };
+  const space = disk(found.box, now);
+  const diskRow: Row = {
+    name: 'Server disk',
+    capacity: '100%',
+    used: space.pct === undefined ? '–' : share(space.pct),
+    left: space.pct === undefined ? '–' : share(100 - space.pct),
+    at: space.pct === undefined ? 'not known' : space.day,
+    ...(space.pct === undefined ? {} : { elsewhere: 'Judged by its alarms' }),
+    note: 'read once a day; a firing disk alarm is an open fault on Platform',
+  };
+  const plans = found.meters.map(({ name, found: one }) => plan(name, one, now));
+  const actions = actionsToday(found.minutes, now);
+  const generated = instant(found.minutes.generated_utc);
+  const minutes: Row = {
+    name: 'GitHub Actions minutes, today',
+    capacity: actions.cap === undefined ? 'not known' : actions.cap.toLocaleString('en-US'),
+    used: actions.soFar,
+    left:
+      actions.cap === undefined || actions.used === undefined ? '–' : String(Math.max(0, actions.cap - actions.used)),
+    at: actions.problem || generated === undefined ? 'not known' : clock(new Date(generated)),
+    ...(actions.cap && actions.used !== undefined ? { pct: (100 * actions.used) / actions.cap } : {}),
+    heading: actions.cap !== undefined && actions.projected !== undefined && actions.projected > actions.cap,
+    note: actions.problem ?? `heading for ${actions.projected ?? '–'} by the end of the UTC day`,
+  };
+  const rows = [memory, cpu, diskRow, ...plans, minutes, githubLimit(found.shipru, now)];
+  const signals: Signal[] = rows.map((row) => [row.name, TONE[sign(row)]]);
+  const near = rows
+    .filter((row) => ['at', 'near'].includes(sign(row)))
+    .map((row) => `${row.name} (${sign(row) === 'at' ? 'at' : 'near'} the limit)`);
+  const said = near.length ? `At or near a limit: ${near.join(', ')}` : 'Every resource that can be read has room';
+  const numbers: Tile[] = [
+    {
+      label: 'Memory held by services',
+      value: heldKnown ? mib(heldSum) : '–',
+      note: total === undefined ? `read ${scanned}` : `of ${gib(total)}; read ${scanned}`,
+      tone: units.known ? 'plain' : 'unknown',
+    },
+    {
+      label: 'Server CPU now',
+      value: cpu.pct === undefined ? '–' : share(cpu.pct),
+      note: `load over the last minute on all vCPUs; read ${scanned}`,
+      tone: cpu.pct === undefined ? 'unknown' : 'plain',
+    },
+    {
+      label: 'Disk used',
+      value: space.pct === undefined ? '–' : `${space.pct.toFixed(1)}%`,
+      // The box's own disk alarms judge the disk, and a firing one is an open fault on Platform.
+      note: `on ${space.day}; the disk alarms judge it, and a firing one is an open fault on Platform`,
+      tone: space.pct === undefined ? 'unknown' : 'plain',
+    },
+  ];
+  return [
+    top(`${said}.`, 'plain', numbers, { signals }),
+    `<p class="note">What the fleet can run out of: each resource's capacity, its use, what is left, and a sign from ${NEAR}% used (near the limit) and ${AT}% (at it). A plan counts as near when its pace would reach the limit before it resets, and Actions minutes by today's projection. Every figure gives the time it was read; none is live.</p>`,
+    table(
+      ['Resource', 'Capacity', 'Used', 'Left', 'Read', 'Sign', 'Note'],
+      rows.map((row) => ({
+        cells: [row.name, row.capacity, row.used, row.left, row.at, words(row), row.note ?? ''],
+        tone: ROW[sign(row)],
+      })),
+      'No resource could be read.',
+    ),
+  ].join('');
+}

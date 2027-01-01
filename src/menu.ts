@@ -25,6 +25,7 @@ export const MENU: Menu = {
     { slug: 'back-office', title: 'Back office', group: 'Organisation' },
     { slug: 'costs', title: 'Costs', group: 'Organisation' },
     { slug: 'platform', title: 'Platform', group: 'Organisation' },
+    { slug: 'resources', title: 'Resources', group: 'Organisation' },
     { slug: 'wiki', title: 'Wiki', group: 'Organisation' },
     { slug: 'media', title: 'Media', group: 'Organisation' },
   ],
