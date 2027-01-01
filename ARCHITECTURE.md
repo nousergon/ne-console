@@ -10,8 +10,8 @@ One row per module. A new module adds its row.
 | `src/text.ts`             | A page as plain text (colours in words, tables as rows, and literal preformatted text) for readers who cannot open the console         |
 | `src/blocks.ts`           | The parts every page is built from: verdict line, number tiles, tables, check table, number formats                                    |
 | `src/chart.ts`            | An inline SVG line chart with dated marks                                                                                              |
-| `src/home.ts`             | Home: the verdict, six numbers, asks, overnight, runners and one row per page                                                          |
-| `src/actions.ts`          | Home's asks waiting on the operator, from the open-asks check's record                                                                 |
+| `src/home.ts`             | Home: the verdict, six numbers, queue, overnight, runners and one row per page                                                         |
+| `src/actions.ts`          | Home's waiting count and table from the ordered queue of merges and asks or the legacy open-asks record                                |
 | `src/now.ts`              | Home's working-now table: each runner's Working, Idle, Not responding or Unknown line                                                  |
 | `src/overnight.ts`        | Home's overnight block: faults opened since 7 PM PT and merges by repository                                                           |
 | `src/usage.ts`            | Home's weekly model limits used, from each subscription meter's record                                                                 |

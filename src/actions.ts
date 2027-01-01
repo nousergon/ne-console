@@ -1,7 +1,4 @@
-/**
- * The asks waiting on the operator, read from the open-asks check's record in S3. The check lists every open ask
- * issue and measures its closing condition; this only shows that list. Nothing here touches the database or GitHub.
- */
+/** Home shows the operator's queue in record order. Only the old open-asks rows need a due-date check. */
 import { away, html } from './page.ts';
 import { head, type Json, problem, type Record_, text } from './record.ts';
 
@@ -21,19 +18,38 @@ const OUTCOME: Record<string, string> = {
  */
 export function split(rows: Json[], now: Date): { now: Json[]; later: Json[] } {
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' }).format(now);
-  const later = (row: Json): boolean => /^\d{4}-\d{2}-\d{2}$/.test(text(row.due)) && text(row.due) > today;
+  const later = (row: Json): boolean =>
+    !('kind' in row) && /^\d{4}-\d{2}-\d{2}$/.test(text(row.due)) && text(row.due) > today;
   return { now: rows.filter((row) => !later(row)), later: rows.filter(later) };
 }
 
-/** How many asks wait on the operator now: due now and not already met. */
+/** Count every queued item and only the due, unmet asks from the old record. */
 export const waiting = (rows: Json[], now: Date): number =>
-  split(rows, now).now.filter((row) => text(row.outcome) !== 'MET').length;
+  split(rows, now).now.filter((row) => 'kind' in row || text(row.outcome) !== 'MET').length;
 
-/** The list as HTML: its problem line first when there is one, then one row per ask. */
+function how(row: Json): string | undefined {
+  if (row.kind === 'ask') return 'Open it';
+  if (row.kind !== 'merge') return undefined;
+  if (row.step === 'button') return 'Merge it';
+  const command = text(row.command);
+  if (row.step === 'command' && command.trim()) return `Run this: <code>${html(command)}</code>`;
+  return undefined;
+}
+
+function action(row: Json): string {
+  const title = text(row.title);
+  const item = html(text(row.item));
+  const url = URL.parse(text(row.url));
+  const step = title.trim() && item.trim() && how(row);
+  if (!step || url?.protocol !== 'https:' || url.host !== 'github.com' || url.username || url.password)
+    return `<tr><td>${html(title)}</td><td>${item}</td><td>can't be read</td></tr>`;
+  return `<tr><td>${away(url.href, title)}</td><td>${item}</td><td>${step}</td></tr>`;
+}
+
 export function asks(found: Record_, now: Date): string {
   // An unread, old or failed list shows only why: its last rows are not shown as current.
   if (problem(found, now, WHAT)) return head(found, now, WHAT);
-  const top = `${head(found, now, WHAT)}<p class="note">A job rebuilds this list from GitHub every 5 minutes, and an ask leaves it when its issue closes or is answered. If the job stops, this block turns red and says when it last ran.</p>`;
+  const top = `${head(found, now, WHAT)}<p class="note">A job rebuilds this list from GitHub every 5 minutes. An ask leaves it when its issue closes or is answered, and a pull request leaves it when it is merged. If the job stops, this block turns red and says when it last ran.</p>`;
   const { now: due, later } = split(found.rows, now);
   const first = later
     .map((row) => text(row.due))
@@ -45,6 +61,7 @@ export function asks(found: Record_, now: Date): string {
   if (due.length === 0) return `${top}<p>Nothing is waiting on you.</p>${note}`;
   const rows = due
     .map((row) => {
+      if ('kind' in row) return action(row);
       const repo = text(row.repo);
       const number = typeof row.number === 'number' ? row.number : 0;
       const outcome = text(row.outcome);
@@ -54,5 +71,5 @@ export function asks(found: Record_, now: Date): string {
       return `<tr><td>${away(link, text(row.title) || `${repo}#${number}`)}</td><td>${html(`${repo}#${number}`)}</td><td>${html(meaning)}${reason ? ` ${html(reason)}` : ''}</td></tr>`;
     })
     .join('');
-  return `${top}<table><thead><tr><th>Ask</th><th>Where</th><th>State</th></tr></thead><tbody>${rows}</tbody></table>${note}`;
+  return `${top}<table><thead><tr><th>To do</th><th>Where</th><th>How</th></tr></thead><tbody>${rows}</tbody></table>${note}`;
 }
