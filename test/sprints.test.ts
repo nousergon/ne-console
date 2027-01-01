@@ -119,6 +119,28 @@ test('a track outside the plan cannot hide the sprint or mix its issues with unt
   assert.match(body, /Patch.*<h4>tasks#9<\/h4><ul>.*Report.*Repair.*Not on a track.*First loose.*Second loose/);
 });
 
+test('an issue that left or moved stays visible both on its track and beside the plan', () => {
+  for (const state of ['left', 'moved']) {
+    const body = show({
+      ...running,
+      tracks: [track],
+      items: [{ ...item, state }],
+      ad_hoc: [{ ...extra, item: item.item, title: item.title }],
+    });
+    assert.match(body, new RegExp(`Delivery.*Report</a> — ${state}.*Beside the plan.*Report</a> — open`));
+  }
+});
+
+test('an open planned issue cannot also appear beside the plan', () => {
+  const items = [{ ...item, item: extra.item, state: 'open' }];
+  assert.match(show({ ...running, items, ad_hoc: [extra] }), /malformed/);
+});
+
+test('a repeated issue within either list is malformed', () => {
+  assert.match(show({ ...running, items: [item, item] }), /malformed/);
+  assert.match(show({ ...running, ad_hoc: [extra, extra] }), /malformed/);
+});
+
 test('unbegun issues remain visible oldest first without inflating the begun count or finished share', () => {
   const ad_hoc = [
     { ...extra, item: 'work#5', title: 'Newer', opened: '2026-12-29', begun: true },

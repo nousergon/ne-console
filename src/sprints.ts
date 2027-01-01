@@ -56,11 +56,13 @@ function valid(row: Json): row is Sprint {
       return false;
     tracks.add(key);
   }
-  const seen = new Set<string>();
-  const issue = (one: Json) => {
+  const departed = ['moved', 'left'];
+  const seen = new Map<string, string>();
+  const issue = (one: Json, adHoc = false) => {
     const key = text(one.item);
-    if (!key || seen.has(key)) return false;
-    seen.add(key);
+    const previous = seen.get(key);
+    if (!key || (previous !== undefined && !(adHoc && departed.includes(previous)))) return false;
+    seen.set(key, text(one.state));
     return named(one) && optional(one.why) && optional(one.track);
   };
   const states = ['open', 'finished', 'not planned'];
@@ -70,11 +72,11 @@ function valid(row: Json): row is Sprint {
         issue(one) &&
         typeof one.added === 'boolean' &&
         typeof one.was_ad_hoc === 'boolean' &&
-        [...states, 'moved', 'left'].includes(text(one.state)),
+        [...states, ...departed].includes(text(one.state)),
     ) &&
     list(row.ad_hoc).every(
       (one) =>
-        issue(one) &&
+        issue(one, true) &&
         date(one.opened) &&
         typeof one.begun === 'boolean' &&
         states.includes(text(one.state)) &&
