@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { type IncomingMessage, request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -172,6 +172,14 @@ test('a save keeps the order, turns Pacific time into UTC in winter and summer, 
   assert.deepEqual(await saved(`${good}&defaults=1`), stamp);
   const chosen = { event: 'shipru-switches', outcome: 'saved', reason: 'chosen' };
   assert.deepEqual(events, [chosen, chosen, chosen, chosen, { ...chosen, reason: 'defaults' }]);
+});
+
+test('a save never lets other users on the host read the email, and Shipru can still read it by group', async (t) => {
+  const { file, post } = await start(t);
+  const umask = process.umask(0o022);
+  t.after(() => process.umask(umask));
+  assert.equal((await post()).status, 303);
+  assert.equal((await stat(file)).mode & 0o777, 0o640);
 });
 
 test('a write that breaks off leaves what was there and no draft', async (t) => {

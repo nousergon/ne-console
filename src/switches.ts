@@ -85,11 +85,14 @@ export function choose(
   return { choice: { write, review, parallel, until: new Date(until).toISOString().replace('.000Z', 'Z') } };
 }
 
-/** Shipru may read the file at any moment, so it is written in full under another name, then renamed. */
+/**
+ * Shipru may read the file at any moment, so it is written in full under another name, then renamed.
+ * It holds an email, so only its owner and its group can read it: Shipru may run as another user in that group.
+ */
 export async function save(folder: string, choice: Json): Promise<void> {
   const draft = join(folder, `.shipru.json.${randomUUID()}`);
   try {
-    await writeFile(draft, JSON.stringify(choice), { flag: 'wx', flush: true });
+    await writeFile(draft, JSON.stringify(choice), { flag: 'wx', flush: true, mode: 0o640 });
     await rename(draft, join(folder, 'shipru.json'));
   } catch (error) {
     await rm(draft, { force: true }).catch(() => undefined);
