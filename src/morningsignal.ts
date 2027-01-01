@@ -164,19 +164,24 @@ export function choices(record: Json, now: Date) {
   const { value } = fresh({ generated_at: record.read_at, models: record.models }, now, 3 * 3_600_000, 'model list', {
     models: 'list',
   });
+  if (!value.models) return;
+  const seen = new Set<string>();
   const names = new Map<string, string>();
   for (const row of list(value.models)) {
     const id = text(row.id).trim();
-    const name = text(row.display_name).trim();
-    const description = text(row.description).trim();
-    if (!id || !name || names.has(id)) return;
     if (row.description != null && typeof row.description !== 'string') return;
-    names.set(id, description ? `${name}, ${description}` : '');
+    if (!id) continue;
+    if (seen.has(id)) return;
+    seen.add(id);
+    const name = text(row.display_name).trim();
+    if (!name) continue;
+    const description = text(row.description).trim();
+    names.set(id, description ? `${name}, ${description}` : name);
   }
-  return names.size ? names : undefined;
+  return names;
 }
 
-function current(pick: Json | undefined, names: Map<string, string> | undefined) {
+function current({ pick, models }: Awaited<ReturnType<typeof read>>, names: Map<string, string> | undefined) {
   if (pick === undefined) {
     const matches = names && [...names].filter(([, name]) => name === DEFAULT);
     return { label: `${DEFAULT} (the setting)`, selected: matches?.length === 1 ? matches[0]?.[0] : undefined };
@@ -185,14 +190,17 @@ function current(pick: Json | undefined, names: Map<string, string> | undefined)
   const by = text(pick.by).trim();
   const at = instant(pick.at);
   if (!model || !by || at === undefined) return { label: 'not known: the setting could not be read' };
-  const name = names && !names.has(model) ? `${model} (not in the router's list)` : names?.get(model) || model;
-  return { label: `${name} — picked by ${by}, ${date.format(at)} ${when(at)}`, selected: model };
+  let name = names?.get(model);
+  if (names && !name && !list(models.models).some((row) => text(row.id).trim() === model)) {
+    name = `${model} (not in the router's list)`;
+  }
+  return { label: `${name ?? model} — picked by ${by}, ${date.format(at)} ${when(at)}`, selected: model };
 }
 
 export function page(found: Awaited<ReturnType<typeof read>>, now: Date, action?: string): string {
   const names = choices(found.models, now);
-  const { label: model, selected } = current(found.pick, names);
-  const available = names && [...names].filter(([, name]) => name);
+  const { label: model, selected } = current(found, names);
+  const available = names && [...names];
   const form =
     action && available?.length
       ? `<form method="post" action="${html(action)}"><select name="model" aria-label="Model" required>
@@ -227,7 +235,11 @@ export function page(found: Awaited<ReturnType<typeof read>>, now: Date, action?
     form ||
       (available?.length
         ? available.map(([, name]) => `<p>${html(name)}</p>`).join('')
-        : problems(['not known: the model list is unreadable or out of date'])),
+        : problems([
+            names
+              ? 'not known: the model list offers no model'
+              : 'not known: the model list is unreadable or out of date',
+          ])),
     heading('Last 14 days'),
     found.feed ? '' : problems(['not known: the feed could not be read']),
     table(['Episode', 'Day', 'Time', 'Model', 'Note'], rows, UNKNOWN),

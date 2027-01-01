@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { OWN } from '../src/main.ts';
-import { page, read, SETTING } from '../src/morningsignal.ts';
+import { MODEL_PATH, page, read, SETTING } from '../src/morningsignal.ts';
 import type { S3 } from '../src/s3.ts';
 import { text } from '../src/text.ts';
 
@@ -9,7 +9,7 @@ const now = new Date('2027-01-02T15:10:00Z');
 const pick = { model: 'gpt-sol-plan', by: 'owner', at: '2027-01-02T15:00:00Z' };
 const models = [
   { id: 'other', mode: 'api', display_name: 'GPT Sol', description: 'per call' },
-  { id: 'hidden', mode: 'api', display_name: 'Hidden', description: '' },
+  { id: 'hidden', mode: 'plan' },
   { id: pick.model, mode: 'plan', display_name: 'GPT Sol', description: 'subscription' },
 ];
 const router = { read_at: pick.at, models };
@@ -45,7 +45,6 @@ test('models sharing a name stay distinct in router order and the pick uses Paci
   const out = text(page(await load(), now));
   assert.match(out, /GPT Sol, subscription — picked by owner, 2 Jan 7:00 AM PT/);
   assert.match(out, /Model list\nGPT Sol, per call\nGPT Sol, subscription/);
-  assert.doesNotMatch(out, /Hidden/);
 });
 
 test('only a missing setting uses the default, never a denied or partial read', async () => {
@@ -110,29 +109,54 @@ test('a cached read just before Pacific midnight cannot hide the new day', async
   assert.match(await show('2027-01-02T08:00:00Z'), /2027-01-02/);
 });
 
-test('the picker excludes undescribed rows and disappears for missing config, duplicate ids or stale data', async () => {
-  const found = await load();
-  const action = '/own/morning-signal/model';
-  const out = page(found, now, action);
+test('two unnamed models leave nine choices, including a model with only a name', async () => {
+  const rows = [
+    ...models,
+    { id: 'm1', display_name: 'Model One' },
+    { id: 'unnamed' },
+    ...Array.from({ length: 6 }, (_, i) => ({ id: `extra-${i}`, display_name: `Extra ${i}`, description: '' })),
+  ];
+  const found = await load(pick, rss, { ...router, models: rows });
+  const out = page(found, now, MODEL_PATH);
   assert.match(out, /<select name="model"/);
   assert.match(out, /<option value="gpt-sol-plan" selected>GPT Sol, subscription<\/option>/);
   assert.match(out, /<button>Use from the next run<\/button>/);
-  assert.doesNotMatch(out, /Hidden/);
+  assert.equal(out.match(/<option /g)?.length, 9);
+  assert.match(out, /<option value="m1">Model One<\/option>/);
+  assert.doesNotMatch(out, /value="(?:hidden|unnamed)"/);
   assert.doesNotMatch(page(found, now), /<form/);
-  assert.doesNotMatch(page(found, new Date('2027-01-02T18:00:01Z'), action), /<form/);
-  const duplicate = await load(pick, rss, { ...router, models: [...models, models[0]] });
-  assert.doesNotMatch(page(duplicate, now, action), /<form/);
+  assert.doesNotMatch(page(found, new Date('2027-01-02T18:00:01Z'), MODEL_PATH), /<form/);
+});
+
+test('an unnamed current model is still in the router but cannot be reselected', async () => {
+  const found = await load({ ...pick, model: 'hidden' });
+  const out = page(found, now, MODEL_PATH);
+  assert.match(out, /hidden — picked by owner/);
+  assert.match(out, /<option value="" disabled selected>/);
+});
+
+test('rows without ids or names cannot supply a choice', async () => {
+  const rows = [{ display_name: 'No id' }, { id: 'hidden' }];
+  const out = page(await load(pick, rss, { ...router, models: rows }), now, MODEL_PATH);
+  assert.doesNotMatch(out, /<form/);
+  assert.match(out, /the model list offers no model/);
+});
+
+test('duplicate ids and non-text descriptions invalidate even a partly named list', async () => {
+  for (const row of [models[0], { id: 'hidden', display_name: 'Duplicate' }, { id: 'bad', description: 1 }]) {
+    const found = await load(pick, rss, { ...router, models: [...models, row] });
+    assert.doesNotMatch(page(found, now, MODEL_PATH), /<form/);
+  }
 });
 
 test('a partial setting or ambiguous default cannot preselect a model', async () => {
   const missing = new Error('S3 answered 404');
   const duplicate = { ...models[2], id: 'another' };
-  const action = '/own/morning-signal/model';
   for (const found of [
     await load({ model: pick.model }),
     await load(missing, rss, { ...router, models: [...models, duplicate] }),
   ]) {
-    assert.match(page(found, now, action), /<option value="" disabled selected>/);
+    assert.match(page(found, now, MODEL_PATH), /<option value="" disabled selected>/);
   }
-  assert.match(page(await load(missing), now, action), /<option value="gpt-sol-plan" selected>/);
+  assert.match(page(await load(missing), now, MODEL_PATH), /<option value="gpt-sol-plan" selected>/);
 });

@@ -64,7 +64,7 @@ function start(t: TestContext, base = '') {
   const models = [
     { id: 'other', display_name: 'Other', description: 'another' },
     { id: 'gpt-sol', display_name: 'GPT Sol', description: 'subscription' },
-    { id: 'hidden', display_name: 'Hidden' },
+    { id: 'hidden' },
   ];
   const state = { read_at: new Date().toISOString(), models };
   const s3: S3 = { list: async () => [], get: async () => JSON.stringify(state) };
