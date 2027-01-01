@@ -1,13 +1,14 @@
 /**
  * Models: what each language model used and cost over the last complete usage days, from the router's daily usage
- * table. A figure is the sum of every row of its model, or it is not known: never a sum of a part.
+ * table. A figure is the sum of every row of its model, or it is not known: never a sum of a part. Below it, who
+ * uses which model.
  */
 import { heading, pct, table, usageDay, usageEnd, verdict } from './blocks.ts';
-import { modelKey, splitProbes } from './callers.ts';
+import { callers, modelKey, modelName, splitProbes } from './callers.ts';
 import { html } from './page.ts';
 import { dollars, isCount } from './price.ts';
 import { DAILY_MAX_MS, instant, type Json, num, stale, text, time } from './record.ts';
-import { DAY, isDetail, isTotal, modelName, type Read } from './router.ts';
+import { DAY, isDetail, isTotal, type Read } from './router.ts';
 
 const DAYS_SHOWN = 7;
 const UNKNOWN = 'not known';
@@ -107,13 +108,19 @@ function cells(model: string, rows: Json[]): string[] {
 
 export function page(found: Read, now: Date): string {
   const about = '<p class="note">Every language model we use: what it cost, what it wrote, and how good that was.</p>';
-  const problem = found.problem ?? stale({ generated_utc: found.written }, now, DAILY_MAX_MS, 'model usage table');
-  if (problem) return about + verdict(problem, 'unknown');
+  if (found.problem) return about + verdict(found.problem, 'unknown');
+  const old = stale({ generated_utc: found.written }, now, DAILY_MAX_MS, 'model usage table');
+  if (old) return about + verdict(old, 'unknown') + callers([]);
   const { used, left } = pick(found.rows, now);
   const leftOut = left.length ? `<p class="note">Left out: ${html(left.join('; '))}.</p>` : '';
   const newest = found.rows.find((row) => isTotal(row) && text(row.day) === used[0]);
   if (newest === undefined)
-    return about + verdict('The model usage table has no complete day that can be used.', 'unknown') + leftOut;
+    return (
+      about +
+      verdict('The model usage table has no complete day that can be used.', 'unknown') +
+      leftOut +
+      callers(found.rows)
+    );
   const { work, note } = splitProbes(found.rows.filter((row) => isDetail(row) && used.includes(text(row.day))));
   const models = [...Map.groupBy(work, (row) => modelKey(row) || 'unknown')]
     .map(([model, rows]) => ({ model, rows, calls: sum(rows, calls) ?? 0 }))
@@ -130,5 +137,6 @@ export function page(found: Read, now: Date): string {
     note,
     `<p class="note">The newest day used is ${html(usageDay(newest, now).said)}.</p>`,
     leftOut,
+    callers(found.rows),
   ].join('');
 }

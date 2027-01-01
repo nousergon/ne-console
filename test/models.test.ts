@@ -61,6 +61,7 @@ const table = [
 test('a wrong sum, a split model name or a test call cannot change a cell', () => {
   const out = show(two);
   assert.ok(out.includes(`## What each model used and cost, last 2 complete days\n${table}\nTest calls: 5 on 1 model`));
+  assert.match(out, /## Who uses which model, last 2 complete days\n.*\| a \| flat \| 20 \|/s);
 });
 
 test('a row without its output count cannot give a partial output or price per token', () => {
@@ -110,9 +111,9 @@ test('only the seven newest good days are summed, and every newer bad or absent 
   assert.match(out, /last 7 complete days\n/);
   assert.match(out, /\| paid \| 70 \|/);
   assert.ok(
-    out.endsWith(
+    out.includes(
       'Left out: the day of 2026-12-32 (not a real date); the day ending 2026-12-15 (no total); ' +
-        'the day of 2026-12-11 (no rows); the day ending 2026-12-11 (not complete).\n',
+        'the day of 2026-12-11 (no rows); the day ending 2026-12-11 (not complete).\n\n## Who uses',
     ),
   );
 });
