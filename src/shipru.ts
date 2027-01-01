@@ -104,6 +104,19 @@ export function shareDays(found: Json, now: Date): Share {
   return days.length ? { rows: days } : { rows: [], problem: 'no share rows' };
 }
 
+function modelCost(row: Json): string {
+  const cost = num(row.usd);
+  const unknown = num(row.unknown_cost);
+  const { sessions } = row;
+  const comparison = row.table === 'compare';
+  const allUnknown = count(sessions) && unknown === sessions;
+  if (cost === 0 && unknown !== undefined && unknown > 0 && (comparison || allUnknown)) return 'on a plan';
+  if (comparison) return usd(cost);
+  if (cost === undefined || cost < 0 || !count(unknown) || !count(sessions) || unknown > sessions) return 'not known';
+  const amount = `$${cost.toFixed(2)}`;
+  return unknown > 0 && unknown < sessions ? `${amount}, ${unknown} of ${sessions} sessions not known` : amount;
+}
+
 export function page(record: Json, work: string, components: string, now: Date, share = shareDays({}, now)): string {
   const read = fresh(record, now, SHIPRU_MAX_MS, 'Shipru record', { rows: 'list' });
   const rows = read.problem ? [] : list(read.value.rows);
@@ -169,36 +182,44 @@ export function page(record: Json, work: string, components: string, now: Date, 
     read.problem ? 'Not known: see the reason above.' : 'Nothing stopped in the last 24 hours.',
   );
   const models = table(
-    ['Model', 'Role', 'Sessions', 'Landed', 'Cost'],
+    ['Model', 'Role', 'Sessions', 'Landed', 'Minutes per session', 'Cost'],
     rows
       .filter((row) => row.table === 'model')
-      .map((row) => ({
-        cells: [
-          text(row.model),
-          text(row.role),
-          String(num(row.sessions) ?? 0),
-          String(num(row.landed) ?? 0),
-          usd(num(row.usd)),
-        ],
-      })),
-    read.problem ? 'Not known: see the reason above.' : 'No model ran today.',
+      .map((row) => {
+        const { sessions, landed, ended } = row;
+        const minutes = num(row.minutes);
+        const finished =
+          count(landed) && count(ended) && landed <= ended ? `${landed} of ${ended} finished` : 'not known';
+        const average =
+          count(sessions) && sessions > 0 && minutes !== undefined && minutes >= 0
+            ? String(Math.round(minutes / sessions))
+            : 'not known';
+        return {
+          cells: [
+            text(row.model),
+            text(row.role),
+            count(sessions) ? String(sessions) : 'not known',
+            row.role === 'reviewer' ? '–' : finished,
+            sessions === 0 ? '–' : average,
+            modelCost(row),
+          ],
+        };
+      }),
+    read.problem ? 'Not known: see the reason above.' : 'No model has run yet.',
   );
   const comparison = table(
     ['Model', 'Solved', 'Minutes', 'Cost'],
     rows
       .filter((row) => row.table === 'compare')
       .sort((a, b) => (num(b.solved) ?? 0) - (num(a.solved) ?? 0) || (num(a.minutes) ?? 0) - (num(b.minutes) ?? 0))
-      .map((row) => {
-        const cost = num(row.usd);
-        return {
-          cells: [
-            text(row.model),
-            `${num(row.solved) ?? 0} of ${num(row.of) ?? 0}`,
-            String(num(row.minutes) ?? 0),
-            (num(row.unknown_cost) ?? 0) > 0 && cost === 0 ? 'on a plan' : usd(cost),
-          ],
-        };
-      }),
+      .map((row) => ({
+        cells: [
+          text(row.model),
+          `${num(row.solved) ?? 0} of ${num(row.of) ?? 0}`,
+          String(num(row.minutes) ?? 0),
+          modelCost(row),
+        ],
+      })),
     read.problem ? 'Not known: see the reason above.' : 'No comparison yet.',
   );
   return [
@@ -213,7 +234,7 @@ export function page(record: Json, work: string, components: string, now: Date, 
       share.rows.map(({ day, author, merged, percent }) => ({ cells: [day, String(author), String(merged), percent] })),
       `Not known: ${share.problem}`,
     ),
-    `<h2>Models</h2>${models}`,
+    `<h2>Models</h2><p class="note">${html("These totals go back as far as Shipru's record, beyond a single day.")}</p>${models}`,
     `<h2>Which model solves most</h2><p class="note">${html('Every night each model tries issues that were solved before. A task counts as solved when the tests of the real change pass.')}</p>${comparison}`,
     read.problem ? '' : pairs(rows),
     read.problem ? '' : notes(rows),

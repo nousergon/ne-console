@@ -6,6 +6,43 @@ const now = new Date('2026-12-28T18:00:00Z');
 const at = new Date(now.getTime() - 600_000).toISOString();
 const record = (rows: Record<string, unknown>[]) => ({ generated_utc: at, cadence_minutes: 30, rows });
 
+const writer = { table: 'model', model: 'alpha', role: 'writer', sessions: 50, landed: 14, ended: 27, minutes: 126 };
+
+test('a writer entirely on a plan never looks free', () => {
+  const html = page(record([{ ...writer, sessions: 734, unknown_cost: 734, usd: 0 }]), '', '', now);
+  assert.match(html, /<td>on a plan<\/td>/);
+  assert.doesNotMatch(html, /\$0\.00/);
+});
+
+test('a partial cost keeps the cents and says how many sessions are missing', () => {
+  const html = page(record([{ ...writer, unknown_cost: 5, usd: 10.77 }]), '', '', now);
+  assert.ok(html.includes('<td>14 of 27 finished</td><td>3</td><td>$10.77, 5 of 50 sessions not known</td>'));
+});
+
+test('a zero subtotal does not hide partially known costs as a plan', () => {
+  const html = page(record([{ ...writer, unknown_cost: 5, usd: 0 }]), '', '', now);
+  assert.ok(html.includes('<td>$0.00, 5 of 50 sessions not known</td>'));
+});
+
+test('a reviewer has no landed count and missing dollars stay unknown', () => {
+  const html = page(record([{ ...writer, role: 'reviewer', unknown_cost: 0 }]), '', '', now);
+  assert.ok(html.includes('<td>reviewer</td><td>50</td><td>–</td><td>3</td><td>not known</td>'));
+});
+
+test('missing model fields stay unknown and zero sessions have no average', () => {
+  const html = page(
+    record([
+      { table: 'model', role: 'writer', sessions: 1, landed: 0, usd: 0 },
+      { ...writer, sessions: 0, landed: 0, ended: 0, minutes: 0, unknown_cost: 0, usd: 0 },
+    ]),
+    '',
+    '',
+    now,
+  );
+  assert.ok(html.includes('<td>1</td><td>not known</td><td>not known</td><td>not known</td>'));
+  assert.ok(html.includes('<td>0 of 0 finished</td><td>–</td><td>$0.00</td>'));
+});
+
 test('compared models are ordered by solved then fewest minutes, with dollars and on a plan', () => {
   const html = page(
     record([
@@ -61,6 +98,7 @@ test('compared models are ordered by solved then fewest minutes, with dollars an
 
 test('a record without comparison rows reads No comparison yet.', () => {
   const html = page(record([{ table: 'issue', item: 'a#1', stage: 'landed', ended: at }]), '', '', now);
+  assert.match(html, /<p>No model has run yet\.<\/p>/);
   assert.match(html, /<h2>Which model solves most<\/h2>.*<p>No comparison yet\.<\/p>/s);
 });
 
