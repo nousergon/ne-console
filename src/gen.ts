@@ -1,7 +1,7 @@
 /** Each Slack agent's checks, newest build's conversation tests and model usage. */
 import { ago, checks, type Signal, type Tile, type Tone, table, top, usageDay, usageEnd, worst } from './blocks.ts';
 import { line } from './chart.ts';
-import { fresh, type Json, json, list, num, text, verdictOf } from './record.ts';
+import { fresh, instant, type Json, json, list, num, text, verdictOf } from './record.ts';
 import { USAGE } from './router.ts';
 import type { S3 } from './s3.ts';
 
@@ -37,8 +37,34 @@ export async function read(s3: S3 | undefined, agent: Agent): Promise<Read> {
   return {
     checks: checks.map((id, at) => ({ id, found: found[at] ?? {} })),
     tests,
-    usage: list(usage.rows).filter((row) => row.category === agent.slug),
+    usage: list(usage.rows).filter(
+      (row) =>
+        (row.app ?? row.category) === agent.slug &&
+        row.model !== 'ALL' &&
+        row.category !== 'ALL' &&
+        row.source !== 'ALL' &&
+        instant(`${text(row.day)}T00:00:00Z`) !== undefined,
+    ),
   };
+}
+
+function totals(rows: Json[]) {
+  let calls: number | undefined = 0;
+  let failed: number | undefined = 0;
+  let spend: number | undefined = 0;
+  for (const row of rows) {
+    const count = num(row.calls);
+    const failures = num(row.calls_failed);
+    const cost = num(row.spend_usd);
+    if (count === undefined || !Number.isSafeInteger(count) || count < 0) calls = undefined;
+    else if (calls !== undefined) calls += count;
+    if (failures === undefined || !Number.isSafeInteger(failures) || failures < 0 || failures > (count ?? -1))
+      failed = undefined;
+    else if (failed !== undefined) failed += failures;
+    if (cost === undefined) spend = undefined;
+    else if (spend !== undefined) spend += cost;
+  }
+  return { calls, failed, spend: spend === undefined ? 'not known' : `$${spend.toFixed(2)}` };
 }
 
 export function page({ slug, title, role }: Agent, found: Read, components: string, now: Date, work = ''): string {
@@ -88,16 +114,9 @@ export function page({ slug, title, role }: Agent, found: Read, components: stri
         : `the newest build is not live: ${text(swap.summary) || 'no reason given'}`,
     backedUp ? 'its memory was backed up in the last two days' : 'its memory backup is late or not known',
   ].join('; ');
-  const days = [...new Set(found.usage.map((row) => text(row.day)))].sort();
-  const perDay = days.map((day) => {
-    const rows = found.usage.filter((row) => row.day === day);
-    return {
-      day,
-      row: rows[0] ?? {},
-      calls: rows.reduce((sum, row) => sum + (num(row.calls) ?? 0), 0),
-      spend: rows.reduce((sum, row) => sum + (num(row.spend_usd) ?? 0), 0),
-    };
-  });
+  const perDay = [...Map.groupBy(found.usage, (row) => text(row.day))]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([, rows]) => ({ rows, row: rows[0] ?? {}, ...totals(rows) }));
   const last = perDay.at(-1);
   const numbers: Tile[] = [
     {
@@ -120,15 +139,28 @@ export function page({ slug, title, role }: Agent, found: Read, components: stri
     },
     {
       label: 'Calls a day',
-      value: last ? String(last.calls) : '–',
-      note: last ? `$${last.spend.toFixed(2)}; figures for ${usageDay(last.row, now).said}` : 'no usage recorded',
+      value: String(last?.calls ?? '–'),
+      note: last ? `${last.spend}; figures for ${usageDay(last.row, now).said}` : 'no usage recorded',
       // A late newest day is not a figure for now.
-      tone: last === undefined || usageDay(last.row, now).late ? 'unknown' : 'plain',
+      tone: last?.calls === undefined || usageDay(last.row, now).late ? 'unknown' : 'plain',
     },
   ];
   const chart = line(`${title}’s model calls by day (days end at 7 PM PT)`, [
-    { name: 'Calls', points: perDay.map((row) => [usageEnd(row.row), row.calls]) },
+    {
+      name: 'Calls',
+      points: perDay.flatMap(({ row, calls }) => (calls === undefined ? [] : [[usageEnd(row), calls]])),
+    },
   ]);
+  const byKind = table(
+    ['Kind of work', 'Calls', 'Failed', 'Spend'],
+    [...Map.groupBy(last?.rows ?? [], (row) => text(row.category) || 'not known')]
+      .map(([kind, rows]) => ({ kind, ...totals(rows) }))
+      .sort((a, b) => (b.calls ?? -1) - (a.calls ?? -1))
+      .map(({ kind, calls, failed, spend }) => ({
+        cells: [kind, String(calls ?? 'not known'), String(failed ?? 'not known'), spend],
+      })),
+    'No usage recorded.',
+  );
   const tests = table(
     ['Test', 'Where', 'Passed', 'Seconds', 'Why it failed'],
     // Passing tests are counted in the tile; only a failing one needs its row.
@@ -160,6 +192,7 @@ export function page({ slug, title, role }: Agent, found: Read, components: stri
     }),
     `<p class="note">${title}, ${role}: whether it answers, whether its newest build passed its conversation tests and is live, its memory backup, and what its model calls cost.</p>`,
     `<div class="charts">${chart}</div>`,
+    `<h2>Calls by kind of work</h2>${byKind}`,
     `<h2>Conversation tests that failed on the newest build</h2>${tests}`,
     work ? `<h2>${title}'s work in flight</h2>${work}` : '',
     `<h2>${title}'s checks</h2>${checks(found.checks, now)}`,

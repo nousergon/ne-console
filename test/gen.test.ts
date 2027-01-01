@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { AGENTS, page, read } from '../src/gen.ts';
 import { USAGE } from '../src/router.ts';
@@ -34,12 +35,84 @@ const store = {
   },
 };
 
-test('sharing the agent page leaves Gen HTML unchanged', async () => {
+test('Gen keeps calls recorded under its old category and shows its own failed conversation test', async () => {
   const html = page(AGENTS[0], await read(store, AGENTS[0]), '<p>Components</p>', now, '<p>Work</p>');
-  assert.equal(
-    createHash('sha256').update(html).digest('hex'),
-    '3ebe561e5667f1086f4663f7072c35226909c0a6d8fe95b1fc68c0c6b6609ff1',
+  assert.match(html, /Gen is answering; its newest build passed 0 of 1/);
+  assert.match(html, /<b>11<\/b><span>Calls a day/);
+  assert.match(html, /<td>gen<\/td><td>11<\/td><td>not known<\/td><td>\$1\.00<\/td>/);
+  assert.match(html, /greeting.*<p>Work<\/p>.*<p>Components<\/p>/);
+});
+
+async function genUsage(rows: object[]) {
+  const { figures } = JSON.parse(readFileSync('ne_console/figures.json', 'utf8'));
+  const query = figures.find(
+    (one: { page: string; label: string }) => one.page === 'gen' && one.label === 'Calls a day',
   );
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec('CREATE TABLE usage(j)');
+    const insert = db.prepare('INSERT INTO usage VALUES (?)');
+    for (const row of rows) insert.run(JSON.stringify(row));
+    const [calls] = Object.values(db.prepare(query.sql).get() ?? {});
+    const get = async (key: string) => (key === USAGE ? JSON.stringify({ rows }) : store.get(key));
+    const html = page(AGENTS[0], await read({ ...store, get }, AGENTS[0]), '', now);
+    assert.ok(html.includes(`<b>${calls ?? '–'}</b><span>Calls a day`), 'the daily check disagrees with Gen');
+    return html;
+  } finally {
+    db.close();
+  }
+}
+
+test('Gen sums the newest day across kinds and lists the busiest kind first across models', async () => {
+  const day = '2026-12-23';
+  const html = await genUsage([
+    { day: '2026-12-22', category: 'gen', calls: 50, spend_usd: 5 },
+    { day, app: 'gen', category: 'reply', calls: 4, spend_usd: 1 },
+    { day, app: 'gen', category: 'reply', calls: 1, calls_failed: 0, spend_usd: 0.5 },
+    { day, app: 'gen', category: 'lead', model: 'a', calls: 3, calls_failed: 1, spend_usd: 2 },
+    { day, app: 'gen', category: 'lead', model: 'b', calls: 4, calls_failed: 2, spend_usd: 1 },
+  ]);
+  assert.match(html, /<b>12<\/b><span>Calls a day.*\$4\.50/);
+  assert.match(html, /Calls: 2026-12-22 50, 2026-12-23 12/);
+  assert.match(html, /Calls by kind of work.*Kind of work.*Calls.*Failed.*Spend/);
+  const lead = '<td>lead</td><td>7</td><td>3</td><td>$3.00</td>';
+  const reply = '<td>reply</td><td>5</td><td>not known</td><td>$1.50</td>';
+  assert.ok(html.includes(`${lead}</tr><tr>${reply}`));
+  assert.doesNotMatch(html, /<td>gen<\/td>/);
+});
+
+test('Gen never counts Neo replies or falls back to category when another app is named', async () => {
+  const row = { day: '2026-12-23', app: 'neo', calls: 8, spend_usd: 1 };
+  const html = await genUsage([
+    { ...row, category: 'reply' },
+    { ...row, category: 'gen' },
+  ]);
+  assert.match(html, /<b>–<\/b><span>Calls a day.*no usage recorded/);
+  assert.match(html, /Calls by kind of work<\/h2><p>No usage recorded\.<\/p>/);
+});
+
+test('aggregate rows and unreadable days cannot create usage for Gen', async () => {
+  const row = { app: 'gen', category: 'reply', calls: 8 };
+  const day = '2026-12-23';
+  const html = await genUsage([
+    row,
+    { ...row, day: '2026-02-30' },
+    { ...row, day, category: 'ALL' },
+    { ...row, day, source: 'ALL' },
+    { ...row, day, model: 'ALL' },
+  ]);
+  assert.match(html, /No usage recorded\./);
+});
+
+test('partial usage cannot turn missing counts or spend into zero', async () => {
+  const row = { day: '2026-12-23', app: 'gen', category: 'job' };
+  const html = await genUsage([
+    { ...row, calls: 3, calls_failed: 0, spend_usd: 1 },
+    { ...row, calls_failed: 0 },
+  ]);
+  assert.match(html, /<b>–<\/b><span>Calls a day.*not known; figures for/);
+  assert.ok(html.includes('<td>job</td><td>not known</td><td>not known</td><td>not known</td>'));
+  assert.match(html, /No points yet/);
 });
 
 test('Neo shows its own calls and tests and names its missing deploy check as not known', async () => {
