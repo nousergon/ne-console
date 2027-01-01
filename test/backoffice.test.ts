@@ -125,14 +125,46 @@ test('decision rows follow the actual decision time and keep escaped fields in t
   assert.doesNotMatch(out, /<script>/);
   const lines = text(out)
     .split('\n')
-    .filter((line) => line.startsWith('| 2026'));
+    .filter((line) => line.startsWith('| Thu'));
   assert.deepEqual(
     lines,
-    [now.toISOString(), '2026-01-01T13:00:00+02:00'].map(
+    ['Thu, Jan 1, 4:00 AM PT', 'Thu, Jan 1, 3:00 AM PT'].map(
       (at) =>
-        `| ${at} | reviewer | approve | break | 2025-12-31 | fee | check | interest | post | <script>note</script> | p1 |`,
+        `| ${at} | reviewer | approve | break | 2025-12-31 | fee | check | interest | post | <script>note</script> |`,
     ),
   );
+});
+
+test('eight decisions without nature or action show only populated columns and keep each id in its tooltip', async () => {
+  const files = Array.from({ length: 8 }, (_, i) => `2026-01-01/${i}.json`);
+  const s3 = decisions(files, async (key) => {
+    const i = files.indexOf(key.slice(DECISIONS.length));
+    return JSON.stringify({
+      decided_at: `2026-01-01T12:0${7 - i}:00Z`,
+      verdict: 'confirm',
+      proposal_id: `p"${i}`,
+      note: ' ',
+    });
+  });
+  const out = page(await read(s3), now);
+  assert.deepEqual(out.match(/<th>.*?<\/th>/g), ['<th>Decided at</th>', '<th>Verdict</th>']);
+  for (const i of files.keys()) {
+    assert.ok(out.includes(`<tr title="p&#34;${i}"><td>Thu, Jan 1, 4:0${7 - i} AM PT</td><td>confirm</td></tr>`));
+  }
+});
+
+test('one decided action keeps its column with dashes elsewhere even when its time is unreadable', async () => {
+  const s3 = decisions(['2026-01-01/a.json', '2026-01-01/b.json'], async (key) =>
+    JSON.stringify(
+      key.endsWith('a.json') ? { decided_at: 'bad', decided_action: 'post' } : { decided_at: now.toISOString() },
+    ),
+  );
+  const found = await read(s3);
+  assert.ok('problem' in found);
+  const out = text(page(found, now));
+  assert.match(out, /\| Decided at \| Decided action \|/);
+  assert.match(out, /4:00 AM PT \| – \|/);
+  assert.match(out, /not known \[AMBER, not known\] \| post \|/);
 });
 
 test('failed and malformed decision reads each leave a dated row without the error text', async () => {
