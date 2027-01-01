@@ -6,12 +6,14 @@ import { page as backOffice, read as waitingReviews } from './backoffice.ts';
 import { read as changeFile, block as changeLog } from './changes.ts';
 import { page as costs, read as ledger } from './costs.ts';
 import { page as crucible, read as trading } from './crucible.ts';
+import { pacific } from './cycle.ts';
 import { page as data, read as feeds } from './data.ts';
 import { page as delivery, read as work } from './delivery.ts';
 import { AGENTS, page as agentPage, read as agentRead } from './gen.ts';
 import { page as home, merges } from './home.ts';
 import { page as media, read as readings } from './media.ts';
 import { MENU } from './menu.ts';
+import { read as episodes, page as morningSignal, type Config as Podcast, config as podcast } from './morningsignal.ts';
 import { judge, read, type Sources } from './now.ts';
 import { read as nightly } from './overnight.ts';
 import { render } from './page.ts';
@@ -37,6 +39,7 @@ export const BASE_PATH = /^(\/[a-z0-9-]+)*$/;
 export type Records = {
   s3?: S3;
   trading?: S3;
+  podcast?: Podcast;
   sources: Sources;
   asks?: string;
   components?: string;
@@ -132,6 +135,19 @@ export const OWN: Record<string, (records: Records, at: Date, log: Log, query: U
     ]);
     log('delivery', { repos: found.lines.length });
     return delivery({ ...found, shipru }, at);
+  },
+  'morning-signal': async (records, at, log) => {
+    // The set of decision keys changes at Pacific midnight.
+    const keep = pacific(at.getTime() - SHARED_MS) === pacific(at) ? SHARED_MS : 0;
+    const found = await recent(
+      records,
+      'morning-signal',
+      at,
+      () => episodes(records.s3, records.podcast ?? podcast({}), at),
+      keep,
+    );
+    log('morning-signal', { feed: found.feed !== undefined });
+    return morningSignal(found, at);
   },
   router: async (records, at, log) => {
     const [found, parts] = await Promise.all([
@@ -362,6 +378,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
     const sources: Sources = {};
     if (process.env.CONSOLE_NOW_SHIPRU) sources.shipru = process.env.CONSOLE_NOW_SHIPRU;
     const records: Records = name && region ? { s3: bucket(name, region), sources } : { sources };
+    records.podcast = podcast(process.env);
     const tradingBucket = process.env.CONSOLE_TRADING_BUCKET;
     if (tradingBucket && region) records.trading = bucket(tradingBucket, region);
     if (process.env.CONSOLE_ACTIONS_CHECK) records.asks = process.env.CONSOLE_ACTIONS_CHECK;

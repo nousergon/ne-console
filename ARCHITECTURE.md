@@ -26,6 +26,7 @@ One row per module. A new module adds its row.
 | `src/gen.ts`              | Slack agents: answering, conversation tests on the newest build, release, backup and calls                                             |
 | `src/leads.ts`            | Gen's last 24 hours of lead runs, by track and newest first                                                                            |
 | `src/router.ts`           | Router: model calls by kind of work and model, latency, spend and routes that cannot be used                                           |
+| `src/morningsignal.ts`    | Morning Signal: the current model, router choices and the last 14 Pacific days of decisions and published episodes                     |
 | `src/callers.ts`          | Router: calls, tokens and spend by caller and model over the last seven complete usage days                                            |
 | `src/priorities.ts`       | Priorities: open tracks with goal and top priorities; this week's 3 to 5 focus tracks with their issues and score                      |
 | `src/sprints.ts`          | Sprints: weekly plans and results by track, priorities, retrospectives and ad hoc issues from the ledger                               |
