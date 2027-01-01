@@ -485,13 +485,10 @@
     },
     {
       "page": "router",
-      "label": "Routes that can be used",
-      "unit": "fraction",
-      "check": "script",
-      "sources": {
-        "funded": "ops/checks/router-funded-depth/latest.json"
-      },
-      "sql": "select json_extract(j,'$.coverage.ok'), json_extract(j,'$.coverage.owed') from funded_doc"
+      "label": "Models answer",
+      "unit": "text",
+      "check": "judgement",
+      "why": "one verdict from the hourly model check"
     },
     {
       "page": "shipru",

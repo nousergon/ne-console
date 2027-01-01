@@ -3,15 +3,56 @@ import { test } from 'node:test';
 import type { Json } from '../src/record.ts';
 import { page } from '../src/router.ts';
 
-function render(detail: Json[]) {
-  const now = new Date('2026-12-31T12:00:00Z');
+const now = new Date('2026-12-31T12:00:00Z');
+const check = { ran_at: now.toISOString(), cadence_minutes: 60 };
+
+function render(detail: Json[], models: Json = {}) {
   const day = '2026-12-30';
   const rows = [
     { day, model: 'ALL', category: 'ALL', source: 'ALL', state: 'complete' },
     ...detail.map((row) => ({ day, category: 'program', source: 'router', ...row })),
   ];
-  return page({ rows, written: now.toISOString(), daily: {}, funded: {} }, '', now);
+  return page({ rows, written: now.toISOString(), daily: {}, models }, '', now);
 }
+
+test('a passing model check shows a green yes with its summary', () => {
+  const html = render([], { ...check, status: 'ok', summary: 'All responded', findings: [] });
+  assert.ok(html.includes('background:#d7f5dd"><b>yes</b><span>Models answer</span><small>All responded</small>'));
+  assert.match(html, /every model answers/);
+  assert.match(html, /The check names no model\./);
+});
+
+test('a model needing attention turns the tile and verdict red and names the failure', () => {
+  const html = render([], {
+    ...check,
+    status: 'attention',
+    summary: 'One timeout',
+    findings: [{ key: 'slow', detail: 'Timed out' }],
+  });
+  assert.match(html, /class="verdict" style="background:#fdd8d8">.*the model check says: One timeout/);
+  assert.ok(html.includes('background:#fdd8d8"><b>no</b><span>Models answer</span><small>One timeout</small>'));
+  assert.match(
+    html,
+    /Models that do not answer.*<th>Model<\/th><th>What it says<\/th>.*>slow<\/td><td>Timed out<\/td>/,
+  );
+});
+
+test('a failed check with malformed findings still explains the failure below the heading', () => {
+  const html = render([], { ...check, status: 'attention', summary: 'Check interrupted', findings: {} });
+  assert.match(html, /Models that do not answer.*The check names no model\. Check interrupted/);
+});
+
+test('a late model check cannot repeat an old failure', () => {
+  const html = render([], {
+    ...check,
+    ran_at: '2026-12-31T09:00:00Z',
+    status: 'attention',
+    summary: 'Old failure',
+    findings: [{ key: 'slow', detail: 'Timed out' }],
+  });
+  assert.ok(html.includes('<b>not known</b><span>Models answer</span>'));
+  assert.doesNotMatch(html, /Old failure|Timed out/);
+});
 
 test('32 failed calls cannot look like a working model with zero spend', () => {
   const html = render([

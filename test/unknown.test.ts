@@ -14,7 +14,7 @@ import type { S3 } from '../src/s3.ts';
 const GOOD = '#d7f5dd';
 /** Every line a page uses to say nothing is wrong: none may stand on a record that could not be read or is old. */
 const ALL_CLEAR =
-  /Every feed ran|Every route can be used|No unit failed|nothing waits for you|books agree|no alert open|No alert is open|No line has spent|0 on stale data|no component needs someone|no job is failing|components are ok|No open issue|spend is inside budget|every source was read|every open track is moving/;
+  /Every feed ran|every model answers|No unit failed|nothing waits for you|books agree|no alert open|No alert is open|No line has spent|0 on stale data|no component needs someone|no job is failing|components are ok|No open issue|spend is inside budget|every source was read|every open track is moving/;
 const OLD = '2026-11-01T00:00:00Z';
 
 /** A store whose every record is a healthy answer written weeks ago: what a writer that stopped leaves behind. */
@@ -178,7 +178,7 @@ test('a session filed under the day before is paired with the broker check of th
   assert.doesNotMatch(crucible(undated, '', now), /books agree/);
 });
 
-test('a missing disk record or routes check is unknown, not healthy', () => {
+test('a missing disk record is unknown, not healthy', () => {
   const box = platform(
     {
       units: [{ unit: 'a.service', kind: 'service', active_state: 'active' }],
@@ -193,18 +193,27 @@ test('a missing disk record or routes check is unknown, not healthy', () => {
     now,
   );
   assert.notEqual(verdictTone(box), GOOD);
-  const routes = router(
-    {
-      rows: [{ model: 'ALL', source: 'ALL', category: 'ALL', state: 'complete', day: '2026-12-23', calls: 4 }],
-      written: recent,
-      daily: { status: 'ok', ran_at: recent, cadence_minutes: 60, findings: [] },
-      funded: {},
-    },
-    '',
-    now,
-  );
-  assert.notEqual(verdictTone(routes), GOOD);
-  assert.doesNotMatch(routes, /Every route can be used/);
+});
+
+test('a missing model check keeps an otherwise healthy router from reading green', () => {
+  const rows = Array.from({ length: 14 }, (_, at) => ({
+    day: new Date(now.getTime() - (at + 1) * 86_400_000).toISOString().slice(0, 10),
+    model: 'ALL',
+    source: 'ALL',
+    category: 'ALL',
+    state: 'complete',
+    calls: 4,
+    spend_usd: 1,
+    latency_ms_p95: 500,
+  }));
+  const daily = { status: 'ok', ran_at: recent, cadence_minutes: 60, findings: [] };
+  const usage = { rows, written: recent, daily };
+  assert.equal(verdictTone(router({ ...usage, models: daily }, '', now)), GOOD);
+  const html = router({ ...usage, models: {} }, '', now);
+  assert.notEqual(verdictTone(html), GOOD);
+  assert.match(html, /<b>not known<\/b><span>Models answer<\/span>/);
+  assert.match(html, /whether the models answer is not known/);
+  assert.match(html, /Not known: the model check is missing or out of date\./);
 });
 
 test("a units scan that missed a unit never says no unit failed, even beside the last full scan's ok", () => {
@@ -312,7 +321,7 @@ test('router counts a partial day as complete', () => {
       rows,
       written: recent,
       daily: { status: 'ok', ran_at: recent, cadence_minutes: 60, findings: [] },
-      funded: {},
+      models: {},
     },
     '',
     now,
@@ -332,7 +341,7 @@ test('calls recorded without a model name never read as a model called unknown',
       ],
       written: recent,
       daily: { status: 'ok', ran_at: recent, cadence_minutes: 60, findings: [] },
-      funded: {},
+      models: {},
     },
     '',
     now,
@@ -366,7 +375,7 @@ test('router never names a usage day by its start anywhere on the page', () => {
       ],
       written: '2026-12-27T20:50:00Z',
       daily: { status: 'ok', ran_at: '2026-12-27T20:50:00Z', cadence_minutes: 60, findings: [] },
-      funded: {},
+      models: {},
     },
     '',
     new Date('2026-12-27T21:00:00Z'),

@@ -1,32 +1,32 @@
 /**
  * Router: how many model calls went out, for which program, on which model, how fast and at what cost, and which
- * routes cannot be used. Reads the daily usage table (the router's own log), its daily verdict
- * and the funded-routes check.
+ * models do not answer. Reads the daily usage table (the router's own log), its daily verdict
+ * and the hourly model check.
  */
-import { heading, type Tile, type Tone, table, top, usageDay, usageEnd, verdict } from './blocks.ts';
+import { heading, type Tile, table, top, usageDay, usageEnd, verdict } from './blocks.ts';
 import { callers } from './callers.ts';
 import { line } from './chart.ts';
-import { DAILY_MAX_MS, type Json, json, list, num, object, stale, text, verdictOf } from './record.ts';
+import { DAILY_MAX_MS, type Json, json, list, num, stale, text, verdictOf } from './record.ts';
 import type { S3 } from './s3.ts';
 
 export const USAGE = 'ops/checks/llm_usage/table.json';
 export const DAILY = 'ops/checks/llm_usage_daily/latest.json';
-export const FUNDED = 'ops/checks/router-funded-depth/latest.json';
+export const MODELS = 'ops/checks/model_check/latest.json';
 /** Calls no program owns are calls nobody can be asked about; past this share the gap needs closing. */
 export const UNATTRIBUTED_LIMIT_PCT = 10;
 const MODELS_SHOWN = 12;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
-export type Read = { rows: Json[]; written?: string; daily: Json; funded: Json; problem?: string };
+export type Read = { rows: Json[]; written?: string; daily: Json; models: Json; problem?: string };
 
 export async function read(s3: S3 | undefined): Promise<Read> {
-  if (s3 === undefined) return { rows: [], daily: {}, funded: {}, problem: 'No records bucket is set.' };
-  const [usage, daily, funded] = await Promise.all([json(s3, USAGE), json(s3, DAILY), json(s3, FUNDED)]);
+  if (s3 === undefined) return { rows: [], daily: {}, models: {}, problem: 'No records bucket is set.' };
+  const [usage, daily, models] = await Promise.all([json(s3, USAGE), json(s3, DAILY), json(s3, MODELS)]);
   const rows = list(usage.rows);
   const written = text(usage.generated_utc);
   return rows.length
-    ? { rows, written, daily, funded }
-    : { rows, written, daily, funded, problem: 'The model usage table could not be read.' };
+    ? { rows, written, daily, models }
+    : { rows, written, daily, models, problem: 'The model usage table could not be read.' };
 }
 
 const seconds = (ms: number | undefined): string => (ms === undefined ? '–' : `${(ms / 1000).toFixed(1)} s`);
@@ -79,11 +79,10 @@ function sum(rows: Json[], by: string) {
 
 export function page(found: Read, components: string, now: Date): string {
   if (found.problem) return verdict(found.problem, 'unknown');
-  // The usage table is written once a day; the routes check names its cadence.
+  // The usage table is written once a day; the model check names its cadence.
   // An old table is not used: its numbers read as not known, with the reason shown.
   const usageStale = stale({ generated_utc: found.written }, now, DAILY_MAX_MS, 'model usage table');
   const rows = usageStale ? [] : found.rows;
-  const routesKnown = verdictOf(found.funded, now) !== 'unknown';
   // Only rows whose day is a real date are used: the day is shown and does date arithmetic.
   const totals = rows
     .filter(
@@ -111,31 +110,24 @@ export function page(found: Read, components: string, now: Date): string {
   const unattributedPct = calls ? (100 * unattributed) / calls : undefined;
   const failed = num(latest.calls_failed);
   const over = unattributedPct !== undefined && unattributedPct > UNATTRIBUTED_LIMIT_PCT;
-  const coverage = routesKnown ? object(found.funded.coverage) : {};
-  const unfunded = routesKnown ? list(found.funded.findings) : [];
-  // Fewer routes work than are owed: known only when both counts are there, never by reading a missing one as zero.
-  const short =
-    num(coverage.ok) !== undefined &&
-    num(coverage.owed) !== undefined &&
-    (num(coverage.ok) ?? 0) < (num(coverage.owed) ?? 0);
-  const dailyOk = verdictOf(found.daily, now) === 'ok';
+  const modelStatus = verdictOf(found.models, now);
+  const modelSummary = modelStatus === 'unknown' ? '' : text(found.models.summary);
+  const modelSaid =
+    modelStatus === 'ok'
+      ? 'every model answers'
+      : modelStatus === 'bad'
+        ? `the model check says: ${modelSummary || 'no reason given'}`
+        : 'whether the models answer is not known';
+  const daily = verdictOf(found.daily, now);
   const todayUtc = now.toISOString().slice(0, 10);
   const yesterdayUtc = new Date(Date.parse(`${todayUtc}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
   const windowStart = new Date(Date.parse(`${yesterdayUtc}T00:00:00Z`) - 13 * 86_400_000).toISOString().slice(0, 10);
   const completeDays = days.filter((date) => date >= windowStart && date <= yesterdayUtc).length;
-  // A routes check that says bad is bad, with or without the findings that name the routes.
-  const routesBad = verdictOf(found.funded, now) === 'bad';
-  const tone: Tone =
-    over || routesBad || short || verdictOf(found.daily, now) === 'bad'
-      ? 'bad'
-      : unfunded.length || !dailyOk || calls === undefined || unattributedPct === undefined || !routesKnown
-        ? 'unknown'
-        : 'good';
   const change = (now: number | undefined, then: number | undefined): string =>
     now === undefined || then === undefined || then === 0
       ? 'no week-ago day'
       : `${now >= then ? '+' : ''}${Math.round((100 * (now - then)) / then)}% on a week ago`;
-  const said = `${day ? `Figures for ${usageDay(latest, now).said}: ${calls ?? '–'} model calls cost ${dollars(num(latest.spend_usd))}; ${unattributedPct === undefined ? '–' : Math.round(unattributedPct)}% belong to no program` : 'No current complete day of model calls'}; ${num(coverage.ok) ?? '–'} of ${num(coverage.owed) ?? '–'} routes can be used${dailyOk ? '' : `; the daily count is behind: ${text(found.daily.summary)}`}.`;
+  const said = `${day ? `Figures for ${usageDay(latest, now).said}: ${calls ?? '–'} model calls cost ${dollars(num(latest.spend_usd))}; ${unattributedPct === undefined ? '–' : Math.round(unattributedPct)}% belong to no program` : 'No current complete day of model calls'}; ${modelSaid}${daily === 'ok' ? '' : `; the daily count is behind: ${text(found.daily.summary)}`}.`;
   const numbers: Tile[] = [
     {
       label: 'Model calls',
@@ -165,23 +157,10 @@ export function page(found: Read, components: string, now: Date): string {
       tone: unattributedPct === undefined ? 'unknown' : over ? 'bad' : 'good',
     },
     {
-      label: 'Routes that can be used',
-      value: `${num(coverage.ok) ?? '–'} of ${num(coverage.owed) ?? '–'}`,
-      note:
-        num(coverage.owed) === undefined
-          ? 'the routes check could not be read'
-          : unfunded.length
-            ? `${unfunded.length} unfunded or cooled down`
-            : routesBad
-              ? `not ok: ${text(found.funded.summary) || 'no reason given'}`
-              : 'all funded',
-      // Bad when the check says so or fewer routes work than are owed, findings or not.
-      tone:
-        routesBad || short
-          ? 'bad'
-          : unfunded.length || !routesKnown || num(coverage.ok) === undefined || num(coverage.owed) === undefined
-            ? 'unknown'
-            : 'good',
+      label: 'Models answer',
+      value: modelStatus === 'ok' ? 'yes' : modelStatus === 'bad' ? 'no' : 'not known',
+      note: modelSummary,
+      tone: modelStatus === 'ok' ? 'good' : modelStatus,
     },
   ];
   const chart = line('Model calls by day (days end at 7 PM PT)', [
@@ -223,20 +202,17 @@ export function page(found: Read, components: string, now: Date): string {
   const hidden = models.slice(MODELS_SHOWN);
   const hiddenCalls = hidden.reduce((total, row) => total + row.calls, 0);
   const hiddenFailed = hidden.reduce<number | undefined>((total, row) => addCount(total, row.failed, row.calls), 0);
-  const routes = table(
-    ['Route', 'Why it cannot be used'],
-    unfunded.map((row) => ({ cells: [text(row.key), text(row.detail)], tone: 'unknown' as const })),
-    routesBad || short
-      ? `Fewer routes work than are owed, and the check names none of them: ${text(found.funded.summary) || 'no reason given'}.`
-      : routesKnown
-        ? 'Every route can be used.'
-        : 'The routes check is missing or out of date, so which routes work is not known.',
+  const findings = modelStatus === 'unknown' ? [] : list(found.models.findings);
+  const unanswered = table(
+    ['Model', 'What it says'],
+    findings.map((row) => ({ cells: [text(row.key), text(row.detail)], tone: 'bad' as const })),
+    modelStatus === 'unknown'
+      ? 'Not known: the model check is missing or out of date.'
+      : `The check names no model.${modelStatus === 'bad' && modelSummary ? ` ${modelSummary}` : ''}`,
   );
   return [
-    top(said, tone, numbers, {
-      problems: [usageStale, routesKnown ? undefined : 'The routes check is missing or out of date.'],
-    }),
-    '<p class="note">The model router, which every program sends its model calls through: calls by caller, kind of work and model, how fast they answer, what they cost, and routes that cannot be used now.</p>',
+    top(said, daily === 'ok' ? 'good' : daily, numbers, { problems: [usageStale] }),
+    '<p class="note">The model router, which every program sends its model calls through: calls by caller, kind of work and model, how fast they answer, what they cost, and models that do not answer now.</p>',
     `<div class="charts">${chart}${spend}</div>`,
     callers(details, days, modelName, summary),
     heading(`By kind of work, ${day ? usageDay(latest, now).said : 'no current day'}`),
@@ -246,7 +222,7 @@ export function page(found: Read, components: string, now: Date): string {
     hidden.length
       ? `<p class="note">${hidden.length} more model${hidden.length === 1 ? '' : 's'} with ${hiddenCalls} call${hiddenCalls === 1 ? '' : 's'} ${hidden.length === 1 ? 'is' : 'are'} not shown, ${hiddenFailed === undefined ? 'how many failed is not known' : `${hiddenFailed} of these failed`}.</p>`
       : '',
-    `<h2>Routes that cannot be used</h2>${routes}`,
+    `<h2>Models that do not answer</h2>${unanswered}`,
     components,
   ].join('');
 }

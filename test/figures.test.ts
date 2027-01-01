@@ -86,7 +86,8 @@ test('a scripted figure gives one query that reads every source it names, and a 
   const wrong = entries().flatMap((entry) => {
     const name = `${entry.page}: ${entry.label ?? entry.label_prefix ?? entry.label_suffix}`;
     if (!['usd', 'pct', 'count', 'fraction', 'text'].includes(entry.unit)) return [`${name}: unit ${entry.unit}`];
-    if (entry.check === 'judged') return entry.why ? [] : [`${name}: judged with no why`];
+    if (entry.check === 'judged' || entry.check === 'judgement')
+      return entry.why ? [] : [`${name}: judged with no why`];
     if (entry.check !== 'script') return [`${name}: check ${entry.check}`];
     if (!entry.sql || !entry.sources || Object.keys(entry.sources).length === 0) return [`${name}: no sql or sources`];
     return Object.keys(entry.sources)
