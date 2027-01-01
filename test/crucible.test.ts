@@ -262,11 +262,31 @@ test('the newest Saturday weekly run stays current until the next Sunday noon UT
   );
   const view = (at: string) => page(found, '', new Date(at));
   const current = view('2026-12-30T12:00:00Z');
-  assert.match(current, /<b>2026-12-24<\/b><span>Weekly run<\/span><small>UNVERIFIED: Missing prices<\/small>/);
-  assert.match(plain(current), /Weekly run: 2026-12-24 \(UNVERIFIED: Missing prices\) \[GREEN\]/);
-  assert.match(plain(view('2027-01-03T11:59:59Z')), /Weekly run: .*\[GREEN\]/);
+  assert.match(current, /<b>2026-12-24<\/b><span>Weekly run<\/span><small>not verified: Missing prices<\/small>/);
+  assert.match(plain(current), /Weekly run: 2026-12-24 \(not verified: Missing prices\) \[AMBER, not known\]/);
+  assert.match(plain(view('2027-01-03T11:59:59Z')), /Weekly run: .*\[AMBER, not known\]/);
   assert.match(plain(view('2027-01-03T12:00:00Z')), /Weekly run: .*\[RED\]/);
   assert.match(plain(view('2027-01-04T12:00:00Z')), /Weekly run: 2026-12-24 .*\[RED\]/);
+});
+
+test('an unverified weekly run flags the headline and explains the worst row without losing unknown codes', async () => {
+  const view = async (code: string) =>
+    plain(
+      await weeklyView({
+        [report('2026-12-24')]: JSON.stringify({
+          generated_utc: now,
+          grade: 'UNVERIFIED',
+          grade_reason: `worst row: portfolio_excess_return_s_ratio (${code})`,
+        }),
+      }),
+    );
+  const missing = await view('N/A-MISSING-INPUT');
+  assert.match(missing, /Not known: .*weekly run/);
+  assert.match(
+    missing,
+    /Weekly run: 2026-12-24 \(not verified: an input was missing \(portfolio excess return ratio\)\) \[AMBER, not known\]/,
+  );
+  assert.match(await view('N/A-NEW'), /not verified: N\/A-NEW \(portfolio excess return ratio\)/);
 });
 
 test('a newest attribution.json that is not JSON shows not known with the reason instead of an older run', async () => {

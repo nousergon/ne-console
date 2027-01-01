@@ -371,6 +371,17 @@ export function todayBook(found: Read, now: Date): Omit<Tile, 'label'> {
   };
 }
 
+function weeklyReason(reason: string): string {
+  const row = /^worst row: (\w+) \(([^()]+)\)$/.exec(reason);
+  const code = row?.[2] ?? reason;
+  const why = code === 'N/A-MISSING-INPUT' ? 'an input was missing' : code;
+  const metric = row?.[1];
+  if (!metric) return why;
+  const name =
+    metric === 'portfolio_excess_return_s_ratio' ? 'portfolio excess return ratio' : metric.replaceAll('_', ' ');
+  return `${why} (${name})`;
+}
+
 function weeklyRun(report: Read['weekly'], now: Date): Omit<Tile, 'label'> {
   const unknown = (note: string): Omit<Tile, 'label'> => ({ value: 'Not known', note, tone: 'unknown' });
   if (!report) return unknown('The report folders could not be listed.');
@@ -391,10 +402,11 @@ function weeklyRun(report: Read['weekly'], now: Date): Omit<Tile, 'label'> {
   const grade = text(record.grade).trim();
   const reason = text(record.grade_reason).trim();
   const verified = grade === 'VERIFIED';
+  const verdict = grade === 'UNVERIFIED' ? 'not verified' : grade;
   return {
     value: day,
-    note: !grade ? 'Grade not known' : verified ? grade : `${grade}: ${reason || 'reason not known'}`,
-    tone: generated < saturday.getTime() ? 'bad' : !grade || (!verified && !reason) ? 'unknown' : 'good',
+    note: !grade ? 'Grade not known' : verified ? grade : `${verdict}: ${weeklyReason(reason) || 'reason not known'}`,
+    tone: generated < saturday.getTime() ? 'bad' : verified ? 'good' : 'unknown',
   };
 }
 
