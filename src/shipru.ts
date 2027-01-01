@@ -48,6 +48,12 @@ function cause({ why, stage }: Json): string {
 
 const closed = (row: Json) => row.issue_state === 'completed' || row.issue_state === 'not_planned';
 
+function stopGroup(row: Json) {
+  if (closed(row)) return 'closed';
+  if (row.stage === 'withdrawn' || row.why === 'unready' || row.why === 'taken_over') return 'idle';
+  return 'action';
+}
+
 function nextStep(row: Json, why: string): string {
   if (closed(row)) return 'Nothing: the issue is closed.';
   if (row.stage === 'withdrawn') return 'It was withdrawn. Nothing.';
@@ -196,9 +202,9 @@ export function page(record: Json, work: string, components: string, now: Date, 
       (text(row.stage) === 'stopped' || (text(row.stage) === 'withdrawn' && (num(row.drafts) ?? 0) > 0)) &&
       ended(row, DAY_MS),
   );
-  const groups = Map.groupBy(stopped.sort(newest), closed);
-  const openStops = groups.get(false) ?? [];
-  const closedStops = groups.get(true) ?? [];
+  const groups = Map.groupBy(stopped.sort(newest), stopGroup);
+  const action = groups.get('action') ?? [];
+  const other = stopped.length - action.length;
   const open = [...latest.values()].filter((row) => !text(row.ended) && text(row.stage) !== 'ready');
   const waiting = [...latest.values()].filter((row) => !text(row.ended) && text(row.stage) === 'ready');
   const unknown = read.problem ? 'not known' : undefined;
@@ -211,9 +217,9 @@ export function page(record: Json, work: string, components: string, now: Date, 
     { label: 'Waiting to be taken', value: unknown ?? String(waiting.length), note: 'marked ready' },
     {
       label: 'Stopped, last 24 hours',
-      value: unknown ?? String(openStops.length),
-      note: read.problem ? '' : `${closedStops.length} closed also listed below`,
-      tone: read.problem ? 'unknown' : openStops.length ? 'bad' : 'good',
+      value: unknown ?? String(action.length),
+      note: read.problem ? '' : `${other} more ${other === 1 ? 'needs' : 'need'} nobody`,
+      tone: read.problem ? 'unknown' : action.length ? 'bad' : 'good',
     },
     {
       label: 'Share of merged changes today',
@@ -223,10 +229,10 @@ export function page(record: Json, work: string, components: string, now: Date, 
   ];
   const said = read.problem
     ? "Shipru's work is not known."
-    : `Shipru landed ${landed.length} in the last 24 hours; ${open.length} being worked on, ${waiting.length} waiting, ${openStops.length} stopped.`;
+    : `Shipru landed ${landed.length} in the last 24 hours; ${open.length} being worked on, ${waiting.length} waiting, ${action.length} stopped.`;
   const stops = table(
     ['Issue', 'Stopped', 'Why', 'Next step'],
-    [...openStops, ...closedStops].map((row) => {
+    [...action, ...(groups.get('idle') ?? []), ...(groups.get('closed') ?? [])].map((row, index) => {
       const why = cause(row);
       return {
         cells: [
@@ -235,7 +241,7 @@ export function page(record: Json, work: string, components: string, now: Date, 
           why,
           nextStep(row, why),
         ],
-        ...(closed(row) ? {} : { tone: 'bad' as const }),
+        ...(index < action.length ? { tone: 'bad' as const } : {}),
       };
     }),
     read.problem ? 'Not known: see the reason above.' : 'Nothing stopped in the last 24 hours.',
