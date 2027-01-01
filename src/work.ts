@@ -274,7 +274,7 @@ function gen(found: Json, now: Date): Source & { rows: Json[] } {
 }
 
 /** The value below which `share` of the values fall. */
-const quantile = (values: number[], share: number): number => {
+export const quantile = (values: number[], share: number): number => {
   const sorted = [...values].sort((a, b) => a - b);
   return sorted[Math.min(sorted.length - 1, Math.floor(share * sorted.length))] ?? 0;
 };

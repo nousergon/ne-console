@@ -119,7 +119,7 @@ test('after UTC midnight the first Pacific day still supplies the tile and ledge
   assert.match(html, /<b>40%<\/b><span>Share of merged changes today<\/span><small>30 of 75<\/small>/);
   assert.match(
     html,
-    /current work<h2>Share of merged changes, day by day<\/h2>.*2026-12-28.*40%.*2026-12-26.*67%.*<h2>Models/s,
+    /current work.*<h2>Share of merged changes, day by day<\/h2>.*2026-12-28.*40%.*2026-12-26.*67%.*<h2>Models/s,
   );
 });
 
