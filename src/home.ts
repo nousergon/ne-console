@@ -12,7 +12,7 @@ import { table as running } from './now.ts';
 import { type Read as Overnight, block as overnightBlock, since } from './overnight.ts';
 import { html } from './page.ts';
 import { count, products } from './products.ts';
-import { clock, fresh, type Json, list, num, problem, type Record_, text } from './record.ts';
+import { clock, fresh, type Json, list, num, problem, pullRequest, type Record_, text } from './record.ts';
 import { SHIPRU_MAX_MS, night as shipruNightOf } from './shipru.ts';
 import { type Meters, tile as usageTile } from './usage.ts';
 
@@ -26,6 +26,17 @@ export type Parts = {
   usage: Meters;
   overnight: Overnight;
 };
+
+export function merges(found: Record_, now: Date): ReadonlySet<string> {
+  const urls = new Set<string>();
+  if (usable(found, now)) {
+    for (const row of found.rows) {
+      const url = row.kind === 'merge' && pullRequest(row.url);
+      if (url) urls.add(url);
+    }
+  }
+  return urls;
+}
 
 /** Minutes as hours past the first hour: "45 min", "2.5 h". */
 const hours = (minutes: number): string => (minutes < 60 ? `${minutes} min` : `${Math.round(minutes / 6) / 10} h`);

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 import { serve } from '../src/main.ts';
-import { lines, shipru } from '../src/now.ts';
+import { judge, lines, shipru } from '../src/now.ts';
 import type { S3 } from '../src/s3.ts';
 
 const now = new Date('2026-12-24T18:00:00Z');
@@ -73,6 +73,28 @@ test('a Shipru issue whose tries keep failing, or that has not left its step wit
   assert.equal(failing?.state, 'Stuck');
   assert.match(failing?.note ?? '', /16 tries in a row ended by credential/);
   assert.equal(shipru(report({ trouble: null, tries: 0, stage_minutes: 267 }), now)[0]?.state, 'Stuck');
+});
+
+test('a listed landing waits for the operator behind a stuck review and working issues', () => {
+  const pull = 'https://github.com/o/r/pull/1';
+  const issue = { table: 'issue', ended: null, stage_minutes: 300, pull };
+  const rows = [
+    { table: 'feed', worker: 'ok' },
+    { ...issue, stage: 'landing' },
+    { ...issue, stage: 'reviewing' },
+    { table: 'issue', ended: null, stage: 'landing' },
+  ];
+  const found = { configured: true, shipru: { report: { ran_at: ago(60_000), rows } } };
+  const result = judge(found, now, new Set([pull]));
+  assert.deepEqual(
+    result.map(({ step, state }) => [step, state]),
+    [
+      ['reviewing', 'Stuck'],
+      ['landing', 'Working'],
+      ['landing', 'Waits for you'],
+    ],
+  );
+  assert.equal(result[2]?.note, 'its change waits for your merge');
 });
 
 const warning = 'Agent "x" failed in 3 sessions';

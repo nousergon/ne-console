@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type Parts, page } from '../src/home.ts';
+import { merges, type Parts, page } from '../src/home.ts';
+import { judge } from '../src/now.ts';
 
 const now = new Date('2026-12-24T18:00:00Z');
 
@@ -38,6 +39,19 @@ const queue = {
     { kind: 'ask', item: 'a#2', title: 'Second', url: 'https://github.com/o/a/issues/2' },
   ],
 };
+
+test('a late merge list cannot hide a stuck landing on the next refresh', () => {
+  const pull = 'https://github.com/o/r/pull/1';
+  const waiting = { ...queue, rows: [{ kind: 'merge', url: pull }] };
+  const rows = [
+    { table: 'feed', worker: 'ok' },
+    { table: 'issue', ended: null, stage: 'landing', stage_minutes: 300, pull },
+  ];
+  const found = { configured: true, shipru: { report: { ran_at: now.toISOString(), rows } } };
+  const state = (at: Date) => judge(found, at, merges(waiting, at))[0]?.state;
+  assert.equal(state(now), 'Waits for you');
+  assert.equal(state(new Date(now.getTime() + 1)), 'Stuck');
+});
 
 test('one missing sentence hides the whole queue or makes its count unknown', () => {
   const html = homeWithAsks(queue);

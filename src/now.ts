@@ -7,7 +7,7 @@ import { html } from './page.ts';
 import { clock, instant, time } from './record.ts';
 import type { S3 } from './s3.ts';
 
-export type State = 'Working' | 'Stuck' | 'Idle' | 'Not responding' | 'Unknown';
+export type State = 'Working' | 'Stuck' | 'Waits for you' | 'Idle' | 'Not responding' | 'Unknown';
 export type Line = {
   runner: string;
   state: State;
@@ -55,6 +55,7 @@ type Row = {
   table?: unknown;
   item?: unknown;
   stage?: unknown;
+  pull?: unknown;
   writer?: unknown;
   taken?: unknown;
   ended?: unknown;
@@ -65,7 +66,7 @@ type Row = {
 };
 
 /** Shipru: its 5-minute report. A worker warning can coexist with active or recently finished work. */
-export function shipru(found: NonNullable<Read['shipru']>, now: Date): Line[] {
+export function shipru(found: NonNullable<Read['shipru']>, now: Date, merges?: ReadonlySet<string>): Line[] {
   const report = found.report;
   if (report === undefined || typeof report !== 'object' || report === null)
     return [{ runner: 'Shipru', state: 'Unknown', note: 'Its report could not be read.' }];
@@ -82,13 +83,19 @@ export function shipru(found: NonNullable<Read['shipru']>, now: Date): Line[] {
   const issues = rows.filter((row) => row.table === 'issue');
   const working = issues
     .filter((row) => row.ended === null || (warning && row.ended === undefined))
-    .map((row, index) => {
+    .map((row) => ({
+      row,
+      waits: row.stage === 'landing' && typeof row.pull === 'string' && !!merges?.has(row.pull),
+    }))
+    .sort((a, b) => Number(a.waits) - Number(b.waits))
+    .map(({ row, waits }, index) => {
       // Stuck, not working: its tries keep ending on the same trouble, or it has not left its step within the lease.
       const tries = typeof row.tries === 'number' ? row.tries : 0;
       const stepMinutes = typeof row.stage_minutes === 'number' ? row.stage_minutes : undefined;
-      const failing = text(row.trouble) !== undefined && tries >= SHIPRU_FAILED_TRIES;
-      const still = stepMinutes !== undefined && stepMinutes * 60_000 > SHIPRU_STEP_MS;
+      const failing = !waits && text(row.trouble) !== undefined && tries >= SHIPRU_FAILED_TRIES;
+      const still = !waits && stepMinutes !== undefined && stepMinutes * 60_000 > SHIPRU_STEP_MS;
       const note = [
+        waits ? 'its change waits for your merge' : '',
         failing ? `${tries} tries in a row ended by ${text(row.trouble)}` : '',
         still ? `in ${text(row.stage) ?? 'its step'} for ${stepMinutes} min` : '',
         index === 0 ? warning : undefined,
@@ -97,7 +104,7 @@ export function shipru(found: NonNullable<Read['shipru']>, now: Date): Line[] {
         .join('; ');
       return {
         runner: 'Shipru',
-        state: failing || still ? 'Stuck' : 'Working',
+        state: waits ? 'Waits for you' : failing || still ? 'Stuck' : 'Working',
         item: text(row.item),
         model: text(row.writer),
         step: text(row.stage),
@@ -126,19 +133,21 @@ export function shipru(found: NonNullable<Read['shipru']>, now: Date): Line[] {
 }
 
 /** Judge what was read at the moment `now`. A runner with no configured source is left off, not shown as idle. */
-export function judge(found: Read, now: Date): Line[] {
+export function judge(found: Read, now: Date, merges?: ReadonlySet<string>): Line[] {
   if (!found.configured) return [{ runner: 'All', state: 'Unknown', note: 'The page has no record store configured.' }];
-  return found.shipru ? shipru(found.shipru, now) : [];
+  return found.shipru ? shipru(found.shipru, now, merges) : [];
 }
 
 /** Read and judge at once. */
 export async function lines(s3: S3 | undefined, sources: Sources, now: Date): Promise<Line[]> {
   return judge(await read(s3, sources), now);
 }
+const CALM = '#e3ebff';
 const COLOR: Record<State, string> = {
   Working: '#d7f5dd',
   Stuck: '#fdd8d8',
-  Idle: '#e3ebff',
+  'Waits for you': CALM,
+  Idle: CALM,
   'Not responding': '#fdd8d8',
   Unknown: '#fde9c8',
 };

@@ -9,7 +9,7 @@ import { page as crucible, read as trading } from './crucible.ts';
 import { page as data, read as feeds } from './data.ts';
 import { page as delivery, read as work } from './delivery.ts';
 import { AGENTS, page as agentPage, read as agentRead } from './gen.ts';
-import { page as home } from './home.ts';
+import { page as home, merges } from './home.ts';
 import { page as media, read as readings } from './media.ts';
 import { MENU } from './menu.ts';
 import { judge, read, type Sources } from './now.ts';
@@ -72,7 +72,7 @@ export const OWN: Record<string, (records: Records, at: Date, log: Log, query: U
       recent(records, 'usage', at, () => meters(records.s3)),
       recent(records, 'overnight', at, () => nightly(records.s3)),
     ]);
-    const lines = judge(running, at);
+    const lines = judge(running, at, merges(waiting, at));
     log('home', {
       asks: waiting.rows.length,
       components: parts.rows.length,
