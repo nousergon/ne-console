@@ -6,27 +6,27 @@ const now = new Date('2026-12-28T18:00:00Z');
 const at = new Date(now.getTime() - 600_000).toISOString();
 const record = (rows: Record<string, unknown>[]) => ({ generated_utc: at, cadence_minutes: 30, rows });
 
-const writer = { table: 'model', model: 'alpha', role: 'writer', sessions: 50, landed: 14, ended: 27, minutes: 126 };
+const writer = { table: 'model', model: 'alpha', role: 'writer', sessions: 20, landed: 3, ended: 4, minutes: 56 };
 
 test('a writer entirely on a plan never looks free', () => {
-  const html = page(record([{ ...writer, sessions: 734, unknown_cost: 734, usd: 0 }]), '', '', now);
+  const html = page(record([{ ...writer, sessions: 8, unknown_cost: 8, usd: 0 }]), '', '', now);
   assert.match(html, /<td>on a plan<\/td>/);
   assert.doesNotMatch(html, /\$0\.00/);
 });
 
 test('a partial cost keeps the cents and says how many sessions are missing', () => {
-  const html = page(record([{ ...writer, unknown_cost: 5, usd: 10.77 }]), '', '', now);
-  assert.ok(html.includes('<td>14 of 27 finished</td><td>3</td><td>$10.77, 5 of 50 sessions not known</td>'));
+  const html = page(record([{ ...writer, unknown_cost: 2, usd: 1.5 }]), '', '', now);
+  assert.ok(html.includes('<td>3 of 4 finished</td><td>3</td><td>$1.50, 2 of 20 sessions not known</td>'));
 });
 
 test('a zero subtotal does not hide partially known costs as a plan', () => {
-  const html = page(record([{ ...writer, unknown_cost: 5, usd: 0 }]), '', '', now);
-  assert.ok(html.includes('<td>$0.00, 5 of 50 sessions not known</td>'));
+  const html = page(record([{ ...writer, unknown_cost: 2, usd: 0 }]), '', '', now);
+  assert.ok(html.includes('<td>$0.00, 2 of 20 sessions not known</td>'));
 });
 
 test('a reviewer has no landed count and missing dollars stay unknown', () => {
   const html = page(record([{ ...writer, role: 'reviewer', unknown_cost: 0 }]), '', '', now);
-  assert.ok(html.includes('<td>reviewer</td><td>50</td><td>–</td><td>3</td><td>not known</td>'));
+  assert.ok(html.includes('<td>reviewer</td><td>20</td><td>–</td><td>3</td><td>not known</td>'));
 });
 
 test('missing model fields stay unknown and zero sessions have no average', () => {
