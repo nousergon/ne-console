@@ -612,12 +612,12 @@
     {
       "page": "sprints",
       "label": "Finished last sprint",
-      "unit": "pct",
+      "unit": "text",
       "check": "script",
       "sources": {
         "sprints": "ops/checks/issue-ledger/sprints.json"
       },
-      "sql": "select round(100.0 * json_extract(j,'$.counts.finished') / (json_extract(j,'$.counts.planned') + json_extract(j,'$.counts.added'))) from sprints where json_extract(j,'$.closed_at') is not null order by julianday(json_extract(j,'$.starts')) desc limit 1"
+      "sql": "select coalesce((select coalesce(cast(round(100.0 * json_extract(j,'$.counts.finished') / (json_extract(j,'$.counts.planned') + json_extract(j,'$.counts.added'))) as integer)||'%','not known') from sprints where json_extract(j,'$.closed_at') is not null order by julianday(json_extract(j,'$.starts')) desc limit 1),'none ended yet')"
     }
   ]
 }

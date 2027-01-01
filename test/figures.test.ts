@@ -169,6 +169,36 @@ for (const { page, label, source, row, field, examples } of [
   });
 }
 
+test('the sprint query says that no sprint has ended, as the page does, instead of giving no row at all', () => {
+  const entry = entries().find((entry) => entry.page === 'sprints' && entry.label === 'Finished last sprint');
+  assert.equal(entry?.unit, 'text');
+  assert.ok(entry?.sql);
+  const open = { starts: '2027-01-04T02:00:00Z', closed_at: null, counts: { finished: 0, planned: 9, added: 0 } };
+  const ended = { ...open, starts: '2026-12-31T02:00:00Z', closed_at: '2027-01-03T20:00:00Z' };
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec('CREATE TABLE sprints(j);');
+    const insert = db.prepare('INSERT INTO sprints VALUES (?)');
+    for (const [rows, expected] of [
+      [[open], 'none ended yet'],
+      [[open, { ...ended, counts: { finished: 122, planned: 120, added: 50 } }], '72%'],
+      [[open, { ...ended, counts: { finished: 0, planned: 0, added: 0 } }], 'not known'],
+    ] as const) {
+      db.exec('DELETE FROM sprints');
+      for (const row of rows) insert.run(JSON.stringify(row));
+      assert.deepEqual(
+        db
+          .prepare(entry.sql)
+          .all()
+          .map((result) => Object.values(result)),
+        [[expected]],
+      );
+    }
+  } finally {
+    db.close();
+  }
+});
+
 test('a scripted figure whose SQL does not run against its sources fails, so the daily check never meets a broken query', () => {
   const wrong = entries().flatMap((entry) => {
     if (entry.check !== 'script' || !entry.sql) return [];
