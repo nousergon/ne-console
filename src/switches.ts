@@ -1,15 +1,18 @@
 import { randomUUID } from 'node:crypto';
-import { rename, rm, writeFile } from 'node:fs/promises';
+import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { locks } from 'node:worker_threads';
 import { table } from './blocks.ts';
 import { html } from './page.ts';
-import { type Json, object, text } from './record.ts';
+import { clock, instant, type Json, object, text } from './record.ts';
 
 export const SWITCHES_PATH = '/own/shipru/switches';
 type Settings = { write: string[]; review: string[]; parallel: number };
 
 const names = (value: unknown): value is string[] =>
   Array.isArray(value) && value.length > 0 && value.every((name) => text(name).trim());
+
+const distinct = (names: string[]) => new Set(names).size === names.length;
 
 function settings(value: unknown): Settings | undefined {
   const { write, review, parallel } = object(value);
@@ -73,7 +76,7 @@ export function choose(
   if (!review.length) return { reason: 'no_reviewer' };
   if (!write.every((name) => allowed.write.includes(name)) || !review.every((name) => allowed.review.includes(name)))
     return { reason: 'unknown_name' };
-  if (new Set(write).size < write.length || new Set(review).size < review.length) return { reason: 'repeated_name' };
+  if (!distinct(write) || !distinct(review)) return { reason: 'repeated_name' };
   const count = fields.get('parallel') ?? '';
   const parallel = Number(count);
   if (!/^[1-9]\d*$/.test(count) || parallel > allowed.parallel) return { reason: 'bad_parallel' };
@@ -89,15 +92,80 @@ export function choose(
  * Shipru may read the file at any moment, so it is written in full under another name, then renamed.
  * It holds an email, so only its owner and its group can read it: Shipru may run as another user in that group.
  */
-export async function save(folder: string, choice: Json): Promise<void> {
-  const draft = join(folder, `.shipru.json.${randomUUID()}`);
+async function write(folder: string, file: string, value: unknown): Promise<void> {
+  const draft = join(folder, `.${file}.${randomUUID()}`);
   try {
-    await writeFile(draft, JSON.stringify(choice), { flag: 'wx', flush: true, mode: 0o640 });
-    await rename(draft, join(folder, 'shipru.json'));
+    await writeFile(draft, JSON.stringify(value), { flag: 'wx', flush: true, mode: 0o640 });
+    await rename(draft, join(folder, file));
   } catch (error) {
     await rm(draft, { force: true }).catch(() => undefined);
     throw error;
   }
+}
+
+const CURRENT = 'shipru.json';
+const CHANGES = 'shipru-changes.json';
+const LIMIT = 10;
+type Stamp = { by: string; at: string };
+type Change = Stamp | (Stamp & Settings & { until?: string });
+export type SwitchForm = { action: string; changes: Change[] | undefined };
+
+function isChange(value: unknown): value is Change {
+  const row = object(value);
+  if (!text(row.by).trim() || instant(row.at) === undefined) return false;
+  if (Object.keys(row).length === 2) return true; // Back to the defaults.
+  const choice = settings(row);
+  return (
+    !!choice &&
+    (row.until === undefined || instant(row.until) !== undefined) &&
+    distinct(choice.write) &&
+    distinct(choice.review)
+  );
+}
+
+export async function changes(folder: string): Promise<Change[] | undefined> {
+  try {
+    const bytes = await readFile(join(folder, CHANGES));
+    const rows: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    if (Array.isArray(rows) && rows.every(isChange)) return rows.slice(0, LIMIT);
+  } catch (error) {
+    if (object(error).code === 'ENOENT') return [];
+  }
+  return undefined;
+}
+
+/** Serialize overlapping saves so the history starts with the choice Shipru reads. */
+export function save(folder: string, choice: Change): Promise<boolean> {
+  return locks.request(join(folder, CURRENT), async () => {
+    await write(folder, CURRENT, choice);
+    try {
+      const earlier = await changes(folder);
+      await write(folder, CHANGES, [choice, ...(earlier ?? [])].slice(0, LIMIT));
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
+
+function history(rows: Change[] | undefined): string {
+  const heading = `<h3>Last ${LIMIT} changes</h3>`;
+  if (!rows) return `${heading}<p>not known</p>`;
+  return (
+    heading +
+    table(
+      ['Who', 'When', 'What'],
+      rows.map((row) => {
+        const what =
+          'parallel' in row
+            ? `Writers: ${row.write.join(' → ')}. Reviewers: ${row.review.join(' → ')}. Issues at once: ${row.parallel}` +
+              (row.until ? `. Until ${clock(new Date(row.until))}` : '')
+            : 'Back to the defaults';
+        return { cells: [row.by, clock(new Date(row.at)), what] };
+      }),
+      'No changes yet.',
+    )
+  );
 }
 
 function form(action: string, now: Settings, allowed: Settings): string {
@@ -121,8 +189,7 @@ function form(action: string, now: Settings, allowed: Settings): string {
   );
 }
 
-/** `action` is where the form is sent; without it there is no form. */
-export function switches(rows: Json[], action?: string): string {
+export function switches(rows: Json[], editor?: SwitchForm): string {
   const heading = '<h2>Settings in force</h2>';
   const row = read(rows);
   if (!row) return `${heading}<p>not known</p>`;
@@ -137,6 +204,6 @@ export function switches(rows: Json[], action?: string): string {
     (chosen ? '<p>A person changed the defaults.</p>' : '') +
     (wrong ? `<p>Shipru does not follow the chosen settings. ${html(wrong)}</p>` : '') +
     table(['Settings', 'Writers in order', 'Reviewers in order', 'Issues at once'], values, 'not known') +
-    (action ? form(action, now, allowed) : '')
+    (editor ? form(editor.action, now, allowed) + history(editor.changes) : '')
   );
 }

@@ -8,7 +8,7 @@ import { html } from './page.ts';
 import { pairs } from './pairs.ts';
 import { fresh, instant, type Json, list, num, object, text } from './record.ts';
 import { steps } from './steps.ts';
-import { switches } from './switches.ts';
+import { type SwitchForm, switches } from './switches.ts';
 import { writers } from './writers.ts';
 
 /** Shipru writes every few minutes; past an hour its record says nothing about now. Home and Delivery use the same. */
@@ -188,7 +188,7 @@ export function page(
   components: string,
   now: Date,
   share = shareDays({}, now),
-  form?: string,
+  form?: SwitchForm,
 ): string {
   const read = fresh(record, now, SHIPRU_MAX_MS, 'Shipru record', { rows: 'list' });
   const rows = read.problem ? [] : list(read.value.rows);

@@ -106,7 +106,7 @@ async function start(t: TestContext) {
     assert.equal(await readFile(file, 'utf8'), 'earlier');
     assert.deepEqual(await readdir(folder), ['shipru.json']);
   }
-  return { file, folder, record, records, events, send, post, refused };
+  return { file, folder, history: join(folder, 'shipru-changes.json'), record, records, events, send, post, refused };
 }
 
 test('a stranger, another origin or a value outside what is allowed never changes the file', async (t) => {
@@ -160,7 +160,7 @@ test('a save keeps the order, turns Pacific time into UTC in winter and summer, 
   const saved = async (body: string) => {
     const { status, location } = await post(body);
     assert.deepEqual([status, location], [303, '/next/p/shipru']);
-    assert.deepEqual(await readdir(folder), ['shipru.json']);
+    assert.deepEqual((await readdir(folder)).sort(), ['shipru-changes.json', 'shipru.json']);
     return JSON.parse(await readFile(file, 'utf8'));
   };
   const stamp = { by: email, at: now.toISOString() };
@@ -175,11 +175,11 @@ test('a save keeps the order, turns Pacific time into UTC in winter and summer, 
 });
 
 test('a save never lets other users on the host read the email, and Shipru can still read it by group', async (t) => {
-  const { file, post } = await start(t);
+  const { file, history, post } = await start(t);
   const umask = process.umask(0o022);
   t.after(() => process.umask(umask));
   assert.equal((await post()).status, 303);
-  assert.equal((await stat(file)).mode & 0o777, 0o640);
+  for (const path of [file, history]) assert.equal((await stat(path)).mode & 0o777, 0o640);
 });
 
 test('a write that breaks off leaves what was there and no draft', async (t) => {
@@ -204,4 +204,55 @@ test('the form opens on the settings in force, uses the refresh that keeps edits
   assert.match(page, /name="parallel" min="1" max="4" value="2"/);
   assert.match(page, /Shipru could not refresh/);
   assert.doesNotMatch((await send('/text/shipru')).text, /1st writer/);
+});
+
+test('an eleventh change drops only the oldest choice and leaves the newest first', async (t) => {
+  const { file, history, post, send } = await start(t);
+  const expected = [];
+  for (let i = 0; i < 11; i++) {
+    assert.equal((await post(i === 10 ? 'defaults=1' : `${good}2027-01-31T00:00`)).status, 303);
+    expected.unshift(JSON.parse(await readFile(file, 'utf8')));
+    t.mock.timers.tick(1000);
+  }
+  assert.deepEqual(JSON.parse(await readFile(history, 'utf8')), expected.slice(0, 10));
+  const page = (await send('/own/shipru')).text.split('</form>')[1] ?? '';
+  assert.equal(page.split(email).length - 1, 10);
+  assert.doesNotMatch(page, /<a>/);
+  assert.match(
+    text(page),
+    /10:00 AM PT .*Back to the defaults[\s\S]*Writers: b& → <a>. Reviewers: b&. Issues at once: 4. Until .*12:00 AM PT/,
+  );
+});
+
+test('a broken list never looks empty or stops a save from starting a new list', async (t) => {
+  const { file, history, post, send } = await start(t);
+  const page = async () => (await send('/own/shipru')).text;
+  assert.match(await page(), /Last 10 changes<\/h3><p>No changes yet/);
+  const stamp = { by: email, at: now.toISOString() };
+  const damaged = Buffer.from(JSON.stringify([stamp]));
+  damaged[damaged.indexOf(email)] = 0xff;
+  for (const broken of ['[', damaged, JSON.stringify([{ ...stamp, write: ['a'] }])]) {
+    await writeFile(history, broken);
+    assert.match(await page(), /Last 10 changes<\/h3><p>not known/);
+    assert.equal((await post()).status, 303);
+    assert.deepEqual(JSON.parse(await readFile(history, 'utf8')), [JSON.parse(await readFile(file, 'utf8'))]);
+  }
+});
+
+test('a failed history write is logged without failing the saved choice or leaving a draft', async (t) => {
+  const { file, folder, history, post, events } = await start(t);
+  await mkdir(history);
+  assert.equal((await post('defaults=1')).status, 303);
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), { by: email, at: now.toISOString() });
+  assert.deepEqual(events, [{ event: 'shipru-switches', outcome: 'saved', reason: 'history_write_failed' }]);
+  assert.deepEqual((await readdir(folder)).sort(), ['shipru-changes.json', 'shipru.json']);
+});
+
+test('overlapping saves do not lose a change or put the earlier choice first', async (t) => {
+  const { file, history, post } = await start(t);
+  await Promise.all([post(), post('defaults=1')]);
+  const rows = JSON.parse(await readFile(history, 'utf8'));
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows[0], JSON.parse(await readFile(file, 'utf8')));
+  assert.notDeepEqual(rows[0], rows[1]);
 });

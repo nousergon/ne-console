@@ -35,7 +35,7 @@ import { page as router, read as routes } from './router.ts';
 import { bucket, type S3 } from './s3.ts';
 import { SHARE, SHIPRU_MAX_MS, shareDays, page as shipru } from './shipru.ts';
 import { SPRINTS, page as sprints } from './sprints.ts';
-import { choose, SWITCHES_PATH, save } from './switches.ts';
+import { changes, choose, SWITCHES_PATH, save } from './switches.ts';
 import { text, tiles } from './text.ts';
 import { meters } from './usage.ts';
 import { read as snapshot, page as wiki } from './wiki.ts';
@@ -190,8 +190,12 @@ export const OWN: Record<
     ]);
     const share = shareDays(ledgerShare, at);
     log('shipru', { read: Object.keys(found).length > 0, share: !share.problem });
-    const action = base !== undefined && switcher(records) ? base + SWITCHES_PATH : undefined;
-    return shipru(found, slice(flight, 'Shipru', at), components(parts, ['Shipru'], at), at, share, action);
+    const source = switcher(records);
+    const form =
+      base !== undefined && source
+        ? { action: base + SWITCHES_PATH, changes: await changes(source.folder) }
+        : undefined;
+    return shipru(found, slice(flight, 'Shipru', at), components(parts, ['Shipru'], at), at, share, form);
   },
   platform: async (records, at, log) => {
     const [found, parts] = await Promise.all([
@@ -371,12 +375,16 @@ async function pickSwitches(
   const { value } = fresh(found, now, SHIPRU_MAX_MS, 'Shipru record', { rows: 'list' });
   const chosen = choose(list(value.rows), new URLSearchParams(body), now);
   if ('reason' in chosen) return refuse(chosen.reason, chosen.reason === 'settings_row' ? 403 : 400);
+  let recorded: boolean;
   try {
-    await save(source.folder, { ...chosen.choice, by: result.email, at: now.toISOString() });
+    recorded = await save(source.folder, { ...chosen.choice, by: result.email, at: now.toISOString() });
   } catch {
     return refuse('write', 502);
   }
-  log('shipru-switches', { outcome: 'saved', reason: 'parallel' in chosen.choice ? 'chosen' : 'defaults' });
+  log('shipru-switches', {
+    outcome: 'saved',
+    reason: !recorded ? 'history_write_failed' : 'parallel' in chosen.choice ? 'chosen' : 'defaults',
+  });
   response.writeHead(303, { location: `${base}/p/shipru` }).end();
 }
 
