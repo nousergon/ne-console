@@ -5,7 +5,7 @@
  */
 import { asks, usable, waiting } from './actions.ts';
 import { pct, type Tile, type Tone, top, usd } from './blocks.ts';
-import { type Read as Costs, LEDGER_MAX_MS } from './costs.ts';
+import { type Read as Costs, LEDGER_MAX_MS, missingAws } from './costs.ts';
 import { lastDay, type Read as Trading, todayBook } from './crucible.ts';
 import type { Line } from './now.ts';
 import { table as running } from './now.ts';
@@ -63,13 +63,14 @@ export function page(parts: Parts, now: Date): string {
   const shipru = fresh(parts.shipru, now, SHIPRU_MAX_MS, 'Shipru record', { rows: 'list' });
   const from = since(now);
   const shipruNight = shipru.problem ? undefined : shipruNightOf(shipru.value, from, now);
-  const total = list(ledger.value.rows).find((row) => row.line_id === 'total') ?? {};
+  const rows = list(ledger.value.rows);
+  const total = rows.find((row) => row.line_id === 'total') ?? {};
   const spent = num(total.mtd_usd);
   const budget = num(total.budget_usd);
   const forecast = num(total.forecast_usd);
   const over = forecast !== undefined && budget !== undefined && forecast > budget;
   const spendUnknown = spent === undefined || forecast === undefined || budget === undefined;
-  const linesOver = list(ledger.value.rows).filter(
+  const linesOver = rows.filter(
     (row) => row.line_id !== 'total' && ['Over budget now', 'Going over'].includes(text(row.verdict)),
   ).length;
   const said = [
@@ -118,8 +119,8 @@ export function page(parts: Parts, now: Date): string {
     },
     {
       label: 'Spent this month, of the budget',
-      value: spent !== undefined && budget ? pct((100 * spent) / budget) : '–',
-      note: `${usd(spent)} of ${usd(budget)}; forecast ${usd(forecast)}`,
+      value: spent !== undefined && budget ? pct((100 * spent) / budget) : 'not known',
+      note: missingAws(rows, total, now)?.reason ?? `${usd(spent)} of ${usd(budget)}; forecast ${usd(forecast)}`,
       tone:
         spendUnknown || spent === undefined
           ? 'unknown'

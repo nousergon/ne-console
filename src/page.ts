@@ -5,9 +5,9 @@ import type { Item, Menu } from './menu.ts';
 export const html = (text: string): string => text.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
 
 /** A link that leaves the console: https only, in a new tab, and the page it opens can't reach back to this one. */
-export const away = (href: string, words: string): string =>
+export const away = (href: string, words: string, title?: string): string =>
   /^https:\/\//.test(href)
-    ? `<a href="${html(href)}" target="_blank" rel="noopener noreferrer">${html(words)}</a>`
+    ? `<a href="${html(href)}" target="_blank" rel="noopener noreferrer"${title ? ` title="${html(title)}"` : ''}>${html(words)}</a>`
     : html(words);
 
 const STYLE = `body{margin:0;font:14px system-ui,sans-serif;display:flex;height:100vh;color:#111}

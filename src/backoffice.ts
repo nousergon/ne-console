@@ -201,7 +201,6 @@ function waitingPage(found: Waiting, now: Date): string {
 }
 
 const COLUMNS = {
-  decided_at: 'Decided at',
   decided_by: 'Decided by',
   verdict: 'Verdict',
   class: 'Class',
@@ -211,7 +210,6 @@ const COLUMNS = {
   decided_nature: 'Decided nature',
   decided_action: 'Decided action',
   note: 'Note',
-  proposal_id: 'Proposal ID',
 };
 
 type Read = Awaited<ReturnType<typeof read>>;
@@ -220,18 +218,26 @@ function decidedPage(found: Read['decisions']): string {
   if (!found) return verdict('The decided list is not known.', 'unknown');
   const { rows, total } = found;
   const count = total ? `<p>${html(`${rows.length} newest of ${total}`)}</p>` : '';
+  const field = (row: Json, key: string) => text(row[key]).trim();
+  const columns = Object.entries(COLUMNS).filter(([key]) => rows.some(({ row }) => field(row, key)));
+  const sorted = rows.toSorted((a, b) => (b.at ?? -Infinity) - (a.at ?? -Infinity));
+  const list = table(
+    ['Decided at', ...columns.map(([, label]) => label)],
+    sorted.map(({ row, day, at }) => {
+      const cells = columns.map(([key]) => field(row, key) || '–');
+      if (at !== undefined) return { cells: [clock(new Date(at)), ...cells] };
+      const when = Object.keys(row).length ? 'not known' : `${day}: decision could not be read. Time not known.`;
+      return { cells: [when, ...cells], tone: 'unknown' };
+    }),
+    'No decision recorded.',
+  );
+  let index = 0;
   return (
     count +
-    table(
-      Object.values(COLUMNS),
-      rows
-        .toSorted((a, b) => (b.at ?? -Infinity) - (a.at ?? -Infinity))
-        .map(({ row, day, at }) => {
-          if (at === undefined) return { cells: [`${day}: decision could not be read.`], tone: 'unknown' };
-          return { cells: Object.keys(COLUMNS).map((key) => text(row[key]) || '–') };
-        }),
-      'No decision recorded.',
-    )
+    list.replace(/<tr>(?=<td)/g, () => {
+      const id = text(sorted[index++]?.row.proposal_id);
+      return id ? `<tr title="${html(id)}">` : '<tr>';
+    })
   );
 }
 

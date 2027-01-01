@@ -13,6 +13,7 @@ import { AGENTS, page as agentPage, read as agentRead } from './gen.ts';
 import { page as home, merges } from './home.ts';
 import { page as media, read as readings } from './media.ts';
 import { MENU } from './menu.ts';
+import { page as models } from './models.ts';
 import {
   choices,
   read as episodes,
@@ -34,7 +35,7 @@ import { fresh, json, list, record } from './record.ts';
 import { page as router, read as routes } from './router.ts';
 import { bucket, type S3 } from './s3.ts';
 import { SHARE, SHIPRU_MAX_MS, shareDays, page as shipru } from './shipru.ts';
-import { page as sprints } from './sprints.ts';
+import { SPRINTS, page as sprints } from './sprints.ts';
 import { changes, choose, SWITCHES_PATH, save } from './switches.ts';
 import { text, tiles } from './text.ts';
 import { meters } from './usage.ts';
@@ -119,9 +120,9 @@ export const OWN: Record<
     return priorities(found, at);
   },
   sprints: async (records, at, log) => {
-    const found = await recent(records, 'plan', at, () => tracks(records.s3));
-    log('sprints', { read: Object.keys(found.sprints ?? {}).length > 0 });
-    return sprints(found.sprints ?? {}, at, found.week);
+    const found = await recent(records, 'sprints', at, () => json(records.s3, SPRINTS));
+    log('sprints', { read: Object.keys(found).length > 0 });
+    return sprints(found, at);
   },
   plan: async (records, at, log) => {
     const found = await recent(records, 'plan', at, () => tracks(records.s3));
@@ -216,6 +217,11 @@ export const OWN: Record<
     const found = await recent(records, 'back-office', at, () => waitingReviews(records.trading));
     log('back-office', { read: !('problem' in found) });
     return backOffice(found, at);
+  },
+  models: async (records, at, log) => {
+    const found = await recent(records, 'router', at, () => routes(records.s3));
+    log('models', { rows: found.rows.length });
+    return models(found, at);
   },
   costs: async (records, at, log) => {
     const found = await recent(records, 'costs', at, () => ledger(records.s3));

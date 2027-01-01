@@ -1,8 +1,8 @@
 /** Weekly snapshots from the ledger. Closed sprints keep their own tracks, priorities and issue ages. */
 import { top } from './blocks.ts';
-import { pacific, plans } from './cycle.ts';
+import { pacific } from './cycle.ts';
 import { away, html } from './page.ts';
-import { PLAN_MAX_MS, planTime, score } from './plan.ts';
+import { PLAN_MAX_MS } from './plan.ts';
 import { fresh, instant, type Json, list, object, text } from './record.ts';
 
 export const SPRINTS = 'ops/checks/issue-ledger/sprints.json';
@@ -92,6 +92,8 @@ function link(row: Json): string {
 }
 
 const share = (finished: number, total: number) => (total ? `${Math.round((100 * finished) / total)}%` : 'not known');
+const size = (c: Counts) => c.planned + c.added;
+const score = (c: Counts) => share(c.finished, size(c));
 
 function issues(items: Json[]): string {
   return items
@@ -156,16 +158,28 @@ function beside(row: Sprint, now: Date): string {
   ].join('');
 }
 
-function sprint(row: Sprint, now: Date, result: ReturnType<typeof score> | undefined): string {
+function namesWeek(title: string, week: string): boolean {
+  for (let i = title.indexOf(week); i !== -1; i = title.indexOf(week, i + 1)) {
+    if (!/\w/.test(title[i - 1] ?? '') && !/\w/.test(title[i + week.length] ?? '')) return true;
+  }
+  return false;
+}
+
+function sprint(row: Sprint, now: Date): string {
   const c = row.counts;
-  const total = c.planned + c.added;
+  const total = size(c);
+  const title = text(row.title);
+  const week = text(row.week);
+  const start = pacific(Date.parse(text(row.starts)));
+  const due = text(row.due);
+  const dates = title.includes(start) && title.includes(due) ? '' : `: ${start} to ${due}`;
   const balanced = total === c.finished + c.not_planned + c.moved + c.left + c.open;
   return [
-    `<h2>${html(text(row.week))} — ${link(row)}</h2>`,
-    `<p>${html(planTime(Date.parse(text(row.starts))))} to ${html(text(row.due))}${row.closed_at === null ? ' (still running)' : ''}</p>`,
+    `<h2>${namesWeek(title, week) ? '' : `${html(week)} — `}${link(row)}${html(dates)}</h2>`,
+    row.closed_at === null ? '<p>(still running)</p>' : '',
     `<p>${html(`${c.planned} planned, ${c.added} added: ${c.finished} finished, ${c.not_planned} dropped, ${c.moved} moved, ${c.left} left, ${c.open} open`)}</p>`,
     balanced ? '' : '<p class="problem">The counts disagree.</p>',
-    `<p>${html(result?.summary ?? 'Plan score not known.')}</p>`,
+    `<p>${html(`${c.finished} of ${total} finished (${score(c)})`)}</p>`,
     row.retro === null ? '' : `<p>Retro: ${html(text(row.retro))}</p>`,
     row.note === null ? '' : `<p>Note: ${html(text(row.note))}</p>`,
     tracks(row),
@@ -173,19 +187,17 @@ function sprint(row: Sprint, now: Date, result: ReturnType<typeof score> | undef
   ].join('');
 }
 
-export function snapshots(found: Json = {}, now: Date, week?: Json) {
+export function page(found: Json, now: Date): string {
   // Only the ledger's generation time sets the two-hour deadline.
   const source = Object.keys(found).length ? { generated_utc: found.generated_utc, rows: found.rows } : {};
   const record = fresh(source, now, PLAN_MAX_MS, 'sprints record', { rows: 'list' });
   const written = instant(record.value.generated_utc);
   const rows = list(record.value.rows);
-  const starts = new Set(rows.map((row) => instant(row.starts)));
   const ordered =
     written !== undefined &&
     written <= now.getTime() &&
     rows.every(valid) &&
     new Set(rows.map((row) => row.week)).size === rows.length &&
-    starts.size === rows.length &&
     rows.filter((row) => row.closed_at === null).length <= 1
       ? rows.sort(
           (a, b) =>
@@ -194,26 +206,15 @@ export function snapshots(found: Json = {}, now: Date, week?: Json) {
         )
       : undefined;
   const problem = record.problem ?? (ordered ? undefined : 'The sprints record is malformed.');
-  const read = plans(week, now, PLAN_MAX_MS);
-  // The ledger can give a sprint and its milestone different labels. Both records have unique start instants.
-  const scores = new Map(
-    read.plans.filter((plan) => ordered && starts.has(plan.starts)).map((plan) => [plan.starts, score(plan.entries)]),
-  );
-  return { ordered, problem, read, scores };
-}
-
-export function page(found: Json, now: Date, week?: Json): string {
-  const { ordered, problem, read, scores } = snapshots(found, now, week);
-  const result = (row: Sprint) => scores.get(Date.parse(text(row.starts)));
   const last = ordered?.find((row) => row.closed_at !== null);
   const head = top(
     problem ? 'The sprints are not known.' : 'Weekly plans and results.',
     'plain',
     [
       { label: 'Sprints recorded', value: ordered ? String(ordered.length) : 'not known' },
-      { label: 'Finished last sprint', value: (last && result(last)?.value) ?? 'not known' },
+      { label: 'Finished last sprint', value: last ? score(last.counts) : ordered ? 'none ended yet' : 'not known' },
     ],
-    { problems: [problem, read.problem] },
+    { problems: [problem] },
   );
-  return head + (ordered?.map((row) => sprint(row, now, result(row))).join('') ?? '');
+  return head + (ordered?.map((row) => sprint(row, now)).join('') ?? '');
 }

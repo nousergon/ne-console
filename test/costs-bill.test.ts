@@ -46,11 +46,14 @@ test('a missing, unreadable, incomplete or stale AWS bill check never shows yes'
     [JSON.stringify({ ...pass, generated_utc: '2026-12-23T12:00:00Z', ran_at: generated_utc }), 'is out of date'],
   ] as const;
   for (const [record, reason] of cases)
-    assert.equal(await tile(record), `- Matches the AWS bill: unknown (The AWS bill check ${reason}.) [GREY]`);
+    assert.equal(
+      await tile(record),
+      `- Matches the AWS bill: not known (The AWS bill check ${reason}.) [AMBER, not known]`,
+    );
 });
 
 test('an unreadable ledger table does not hide the unknown AWS bill match from the verdict', async () => {
   const [verdict, bill] = await view(undefined, false);
   assert.match(verdict ?? '', /Not known: matches the aws bill\./);
-  assert.equal(bill, '- Matches the AWS bill: unknown (The AWS bill check could not be read.) [GREY]');
+  assert.equal(bill, '- Matches the AWS bill: not known (The AWS bill check could not be read.) [AMBER, not known]');
 });

@@ -1,7 +1,8 @@
 import { heading } from './blocks.ts';
 import { away, html } from './page.ts';
-import { clock, instant, type Json, list, text } from './record.ts';
-import { DAY_MS, GEN_ISSUE, issue, leadRecord } from './work.ts';
+import { trackTitles } from './plan.ts';
+import { clock, fresh, instant, type Json, list, text } from './record.ts';
+import { DAY_MS, GEN_ISSUE, issue, leadRecord, MAX_MS } from './work.ts';
 
 const LIMIT = 40;
 
@@ -14,7 +15,7 @@ function link(item: string): string {
 }
 
 /** Count the whole day before limiting the detail to the newest runs. */
-export function leads(found: Json | undefined, now: Date): string {
+export function leads(found: Json | undefined, now: Date, ledger?: Json): string {
   const title = heading('What the leads did, last 24 hours');
   const read = leadRecord(found, now);
   if (read.problem) return `${title}<p class="problem">What the leads did is not known. ${html(read.problem)}</p>`;
@@ -57,6 +58,13 @@ export function leads(found: Json | undefined, now: Date): string {
         ? row.planned.map((item) => text(item) || 'not known').filter((item) => item !== run.track)
         : undefined,
     }));
+  const plan = fresh(ledger, now, MAX_MS.ledger, "issue ledger's plan", { rows: 'list' });
+  const titles = trackTitles(list(plan.value.rows));
+  const trackLink = (track: string) => {
+    const { key, url } = issue(track);
+    const name = titles.get(track) ?? titles.get(key);
+    return name && url ? away(url, name, track) : html(track);
+  };
   const summary = [];
   for (const [track, group] of Map.groupBy(sorted, (run) => run.track)) {
     const failed = group.some((run) => run.reason === undefined)
@@ -64,7 +72,7 @@ export function leads(found: Json | undefined, now: Date): string {
       : group.filter((run) => run.reason).length;
     const issues = new Set(group.flatMap((run) => run.items ?? []));
     const count = group.every((run) => run.items?.every(githubIssue)) ? issues.size : 'not known';
-    summary.push(`<p>${html(track)} · Runs: ${group.length} · Failed: ${failed} · Distinct issues: ${count}</p>`);
+    summary.push(`<p>${trackLink(track)} · Runs: ${group.length} · Failed: ${failed} · Distinct issues: ${count}</p>`);
   }
   const rows = sorted.slice(0, LIMIT).map(({ taken, track, ended, running, reason, said, items }) => {
     const minutes = ended !== undefined ? Math.round((ended - taken) / 60_000) : '–';
@@ -76,7 +84,7 @@ export function leads(found: Json | undefined, now: Date): string {
           ? 'not known'
           : said || 'not known';
     const links = items ? items.map(link).join(', ') : 'not known';
-    return `<tr><td>${html(clock(new Date(taken)))}</td><td>${html(track)}</td><td>${minutes}</td><td>${links}</td><td>${html(result)}</td></tr>`;
+    return `<tr><td>${html(clock(new Date(taken)))}</td><td>${trackLink(track)}</td><td>${minutes}</td><td>${links}</td><td>${html(result)}</td></tr>`;
   });
   const more = sorted.length - rows.length;
   return [

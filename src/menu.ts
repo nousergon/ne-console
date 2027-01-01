@@ -23,6 +23,7 @@ export const MENU: Menu = {
     { slug: 'work', title: 'Work', group: 'Organisation' },
     { slug: 'delivery', title: 'Delivery', group: 'Organisation' },
     { slug: 'back-office', title: 'Back office', group: 'Organisation' },
+    { slug: 'models', title: 'Models', group: 'Organisation' },
     { slug: 'costs', title: 'Costs', group: 'Organisation' },
     { slug: 'platform', title: 'Platform', group: 'Organisation' },
     { slug: 'wiki', title: 'Wiki', group: 'Organisation' },

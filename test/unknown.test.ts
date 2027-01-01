@@ -385,6 +385,7 @@ test('router never names a usage day by its start anywhere on the page', () => {
 });
 
 const snapshot = '2026-12-28T12:00:00Z';
+const snapshotPT = 'Mon, Dec 28, 4:00 AM PT';
 const issue = (number: number) => `https://github.com/example/project/issues/${number}`;
 async function repairs(faults: object[], items: object[], changes: Record<string, unknown> = {}) {
   const records: Record<string, unknown> = {
@@ -420,7 +421,7 @@ test('an issue link alone does not mean a repair started, even beyond the five o
       { url: issue(5), state: 'waiting', waits_for: 'proof: next run' },
     ],
   );
-  assert.ok(page.includes(`Open faults: 5 without a started repair, 2 under repair (as of ${snapshot})`));
+  assert.ok(page.includes(`Open faults: 5 without a started repair, 2 under repair (as of ${snapshotPT})`));
 });
 
 test('a ledger finding and an issue outside the plan do not hide known repairs', async () => {
@@ -431,7 +432,7 @@ test('a ledger finding and an issue outside the plan do not hide known repairs',
   );
   assert.ok(
     page.includes(
-      `Open faults: 1 without a started repair, 1 under repair, 1 with a repair issue that the plan doesn't hold (as of ${snapshot})`,
+      `Open faults: 1 without a started repair, 1 under repair, 1 with a repair issue that the plan doesn't hold (as of ${snapshotPT})`,
     ),
   );
 });

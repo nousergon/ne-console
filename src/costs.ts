@@ -30,12 +30,13 @@ export const LEDGER_MAX_MS = 6 * 3_600_000;
 /** The meter writes every two hours; three missed runs make its figures out of date. */
 const MINUTES_MAX_MS = 6 * 3_600_000;
 
+const MONTH = /^(?!0000)\d{4}-(0[1-9]|1[0-2])$/;
 type Closed = { month: string; record: Json };
 
 async function closedMonths(s3: S3): Promise<Closed[]> {
   const keys = (await s3.list(MONTHLY).catch(() => []))
     .map(({ key }) => key.slice(MONTHLY.length))
-    .filter((name) => /^(?!0000)\d{4}-(0[1-9]|1[0-2])\.json$/.test(name))
+    .filter((name) => name.endsWith('.json') && MONTH.test(name.slice(0, -5)))
     .sort()
     .reverse()
     .slice(0, 24);
@@ -148,6 +149,30 @@ function history(months: Closed[]): string {
   )}`;
 }
 
+const verdictWords = (row: Json) => text(row.verdict).replace(/[_-]+/g, ' ').trim().toLowerCase();
+
+/** A current ledger can have a subtotal marked unavailable or no AWS rows yet. */
+export function missingAws(rows: Json[], total: Json, now: Date) {
+  const period = now.toISOString().slice(0, 7);
+  if (total.line_id !== 'total' || total.mtd_usd != null || total.billing_period !== period) return;
+  for (const row of rows) {
+    const aws =
+      row.line_id === 'aws-subtotal' || text(row.provider).toLowerCase() === 'aws' || row.service === 'AWS (subtotal)';
+    if (!aws) continue;
+    if (row.billing_period !== undefined && row.billing_period !== period) {
+      if (!MONTH.test(text(row.billing_period))) return;
+      continue;
+    }
+    if (row.mtd_usd != null || verdictWords(row) !== 'spend unavailable') return;
+  }
+  const early = now.getUTCDate() <= 2;
+  const month = now.toLocaleString('en-US', { month: 'long', timeZone: 'UTC' });
+  const reason = early
+    ? `${month}'s first AWS figures arrive on the 2nd or 3rd; until then this month's spend is not known`
+    : `This month's spend is not known because the AWS export has no figures for ${month}`;
+  return { early, reason };
+}
+
 export function page(found: Read, now: Date): string {
   const closed = history(found.closed ?? []);
   const health = found.health ?? {};
@@ -155,15 +180,13 @@ export function page(found: Read, now: Date): string {
   const matches = health.reconciliation === 'pass';
   const billTile: Tile = {
     label: 'Matches the AWS bill',
-    value: bill ? 'unknown' : matches ? 'yes' : 'no',
+    value: bill ? 'not known' : matches ? 'yes' : 'no',
     note:
       bill ??
       `ledger ${usd(num(health.aws_ledger_usd))}, AWS ${usd(num(health.aws_reference_usd))}, gap ${usd(num(health.aws_gap_usd))}`,
-    tone: bill ? 'plain' : matches ? 'good' : 'bad',
+    tone: bill ? 'unknown' : matches ? 'good' : 'bad',
   };
-  // Keep the unknown tile grey, but still name it in the page's verdict.
-  const billSignals: Signal[] = bill ? [[billTile.label, 'unknown']] : [];
-  if (found.problem) return top(found.problem, 'unknown', [billTile], { signals: billSignals }) + closed;
+  if (found.problem) return top(found.problem, 'unknown', [billTile]) + closed;
   // An old ledger or minutes record is not used at all: its numbers read as not known, with the reason shown.
   const ledger = fresh(found.ledger, now, LEDGER_MAX_MS, 'cost ledger', { rows: 'list' });
   const minutesRead = fresh(found.minutes, now, MINUTES_MAX_MS, 'GitHub Actions minutes record', {
@@ -239,10 +262,13 @@ export function page(found: Read, now: Date): string {
     over.length || staleLines.length || strange.length || unbudgeted.length ? 'unknown' : 'good',
     projected === undefined || cap === undefined ? 'unknown' : minutesOver ? 'bad' : 'good',
   );
+  const aws = missingAws(rows, total, now);
   const month = known
     ? `${period || 'This month'}: ${usd(spent)} spent of ${usd(budget)}, heading for ${usd(forecast)}${heading ? ', over budget' : ''}; ${over.length} line${over.length === 1 ? '' : 's'} over or going over`
-    : `This month's spend is not known`;
-  const said = `${month}; ${soFar} paid GitHub Actions minutes today across the whole organisation, heading for ${projected ?? '–'} of ${cap ?? '–'}.`;
+    : (aws?.reason ?? `This month's spend is not known`);
+  const said = aws?.early
+    ? `${month}.`
+    : `${month}; ${soFar} paid GitHub Actions minutes today across the whole organisation, heading for ${projected ?? '–'} of ${cap ?? '–'}.`;
   const usage = list(ledger.value.usage).map((row) => {
     const points = Object.entries(object(row.used_pct)).filter(([, value]) => typeof value === 'number');
     return { label: text(row.label) || text(row.model), used: num(points.at(-1)?.[1]), resets: text(row.week_resets) };
@@ -250,13 +276,13 @@ export function page(found: Read, now: Date): string {
   const numbers: Tile[] = [
     {
       label: 'Spent this month',
-      value: usd(spent),
+      value: spent === undefined ? 'not known' : usd(spent),
       note: `${spent !== undefined && budget ? Math.round((100 * spent) / budget) : '–'}% of ${usd(budget)}`,
       tone: spent === undefined || budget === undefined ? 'unknown' : spent > budget ? 'bad' : 'plain',
     },
     {
       label: 'Month heading for',
-      value: usd(forecast),
+      value: forecast === undefined ? 'not known' : usd(forecast),
       note: `budget ${usd(budget)}`,
       tone: !known ? 'unknown' : heading ? 'bad' : 'good',
     },
@@ -317,14 +343,17 @@ export function page(found: Read, now: Date): string {
   return [
     top(said, tone, numbers, {
       problems: [ledger.problem, minutesProblem, minutesCheck.problem ?? checkSilent, ...capped],
+      summarizeUnknown: aws?.early === true,
       signals: [
-        ...billSignals,
         ...staleLines.map((row): Signal => [`${text(row.service) || text(row.line_id)} (stale data)`, 'unknown']),
         ...unbudgeted.map(
           (row): Signal => [`${text(row.service) || text(row.line_id)} (spends with no budget)`, 'unknown'],
         ),
         ...strange.map(
-          (row): Signal => [`${text(row.service) || text(row.line_id)} (verdict "${text(row.verdict)}")`, 'unknown'],
+          (row): Signal => [
+            `${text(row.service) || text(row.line_id)} (${verdictWords(row) || 'state not known'})`,
+            'unknown',
+          ],
         ),
       ],
     }),

@@ -3,13 +3,12 @@
  * its items are that issue's sub-issues; the hourly issue ledger publishes them with each item's state, so "done" is
  * the ledger's done: closed with proof.
  */
-import { type Cell, day, heading, type Tile, type Tone, table, top, verdict, worst } from './blocks.ts';
+import { type Cell, day, heading, type Tile, type Tone, table, top, utcMinute, verdict, worst } from './blocks.ts';
 import { line, type Series } from './chart.ts';
-import { current, days, type Entry, ended as over, type Plan, pacific, WEEK } from './cycle.ts';
+import { current, days, type Entry, ended as over, type Plan, pacific, plans, WEEK } from './cycle.ts';
 import { html } from './page.ts';
-import { clock, fresh, itemReview, type Json, json, list, num, standing, text } from './record.ts';
+import { fresh, itemReview, type Json, json, list, num, standing, text } from './record.ts';
 import type { S3 } from './s3.ts';
-import { SPRINTS, snapshots } from './sprints.ts';
 
 /** The ledger's verdict: whether its books balance. */
 export const LEDGER = 'ops/checks/issue-ledger/latest.json';
@@ -20,17 +19,25 @@ export const PLAN_MAX_MS = 2 * 3_600_000;
 const WEEK_MS = 7 * 86_400_000;
 const NOW_SHOWN = 2;
 
-export type Read = { ledger: Json; plan: Json; week?: Json; sprints?: Json; problem?: string };
+export type Read = { ledger: Json; plan: Json; week?: Json; problem?: string };
 
 export async function read(s3: S3 | undefined): Promise<Read> {
   if (s3 === undefined) return { ledger: {}, plan: {}, problem: 'No records bucket is set.' };
-  const [ledger, plan, week, sprints] = await Promise.all([
-    json(s3, LEDGER),
-    json(s3, PLAN),
-    json(s3, WEEK),
-    json(s3, SPRINTS),
-  ]);
-  return { ledger, plan, week, sprints };
+  const [ledger, plan, week] = await Promise.all([json(s3, LEDGER), json(s3, PLAN), json(s3, WEEK)]);
+  return { ledger, plan, week };
+}
+
+export function trackTitles(rows: Json[]) {
+  const titles = new Map<string, string>();
+  for (const row of rows) {
+    if (row.table !== 'track') continue;
+    const key = text(row.track);
+    const title = text(row.title).trim();
+    const previous = titles.get(key);
+    // A missing or conflicting title must not be replaced by another row's title.
+    titles.set(key, previous === undefined || previous === title ? title : '');
+  }
+  return titles;
 }
 
 type Track = { row: Json; items: Json[]; done: number; planned: number; moving: boolean; late: boolean };
@@ -77,21 +84,13 @@ function tracks(rows: Json[], now: Date): Track[] {
 
 const percent = (part: number, whole: number): string => (whole ? `${Math.round((100 * part) / whole)}%` : '–');
 const finished = (some: Entry[]): number => some.filter((row) => row.state === 'finished').length;
-export const planTime = (at: number) =>
-  clock(new Date(at))
-    .replace(/^\w+, /, '')
-    .replace(':00 ', ' ');
-
-export const score = (entries: Entry[]) => {
+const score = (entries: Entry[]) => {
   const expected = entries.filter((row) => !row.added);
-  const added = entries.filter((row) => row.added);
   const done = finished(expected);
-  const value = percent(done, expected.length);
   return {
     expected,
-    added,
-    value,
-    summary: `${done} of ${expected.length} planned finished (${value}); ${finished(added)} of ${added.length} added`,
+    done,
+    value: percent(done, expected.length),
     note: `${done} of ${expected.length} expected finished`,
   };
 };
@@ -139,15 +138,15 @@ function burnUp(plan: Plan, expected: number, closes: number[], now: Date): stri
  * score is the share of them closed as completed. One closed as not planned stays expected; one added later is
  * counted apart, so the score cannot be raised by adding easy work or lowered by dropping hard work.
  */
-function week(found: Read, titles: Map<string, string>, now: Date): Week {
-  const { read, scores, problem } = snapshots(found.sprints, now, found.week);
+export function week(found: Json | undefined, titles: Map<string, string>, now: Date): Week {
+  const read = plans(found, now, PLAN_MAX_MS);
   // The plan in force is the newest that has started; next week's, made early, waits for its start.
   const { plan, previous } = current(read, now);
   if (read.problem || plan === undefined) return unknownWeek(read.problem ?? "No week's plan has started.");
   const { name, starts, due, entries } = plan;
-  const weekScore = scores.get(starts);
-  if (!weekScore) return unknownWeek(problem ?? 'No matching sprint was recorded.');
-  const { expected, added } = weekScore;
+  const weekScore = score(entries);
+  const { expected } = weekScore;
+  const added = entries.filter((row) => row.added);
   const closes = expected.flatMap((row) => (row.state === 'finished' && row.closed !== undefined ? [row.closed] : []));
   const dropped = (some: Entry[]): number => some.filter((row) => row.state === 'not planned').length;
   const ended = over(plan, now);
@@ -205,7 +204,7 @@ function week(found: Read, titles: Map<string, string>, now: Date): Week {
       value: weekScore.value,
       note: `${weekScore.note}; ${ended ? 'ended' : 'ends'} ${due}; ${added.length} added`,
     },
-    html: `${heading(`${ended ? 'The last plan, ended' : "This week's plan"}: ${name}`)}<p class="note">${html(`Started ${planTime(starts)}, ${ended ? 'ended' : 'due'} ${due}${ended ? ', and no later plan has started' : ''}. Expected: on the plan when it started. Finished: closed as completed; one closed as not planned stays expected and unfinished. ${weekScore.summary}.`)}</p>${burnUp(plan, expected.length, closes, now)}${table(
+    html: `${heading(`${ended ? 'The last plan, ended' : "This week's plan"}: ${name}`)}<p class="note">${html(`Started ${utcMinute(starts)} UTC, ${ended ? 'ended' : 'due'} ${due}${ended ? ', and no later plan has started' : ''}. Expected: on the plan when it started. Finished: closed as completed; one closed as not planned stays expected and unfinished. ${weekScore.note} (${weekScore.value}); ${finished(added)} of ${added.length} added finished.`)}</p>${burnUp(plan, expected.length, closes, now)}${table(
       ['Track', 'Expected', 'Finished', 'Score', 'Not planned', 'Added'],
       trackRows,
       '',
@@ -216,13 +215,13 @@ function week(found: Read, titles: Map<string, string>, now: Date): Week {
     )}${heading('Added this week')}<p class="note">${html('Issues put on the plan after it started are counted apart and not in the score.')}</p>${table(
       ['Issue', 'Track', 'Added on', 'State'],
       late.map(({ row, shown }) => ({
-        cells: [{ text: row.title, href: row.url }, shown, planTime(row.milestoned), row.state],
+        cells: [{ text: row.title, href: row.url }, shown, `${utcMinute(row.milestoned)} UTC`, row.state],
       })),
       'Nothing was added after the plan started.',
     )}`,
   };
-  const last = previous && scores.get(previous.starts);
-  if (previous && last) {
+  if (previous) {
+    const last = score(previous.entries);
     result.previous = {
       label: "Previous plan's final score",
       value: last.value,
@@ -334,16 +333,7 @@ export function page(found: Read, now: Date): string {
   ];
 
   const titleOf = new Map(open.map((track) => [text(track.row.track), named(track.row)]));
-  const titles = new Map<string, string>();
-  for (const row of rows) {
-    if (row.table !== 'track') continue;
-    const key = text(row.track);
-    const title = text(row.title).trim();
-    const previous = titles.get(key);
-    // A missing or conflicting title must not be replaced by another row's title.
-    titles.set(key, previous === undefined || previous === title ? title : '');
-  }
-  const plan7 = week(found, titles, now);
+  const plan7 = week(found.week, trackTitles(rows), now);
   numbers.unshift(plan7.tile);
   const wrongRows = [
     ...late.map((track) => ({

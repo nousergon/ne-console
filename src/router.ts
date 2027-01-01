@@ -16,7 +16,11 @@ export const MODELS = 'ops/checks/model_check/latest.json';
 /** Calls no program owns are calls nobody can be asked about; past this share the gap needs closing. */
 export const UNATTRIBUTED_LIMIT_PCT = 10;
 const MODELS_SHOWN = 12;
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
+export const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+export const isTotal = (row: Json) => row.model === 'ALL' && row.category === 'ALL' && row.source === 'ALL';
+// Only the per-source rows: a total across sources would count every call twice.
+export const isDetail = (row: Json) => row.model !== 'ALL' && row.category !== 'ALL' && row.source !== 'ALL';
 
 export type Read = { rows: Json[]; written?: string; daily: Json; models: Json; problem?: string };
 
@@ -31,7 +35,7 @@ export async function read(s3: S3 | undefined): Promise<Read> {
 }
 
 const seconds = (ms: number | undefined): string => (ms === undefined ? '–' : `${(ms / 1000).toFixed(1)} s`);
-const modelName = (key: string): string => (key === 'unknown' ? 'no model name recorded' : key);
+export const modelName = (key: string): string => (key === 'unknown' ? 'no model name recorded' : key);
 
 function sum(rows: Json[], by: (row: Json) => string) {
   return [...Map.groupBy(rows, by)]
@@ -47,14 +51,7 @@ export function page(found: Read, components: string, now: Date): string {
   const rows = usageStale ? [] : found.rows;
   // Only rows whose day is a real date are used: the day is shown and does date arithmetic.
   const totals = rows
-    .filter(
-      (row) =>
-        row.model === 'ALL' &&
-        row.source === 'ALL' &&
-        row.category === 'ALL' &&
-        DAY.test(text(row.day)) &&
-        !Number.isNaN(Date.parse(text(row.day))),
-    )
+    .filter((row) => isTotal(row) && DAY.test(text(row.day)) && !Number.isNaN(Date.parse(text(row.day))))
     .sort((a, b) => text(a.day).localeCompare(text(b.day)));
   const complete = totals.filter((row) => row.state === 'complete');
   const days = [...new Set(complete.map((row) => text(row.day)))];
@@ -62,8 +59,7 @@ export function page(found: Read, components: string, now: Date): string {
   const day = text(latest.day);
   const weekBefore = day ? new Date(Date.parse(`${day}T00:00:00Z`) - 7 * 86_400_000).toISOString().slice(0, 10) : '';
   const weekAgo = day ? totals.find((row) => row.day === weekBefore) : undefined;
-  // Only the per-source rows: a total across sources would count every call twice.
-  const details = rows.filter((row) => row.model !== 'ALL' && row.category !== 'ALL' && row.source !== 'ALL');
+  const details = rows.filter(isDetail);
   const detail = details.filter((row) => day && row.day === day);
   const programs = sum(detail, (row) => text(row.category));
   const { work, note } = splitProbes(detail);
