@@ -16,10 +16,54 @@ test('a plan on pace to use its whole week before the reset is near the limit ev
   assert.equal(row.used, '65%');
   assert.match(row.note ?? '', /on pace for 114%/);
   assert.equal(sign(row), 'near');
-  // Early in the week the pace says nothing: only what is used counts.
+  // Half a day gone and 10% used is on pace for 140%: near, however early.
   const early = plan('Codex', meter(10, new Date(now.getTime() + 6.5 * 86_400_000).toISOString()), now);
   assert.equal(early.pct, 10);
-  assert.equal(sign(early), 'room');
+  assert.match(early.note ?? '', /on pace for 140%/);
+  assert.equal(sign(early), 'near');
+});
+
+test('a reading from before its reset counts the period that ended, so it reads not known', () => {
+  const week = plan('Claude', meter(98, ago(5 * 60_000)), now);
+  assert.equal(week.pct, undefined);
+  assert.equal(sign(week), 'not known');
+  const hour = githubLimit(
+    {
+      rows: [
+        { table: 'github_limit', limit: 5000, remaining: 100, read_at: ago(10 * 60_000), resets: ago(5 * 60_000) },
+      ],
+    },
+    now,
+  );
+  assert.equal(sign(hour), 'not known');
+});
+
+test('an incomplete count is a floor: memory says at least, Actions says at most left and no sign below the limit', () => {
+  const box: Box = {
+    units: [],
+    checks: [{ id: 'box-units', found: { status: 'ok', ran_at: ago(60_000), summary: '2 units read' } }],
+    faults: { rows: {}, check: {} },
+    unitsAt: ago(60_000),
+    host: { vcpus: 2, load_1m: 0.5, mem_available_bytes: 2 * 1_073_741_824, mem_total_bytes: 8 * 1_073_741_824 },
+  } as Box;
+  const services = [
+    { unit: 'a.service', kind: 'service', active_state: 'active', memory_current_bytes: 300 * 1_048_576 },
+    { unit: 'b.service', kind: 'service', active_state: 'active', memory_current_bytes: null },
+  ];
+  const minutes = {
+    generated_utc: ago(60_000),
+    window: { start: now.toISOString().slice(0, 10) },
+    total_minutes: 419,
+    projected_minutes: 500,
+    daily_cap: 1150,
+    repositories: [],
+    complete: false,
+  };
+  const html = page({ box: { ...box, units: services } as Box, meters: [], minutes, shipru: {} }, now);
+  assert.match(html, /at least 300 MiB by services/);
+  assert.match(html, /1 of 2 services give no memory reading/);
+  assert.match(html, />at most 731</);
+  assert.match(html, /not known: [^<]*GitHub Actions minutes, today/);
 });
 
 test('a stale plan meter or a missing GitHub limit reads not known, never a figure', () => {

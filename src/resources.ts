@@ -70,18 +70,20 @@ const share = (pct: number): string => `${Math.round(pct)}%`;
 /** A plan's week: used, and on pace for how much by its reset, which is what decides whether it runs out first. */
 export function plan(name: string, found: Json, now: Date): Row {
   const week = weekly(found, now, name);
-  if (week.used === undefined || week.resets === undefined)
+  // A reading from before its week's reset belongs to the week that ended, not to this one.
+  const ended = week.resets !== undefined && week.resets.getTime() <= now.getTime();
+  if (week.used === undefined || week.resets === undefined || ended)
     return {
       name: `${name} plan, this week`,
       capacity: '100%',
       used: '–',
       left: '–',
       at: 'not known',
-      note: week.problem,
+      note: ended ? `the week reset ${clock(week.resets as Date)}, after the last reading` : week.problem,
     };
   const gone = Math.min(1, Math.max(0, 1 - (week.resets.getTime() - now.getTime()) / WEEK_MS));
-  // Early in the week one hour's use says little: the pace counts only after a day has passed.
-  const pace = gone >= 1 / 7 ? week.used / gone : undefined;
+  // The pace is used ÷ share of the week gone: at that rate, what the week reaches by its reset.
+  const pace = gone > 0 ? week.used / gone : undefined;
   const at = instant(object(found.meter).observed_at);
   return {
     name: `${name} plan, this week`,
@@ -101,10 +103,20 @@ export function githubLimit(report: Json, now: Date): Row {
   const limit = num(row.limit);
   const remaining = num(row.remaining);
   const read = instant(row.read_at);
+  const resets = instant(row.resets);
   const name = "Shipru's GitHub limit, this hour";
   if (limit === undefined || remaining === undefined || read === undefined || now.getTime() - read > LIMIT_MAX_MS)
     return { name, capacity: '–', used: '–', left: '–', at: 'not known', note: 'Shipru does not report it yet' };
-  const resets = instant(row.resets);
+  // After the hour resets, the last reading counts the hour that ended.
+  if (resets !== undefined && resets <= now.getTime())
+    return {
+      name,
+      capacity: limit.toLocaleString('en-US'),
+      used: '–',
+      left: '–',
+      at: 'not known',
+      note: `the hour reset ${clock(new Date(resets))}, after the last reading`,
+    };
   return {
     name,
     capacity: limit.toLocaleString('en-US'),
@@ -123,22 +135,31 @@ export function page(found: Read, now: Date): string {
   const held = units.services.map((row) => num(row.memory_current_bytes));
   const heldKnown = units.known && held.some((one) => one !== undefined);
   const heldSum = held.reduce<number>((sum, one) => sum + (one ?? 0), 0);
+  // A service without a reading makes the sum a floor: said as "at least", with how many are missing.
+  const unheld = held.filter((one) => one === undefined).length;
+  const heldText = `${unheld ? 'at least ' : ''}${mib(heldSum)}`;
+  const heldGap = unheld ? `${unheld} of ${held.length} services give no memory reading` : undefined;
   const total = num(host.mem_total_bytes);
   const free = num(host.mem_available_bytes);
   const memory: Row = {
     name: 'Server memory',
     capacity: total === undefined ? 'not known' : gib(total),
     // What the services hold is the figure people act on; the server's own use is the note beside it.
-    used: heldKnown ? `${mib(heldSum)} by services` : '–',
+    used: heldKnown ? `${heldText} by services` : '–',
     left: free === undefined ? '–' : gib(free),
     at: scanned,
     ...(total !== undefined && free !== undefined && total > 0 ? { pct: (100 * (total - free)) / total } : {}),
     note:
-      total !== undefined && free !== undefined
-        ? `the server as a whole uses ${gib(total - free)}`
-        : units.known
-          ? 'the scan does not give the total yet'
-          : undefined,
+      [
+        total !== undefined && free !== undefined
+          ? `the server as a whole uses ${gib(total - free)}`
+          : units.known
+            ? 'the scan does not give the total yet'
+            : undefined,
+        heldKnown ? heldGap : undefined,
+      ]
+        .filter(Boolean)
+        .join('; ') || undefined,
   };
   const vcpus = num(host.vcpus);
   const load = num(host.load_1m);
@@ -169,16 +190,24 @@ export function page(found: Read, now: Date): string {
   const plans = found.meters.map(({ name, found: one }) => plan(name, one, now));
   const actions = actionsToday(found.minutes, now);
   const generated = instant(found.minutes.generated_utc);
+  // An incomplete count is a floor: what is left is then at most the difference, and the share proves only a limit
+  // reached; below it the sign is not known.
+  const exact = actions.minutes.complete === true;
+  const floor = actions.cap && actions.used !== undefined ? (100 * actions.used) / actions.cap : undefined;
   const minutes: Row = {
     name: 'GitHub Actions minutes, today',
     capacity: actions.cap === undefined ? 'not known' : actions.cap.toLocaleString('en-US'),
     used: actions.soFar,
     left:
-      actions.cap === undefined || actions.used === undefined ? '–' : String(Math.max(0, actions.cap - actions.used)),
+      actions.cap === undefined || actions.used === undefined
+        ? '–'
+        : `${exact ? '' : 'at most '}${Math.max(0, actions.cap - actions.used)}`,
     at: actions.problem || generated === undefined ? 'not known' : clock(new Date(generated)),
-    ...(actions.cap && actions.used !== undefined ? { pct: (100 * actions.used) / actions.cap } : {}),
+    ...(floor !== undefined && (exact || floor >= AT) ? { pct: floor } : {}),
     heading: actions.cap !== undefined && actions.projected !== undefined && actions.projected > actions.cap,
-    note: actions.problem ?? `heading for ${actions.projected ?? '–'} by the end of the UTC day`,
+    note:
+      actions.problem ??
+      `heading for ${actions.projected ?? '–'} by the end of the UTC day${exact ? '' : '; the count is incomplete, so the sign is not known below the limit'}`,
   };
   const rows = [memory, cpu, diskRow, ...plans, minutes, githubLimit(found.shipru, now)];
   const signals: Signal[] = rows.map((row) => [row.name, TONE[sign(row)]]);
@@ -194,9 +223,11 @@ export function page(found: Read, now: Date): string {
   const numbers: Tile[] = [
     {
       label: 'Memory held by services',
-      value: heldKnown ? mib(heldSum) : '–',
-      note: total === undefined ? `read ${scanned}` : `of ${gib(total)}; read ${scanned}`,
-      tone: units.known ? 'plain' : 'unknown',
+      value: heldKnown ? heldText : '–',
+      note: [total === undefined ? undefined : `of ${gib(total)}`, heldKnown ? heldGap : undefined, `read ${scanned}`]
+        .filter(Boolean)
+        .join('; '),
+      tone: heldKnown && !unheld ? 'plain' : 'unknown',
     },
     {
       label: 'Server CPU now',
