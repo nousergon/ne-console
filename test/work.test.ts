@@ -571,6 +571,20 @@ test('only an unready stop with a pull moves to In review and the runner totals 
   assert.match(page(found, now), /<b>0<\/b><span>In progress or in review/);
 });
 
+test("a thread's pull request that Shipru let go never stands on the board as a stopped or reviewed issue", () => {
+  const pull = (n: number) => `https://github.com/example/app/pull/${n}`;
+  const rows = [
+    { ...stopped, item: 'example/app#1', why: 'turned_down', issue_state: 'open', pull: pull(1) },
+    { ...stopped, item: 'example/app#2', why: 'unready', pull: pull(2) },
+    { ...stopped, item: 'example/app#3', why: 'turned_down', issue_state: 'open', pull: pull(4) },
+    { table: 'issue', item: 'example/app#5', stage: 'reviewing', taken: at, pull: pull(5) },
+  ];
+  const shown = page({ ledger: {}, shipru: { generated_utc: at, rows }, gen: {} }, now);
+  assert.match(shown, /1 still open \(below\), 0 not known/);
+  assert.match(shown, /app#5.*app#3/);
+  assert.doesNotMatch(shown, /app#[12]/);
+});
+
 test('an earlier Shipru stop cannot hide a later direct try or a dropped issue', () => {
   const ledger = {
     generated_utc: at,

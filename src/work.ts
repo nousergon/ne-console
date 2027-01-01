@@ -238,6 +238,10 @@ function shipru(found: Json, now: Date): Source & { rows: Json[] } {
     }
     const minutes = num(row.stage_minutes);
     const named = issue(text(row.item));
+    const pull = pullRequest(row.pull);
+    // A pull request offered for review is its own item, without an issue. Once Shipru lets go of it, its author has
+    // it, and the record, which learns only from issues, can't say whether it is still open.
+    if (step === 'stopped' && pull !== undefined && pull === named.url?.replace('/issues/', '/pull/')) return [];
     return [
       work({
         who: 'Shipru',
@@ -250,7 +254,7 @@ function shipru(found: Json, now: Date): Source & { rows: Json[] } {
         since: ended ?? (written !== undefined && minutes !== undefined ? written - minutes * 60_000 : undefined),
         taken: at(row.taken),
         ended,
-        pull: pullRequest(row.pull),
+        pull,
         adHoc: row.ad_hoc === true || undefined,
         issueState: step === 'stopped' ? text(row.issue_state) : undefined,
         why: step === 'stopped' ? text(row.why) : undefined,
