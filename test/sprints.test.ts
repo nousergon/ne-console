@@ -99,6 +99,24 @@ test('added finishes, moved reasons and dropped work stay with their own track',
     /moved — waits for Friday&#39;s data.*finished \(began ad hoc\).*Send reports.*Check totals — done<\/li><\/ul><\/details>/,
   );
   assert.match(body, /Small jobs.*Cleanup.*dropped — no reason given.*Not on a track.*Other/);
+  assert.doesNotMatch(body, /Other tracks/);
+});
+
+test('a track outside the plan cannot hide the sprint or mix its issues with untracked work', () => {
+  const body = show({
+    ...running,
+    tracks: [{ ...track, focus: false }],
+    items: [
+      { ...item, track: 'tasks#9' },
+      { ...item, item: 'work#2', title: 'Patch', track: 'tasks#3<&' },
+      { ...item, item: 'work#3', title: 'Repair', track: 'tasks#9' },
+      { ...item, item: 'work#4', title: 'First loose', track: '' },
+      { ...item, item: 'work#5', title: 'Second loose', track: null },
+    ],
+  });
+  assert.doesNotMatch(body, /malformed/);
+  assert.match(body, /Small jobs.*Delivery.*<h3>Other tracks<\/h3><h4>tasks#3&#60;&#38;<\/h4><ul>.*Patch/);
+  assert.match(body, /Patch.*<h4>tasks#9<\/h4><ul>.*Report.*Repair.*Not on a track.*First loose.*Second loose/);
 });
 
 test('unbegun issues remain visible oldest first without inflating the begun count or finished share', () => {
@@ -132,7 +150,7 @@ test('unreadable, stale or partial records cannot report a sprint count or a pre
     [show(closed, closed), /malformed/],
     [show(running, { ...closed, closed_at: null }), /malformed/],
     [show(closed, { ...running, counts: { planned: 1 } }), /malformed/],
-    [show({ ...running, items: [item] }), /malformed/],
+    [show({ ...running, items: [{ ...item, track: 7 }] }), /malformed/],
   ] as const) {
     assert.match(body, /The sprints are not known/);
     assert.match(body, reason);

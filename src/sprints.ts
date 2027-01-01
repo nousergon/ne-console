@@ -68,7 +68,6 @@ function valid(row: Json): row is Sprint {
     list(row.items).every(
       (one) =>
         issue(one) &&
-        (one.track === null || tracks.has(text(one.track))) &&
         typeof one.added === 'boolean' &&
         typeof one.was_ad_hoc === 'boolean' &&
         [...states, 'moved', 'left'].includes(text(one.state)),
@@ -105,9 +104,11 @@ function issues(items: Json[]): string {
 }
 
 function tracks(row: Sprint): string {
-  const byTrack = Map.groupBy(row.items, (one) => one.track);
+  const byTrack = Map.groupBy(row.items, (one) => text(one.track));
+  const keys = new Set(row.tracks.map((track) => track.track));
+  const other = [...byTrack].filter(([key]) => key && !keys.has(key)).sort(([a], [b]) => a.localeCompare(b));
   const block = (track: Json) => {
-    const items = byTrack.get(track.track) ?? [];
+    const items = byTrack.get(text(track.track)) ?? [];
     const planned = items.filter((one) => !one.added).length;
     const finished = items.filter((one) => one.state === 'finished').length;
     const priorities = list(track.priorities).map((p) => `<li>${html(text(p.text))} — ${html(text(p.state))}</li>`);
@@ -119,11 +120,13 @@ function tracks(row: Sprint): string {
     ].join('');
   };
   const small = row.tracks.filter((track) => !track.focus);
-  const loose = byTrack.get(null);
+  const loose = byTrack.get('');
   return [
     ...row.tracks.filter((track) => track.focus).map(block),
     small.length ? '<h3>Small jobs</h3>' : '',
     ...small.map(block),
+    other.length ? '<h3>Other tracks</h3>' : '',
+    ...other.map(([key, items]) => `<h4>${html(key)}</h4><ul>${issues(items)}</ul>`),
     loose ? `<h3>Not on a track</h3><ul>${issues(loose)}</ul>` : '',
   ].join('');
 }
