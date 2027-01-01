@@ -20,6 +20,10 @@ const DAY_MS = 86_400_000;
  * guessed.
  */
 const NEXT: Record<string, string> = {
+  turned_down: 'The review refused it twice. The lead of its track writes a smaller or a different issue.',
+  unready: 'Someone took the start label off. Nothing, until it is marked ready again.',
+  taken_over: 'A person is building it. Nothing for Shipru.',
+  used_up: 'Its tries are used up. The lead of its track rewrites or splits it.',
   no_agent:
     "No model was free to take it. Shipru's owner checks its model list; the issue is taken again once one is free.",
   out_of_attempts:
@@ -40,6 +44,15 @@ function cause({ why, stage }: Json): string {
   if (typeof why === 'string') return CAUSES.get(why) ?? why.replaceAll('_', ' ');
   const issue = text(object(why).issue);
   return issue ? `the issue's text: ${issue.replaceAll('_', ' ')}` : 'not readable';
+}
+
+const closed = (row: Json) => row.issue_state === 'completed' || row.issue_state === 'not_planned';
+
+function nextStep(row: Json, why: string): string {
+  if (closed(row)) return 'Nothing: the issue is closed.';
+  if (row.stage === 'withdrawn') return 'It was withdrawn. Nothing.';
+  if (text(object(row.why).issue)) return "The issue's text has to be repaired, then it is marked ready again.";
+  return text(NEXT[text(row.why)]) || `Not known for "${why}": its last comment on the issue says what went wrong.`;
 }
 
 const at = (value: unknown): number | undefined => {
@@ -183,6 +196,9 @@ export function page(record: Json, work: string, components: string, now: Date, 
       (text(row.stage) === 'stopped' || (text(row.stage) === 'withdrawn' && (num(row.drafts) ?? 0) > 0)) &&
       ended(row, DAY_MS),
   );
+  const groups = Map.groupBy(stopped.sort(newest), closed);
+  const openStops = groups.get(false) ?? [];
+  const closedStops = groups.get(true) ?? [];
   const open = [...latest.values()].filter((row) => !text(row.ended) && text(row.stage) !== 'ready');
   const waiting = [...latest.values()].filter((row) => !text(row.ended) && text(row.stage) === 'ready');
   const unknown = read.problem ? 'not known' : undefined;
@@ -195,9 +211,9 @@ export function page(record: Json, work: string, components: string, now: Date, 
     { label: 'Waiting to be taken', value: unknown ?? String(waiting.length), note: 'marked ready' },
     {
       label: 'Stopped, last 24 hours',
-      value: unknown ?? String(stopped.length),
-      note: 'each has its next step below',
-      tone: read.problem ? 'unknown' : stopped.length ? 'bad' : 'good',
+      value: unknown ?? String(openStops.length),
+      note: read.problem ? '' : `${closedStops.length} closed also listed below`,
+      tone: read.problem ? 'unknown' : openStops.length ? 'bad' : 'good',
     },
     {
       label: 'Share of merged changes today',
@@ -207,19 +223,19 @@ export function page(record: Json, work: string, components: string, now: Date, 
   ];
   const said = read.problem
     ? "Shipru's work is not known."
-    : `Shipru landed ${landed.length} in the last 24 hours; ${open.length} being worked on, ${waiting.length} waiting, ${stopped.length} stopped.`;
+    : `Shipru landed ${landed.length} in the last 24 hours; ${open.length} being worked on, ${waiting.length} waiting, ${openStops.length} stopped.`;
   const stops = table(
     ['Issue', 'Stopped', 'Why', 'Next step'],
-    [...stopped].sort(newest).map((row) => {
+    [...openStops, ...closedStops].map((row) => {
       const why = cause(row);
       return {
         cells: [
           text(row.item).split(':')[0] ?? '',
           text(row.ended).slice(0, 16).replace('T', ' '),
           why,
-          text(NEXT[text(row.why)]) || `Not known for "${why}": its last comment on the issue says what went wrong.`,
+          nextStep(row, why),
         ],
-        tone: 'bad' as const,
+        ...(closed(row) ? {} : { tone: 'bad' as const }),
       };
     }),
     read.problem ? 'Not known: see the reason above.' : 'Nothing stopped in the last 24 hours.',

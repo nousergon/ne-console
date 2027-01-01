@@ -156,6 +156,32 @@ test('missing, stale or malformed shares hide both figures without hiding Shipru
 
 const stop = { table: 'issue', stage: 'stopped', item: 'a#1', ended: at, why: 'turned_down' };
 
+test('a completed stop needs no action and cannot turn the row or tile red', () => {
+  const html = page(record([{ ...stop, issue_state: 'completed' }]), '', '', now);
+  assert.ok(html.includes('<tr><td>a#1</td>'));
+  assert.ok(html.includes('<td>Nothing: the issue is closed.</td>'));
+  assert.ok(html.includes('background:#d7f5dd"><b>0</b><span>Stopped, last 24 hours</span><small>1 closed'));
+  assert.match(html, /1 of 1 finished issues stopped/);
+});
+
+test('open refusals stay red and precede newer closed stops, newest first in each group', () => {
+  const older = '2026-12-28T12:00:00Z';
+  const html = page(
+    record([
+      { ...stop, item: 'a#4', issue_state: 'completed', ended: older },
+      { ...stop, item: 'a#3', issue_state: 'not_planned' },
+      { ...stop, item: 'a#2', issue_state: 'unexpected', ended: older },
+      stop,
+    ]),
+    '',
+    '',
+    now,
+  );
+  assert.ok(html.includes('The review refused it twice. The lead of its track writes a smaller or a different issue.'));
+  assert.ok(html.includes('<b>2</b><span>Stopped, last 24 hours</span><small>2 closed'));
+  assert.match(html.slice(0, html.indexOf('<h2>Why issues stopped')), /background:#fdd8d8">a#1<.*a#2<.*a#3<.*a#4</s);
+});
+
 test('weekly causes rank by issue count and show the newest stop regardless of record order', () => {
   const html = page(
     record([
@@ -205,6 +231,7 @@ test('daily stops name issue text problems and keep the next step for known code
   );
   const daily = html.slice(0, html.indexOf('<h2>Why issues stopped'));
   assert.ok(daily.includes('<td>the issue&#39;s text: no acceptance</td>'));
+  assert.ok(daily.includes('The issue&#39;s text has to be repaired, then it is marked ready again.'));
   assert.ok(daily.includes('<td>no model was free</td><td>No model was free to take it.'));
 });
 
@@ -219,6 +246,7 @@ test('missing and unreadable causes stay distinct from unfamiliar codes', () => 
     '',
     now,
   );
+  assert.ok(html.includes('<td>new code</td><td>Not known for &#34;new code&#34;'));
   for (const why of ['not recorded', 'not readable', 'new code']) {
     assert.ok(html.includes(`<td>${why}</td><td>1</td>`));
   }

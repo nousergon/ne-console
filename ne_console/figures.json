@@ -531,7 +531,7 @@
       "sources": {
         "shipru": "ops/checks/shipru-metrics/latest.json"
       },
-      "sql": "select count(*) from (select json_extract(j,'$.item') as item, json_extract(j,'$.stage') as stage, json_extract(j,'$.ended') as ended, json_extract(j,'$.drafts') as drafts, max(json_extract(j,'$.taken')) from shipru where json_extract(j,'$.table')='issue' group by json_extract(j,'$.item')) where (stage='stopped' or (stage='withdrawn' and coalesce(drafts,0)>0)) and julianday('now')-julianday(ended)<=1"
+      "sql": "select count(*) from (select json_extract(j,'$.item') as item, json_extract(j,'$.stage') as stage, json_extract(j,'$.ended') as ended, json_extract(j,'$.drafts') as drafts, json_extract(j,'$.issue_state') as issue_state, max(json_extract(j,'$.taken')) from shipru where json_extract(j,'$.table')='issue' group by json_extract(j,'$.item')) where (stage='stopped' or (stage='withdrawn' and coalesce(drafts,0)>0)) and coalesce(issue_state,'') not in ('completed','not_planned') and julianday('now')-julianday(ended)<=1"
     },
     {
       "page": "shipru",
