@@ -4,7 +4,7 @@
  */
 import { type Tone, table } from './blocks.ts';
 import { html } from './page.ts';
-import { instant, type Json, list, num, sameRun, stale, text, waitsForProof } from './record.ts';
+import { clock, instant, type Json, list, num, sameRun, stale, text, waitsForProof } from './record.ts';
 import { LEDGER_STEPS } from './work.ts';
 
 export const ROWS = 'ops/checks/alerts-catalog-load/rows.json';
@@ -135,8 +135,7 @@ function withoutRepair(rows: Json[], at: number, ledger?: Json[]) {
 export function block(found: Faults, now: Date, ledger?: Json[]): { html: string; tone: Tone; said: string } {
   const wrong = problem(found, now);
   const rows = list(found.rows.rows);
-  const generated = text(found.rows.generated_utc);
-  const at = wrong ? undefined : instant(generated);
+  const at = wrong ? undefined : instant(found.rows.generated_utc);
   const counts = at === undefined ? undefined : withoutRepair(rows, at, ledger);
   let repairs = 'unknown';
   if (counts) {
@@ -144,7 +143,7 @@ export function block(found: Faults, now: Date, ledger?: Json[]): { html: string
     if (counts.under) repairs += `, ${counts.under} under repair`;
     if (counts.outside) repairs += `, ${counts.outside} with a repair issue that the plan doesn't hold`;
   }
-  const line = `<p>Open faults: ${repairs}${at === undefined ? '' : ` (as of ${html(generated)})`}.</p>`;
+  const line = `<p>Open faults: ${repairs}${at === undefined ? '' : ` (as of ${clock(new Date(at))})`}.</p>`;
   const summary = line + messages(found.messages, now);
   if (wrong)
     return {
