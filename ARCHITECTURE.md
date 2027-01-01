@@ -22,7 +22,7 @@ One row per module. A new module adds its row.
 | `src/shipru.ts`           | Shipru: landed, held now, stopped with each next step, its work in flight and its models                                               |
 | `src/switches.ts`         | Shipru: settings in force and defaults; check its form and write `shipru.json` in the folder `CONSOLE_SHIPRU_SWITCHES` names           |
 | `src/steps.ts`            | Shipru: time per step and share of total time for issues landed in the last 7 days                                                     |
-| `src/writers.ts`          | Shipru: first reviews passed for its own changes over the last 7 days, by writer and complexity                                        |
+| `src/writers.ts`          | Models: first reviews passed for Shipru's own changes over the last 7 days, by writer and size                                         |
 | `src/pairs.ts`            | Shipru: which writer and reviewer pairs its reviews refuse most, summed before dividing, own and threads apart                         |
 | `src/notes.ts`            | Shipru: what reviews note without refusing, counted by repository and rubric point, with the newest notes                              |
 | `src/gen.ts`              | Slack agents: answering, conversation tests on the newest build, release, backup and calls                                             |
@@ -38,7 +38,7 @@ One row per module. A new module adds its row.
 | `src/path.ts`             | One item's path from its Work card: its ledger moves and Shipru runs, from the ledger's paths and Shipru's record                      |
 | `src/delivery.ts`         | Delivery: open plan items, items landed and lines of code                                                                              |
 | `src/backoffice.ts`       | Back office: waiting proposals, recent decisions and HTML forms posting to the existing writer at `/back-office/decide`                |
-| `src/models.ts`           | Models: calls, tokens and spend of each model over the last seven complete usage days, each figure whole or not known                  |
+| `src/models.ts`           | Models: calls, tokens and spend of each model over the last seven complete usage days, whole or not known; first reviews passed        |
 | `src/costs.ts`            | Costs: month against budget, lines over, closed months and their largest lines, subscription weeks used and paid CI minutes            |
 | `src/platform.ts`         | Platform: failed units, disk, CPU and memory by service, alert delivery and the box's checks                                           |
 | `src/changes.ts`          | The console's change log on Platform: the newest merges, written from git history by `npm run build`                                   |

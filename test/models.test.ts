@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
-import { serve } from '../src/main.ts';
+import { OWN, serve } from '../src/main.ts';
 import { page } from '../src/models.ts';
 import type { Json } from '../src/record.ts';
 import { USAGE } from '../src/router.ts';
@@ -36,7 +36,7 @@ const row = (day: number, more: Json = {}): Json => ({
   ...more,
 });
 const show = (rows: Json[], written: string | undefined = now.toISOString()) =>
-  text(page({ rows, ...(written ? { written } : {}), daily: {}, models: {} }, now));
+  text(page({ rows, ...(written ? { written } : {}), daily: {}, models: {} }, {}, now));
 /** The cells of one day's only model. */
 const cells = (...rows: Json[]) =>
   show([total(18, rows.length * 10), ...rows.map((more) => row(18, more))])
@@ -110,7 +110,7 @@ test('only the seven newest good days are summed, and every newer bad or absent 
   assert.match(out, /last 7 complete days\n/);
   assert.match(out, /\| paid \| 70 \|/);
   assert.ok(
-    out.endsWith(
+    out.includes(
       'Left out: the day of 2026-12-32 (not a real date); the day ending 2026-12-15 (no total); ' +
         'the day of 2026-12-11 (no rows); the day ending 2026-12-11 (not complete).\n',
     ),
@@ -131,6 +131,29 @@ test('an old, undated or unusable record gives its reason and no table', () => {
   const undated = show([total(18, 10, { day: undefined }), row(18, { day: undefined })]);
   assert.match(undated, /no complete day that can be used\.\nLeft out: the day ending 2026-12-19 \(not a real date\)/);
   for (const out of [show(two, '2026-12-01T12:00:00Z'), show([total(18, 3)]), undated]) assert.doesNotMatch(out, /\|/);
+});
+
+const review = { table: 'review', whose: 'own', first: true, writer: 'a', level: 2, refused: false };
+
+test('first reviews show without a usage table, and an old Shipru record says so instead', () => {
+  const rows = [{ ...review, at: now.toISOString() }];
+  const view = (generated_utc: string) => text(page({ rows: [], daily: {}, models: {} }, { generated_utc, rows }, now));
+  assert.match(view(now.toISOString()), /model usage table does not say.*\| a \| – \| 1 of 1 \|/s);
+  const old = view('2026-12-20T10:00:00Z');
+  assert.match(old, /First reviews are not known\. The Shipru record is out of date/);
+  assert.doesNotMatch(old, /\|/);
+});
+
+test('first reviews are read for the Models page and are gone from the Shipru page', async () => {
+  const at = new Date();
+  const stored = JSON.stringify({ generated_utc: at, rows: [{ ...review, at }] });
+  const s3 = { list: async () => [], get: async (key: string) => (key === 'shipru.json' ? stored : '{}') };
+  const view = async (slug: string) =>
+    text((await OWN[slug]?.({ s3, sources: { shipru: 'shipru.json' } }, at, () => {}, new URLSearchParams())) ?? '');
+  assert.match(await view('models'), /How often each writer's work passes.*\| a \| – \| 1 of 1 \|/s);
+  const shipru = await view('shipru');
+  assert.doesNotMatch(shipru, /How often each writer/);
+  assert.match(shipru, /Which writer and reviewer pairs/);
 });
 
 test('the text view shows the table from the stored record, and the reason when it cannot be read', async () => {
