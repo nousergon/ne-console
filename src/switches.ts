@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { locks } from 'node:worker_threads';
 import { table } from './blocks.ts';
 import { html } from './page.ts';
 import { clock, instant, type Json, object, text } from './record.ts';
@@ -134,9 +133,12 @@ export async function changes(folder: string): Promise<Change[] | undefined> {
   return undefined;
 }
 
+// The shell serves one settings folder. Node 22 has no worker_threads.locks.
+let pending: Promise<unknown> = Promise.resolve();
+
 /** Serialize overlapping saves so the history starts with the choice Shipru reads. */
 export function save(folder: string, choice: Change): Promise<boolean> {
-  return locks.request(join(folder, CURRENT), async () => {
+  const result = pending.then(async () => {
     await write(folder, CURRENT, choice);
     try {
       const earlier = await changes(folder);
@@ -146,6 +148,9 @@ export function save(folder: string, choice: Change): Promise<boolean> {
       return false;
     }
   });
+  // Only the caller of the failed save should see its error.
+  pending = result.catch(() => undefined);
+  return result;
 }
 
 function history(rows: Change[] | undefined): string {

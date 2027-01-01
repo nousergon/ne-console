@@ -182,14 +182,17 @@ test('a save never lets other users on the host read the email, and Shipru can s
   for (const path of [file, history]) assert.equal((await stat(path)).mode & 0o777, 0o640);
 });
 
-test('a write that breaks off leaves what was there and no draft', async (t) => {
-  const { file, folder, events, post } = await start(t);
+test('a failed write leaves no draft and does not block the next save', async (t) => {
+  const { file, folder, history, events, post } = await start(t);
   // A folder in the file's place makes the rename fail after the draft is written.
   await rm(file);
   await mkdir(file);
   assert.equal((await post()).status, 502);
   assert.deepEqual(await readdir(folder), ['shipru.json']);
   assert.deepEqual(events, [{ event: 'shipru-switches', outcome: 'failed', reason: 'write' }]);
+  await rm(file, { recursive: true });
+  assert.equal((await post('defaults=1')).status, 303);
+  assert.deepEqual(JSON.parse(await readFile(history, 'utf8')), [{ by: email, at: now.toISOString() }]);
 });
 
 test('the form opens on the settings in force, uses the refresh that keeps edits, and stays out of plain text', async (t) => {
