@@ -4,7 +4,7 @@ export const isCount = (value: unknown): value is number => Number.isSafeInteger
 
 export const dollars = (value: number | undefined): string => (value === undefined ? '–' : `$${value.toFixed(2)}`);
 
-export function addCount(total: number | undefined, count: unknown, calls: number): number | undefined {
+function addCount(total: number | undefined, count: unknown, calls: number): number | undefined {
   return total !== undefined && isCount(count) && count <= calls ? total + count : undefined;
 }
 

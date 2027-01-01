@@ -1,14 +1,14 @@
 /**
  * Models: what each language model used and cost over the last complete usage days, from the router's daily usage
- * table. A figure is the sum of every row of its model, or it is not known: never a sum of a part. Below it, how often
- * each writer's work passes its first review, from Shipru's record.
+ * table. A figure is the sum of every row of its model, or it is not known: never a sum of a part. Below it, who
+ * uses which model, and how often each writer's work passes its first review, from Shipru's record.
  */
 import { heading, pct, problems, table, usageDay, usageEnd, verdict } from './blocks.ts';
-import { modelKey, splitProbes } from './callers.ts';
+import { callers, modelKey, modelName, splitProbes } from './callers.ts';
 import { html } from './page.ts';
 import { dollars, isCount } from './price.ts';
 import { DAILY_MAX_MS, fresh, instant, type Json, list, num, stale, text, time } from './record.ts';
-import { DAY, isDetail, isTotal, modelName, type Read } from './router.ts';
+import { DAY, isDetail, isTotal, type Read } from './router.ts';
 import { SHIPRU_MAX_MS } from './shipru.ts';
 import { writers } from './writers.ts';
 
@@ -108,9 +108,9 @@ function cells(model: string, rows: Json[]): string[] {
   ];
 }
 
-function usage(found: Read, now: Date): string {
+function usage(found: Read, old: string | undefined, now: Date): string {
   const about = '<p class="note">Every language model we use: what it cost, what it wrote, and how good that was.</p>';
-  const problem = found.problem ?? stale({ generated_utc: found.written }, now, DAILY_MAX_MS, 'model usage table');
+  const problem = found.problem ?? old;
   if (problem) return about + verdict(problem, 'unknown');
   const { used, left } = pick(found.rows, now);
   const leftOut = left.length ? `<p class="note">Left out: ${html(left.join('; '))}.</p>` : '';
@@ -140,5 +140,7 @@ function usage(found: Read, now: Date): string {
 export function page(found: Read, record: Json, now: Date): string {
   const { value, problem } = fresh(record, now, SHIPRU_MAX_MS, 'Shipru record', { rows: 'list' });
   const reviews = problem ? problems([`First reviews are not known. ${problem}`]) : writers(list(value.rows), now);
-  return usage(found, now) + reviews;
+  const old = stale({ generated_utc: found.written }, now, DAILY_MAX_MS, 'model usage table');
+  const who = found.problem ? '' : callers(old ? [] : found.rows);
+  return usage(found, old, now) + who + reviews;
 }

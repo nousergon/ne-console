@@ -61,6 +61,7 @@ const table = [
 test('a wrong sum, a split model name or a test call cannot change a cell', () => {
   const out = show(two);
   assert.ok(out.includes(`## What each model used and cost, last 2 complete days\n${table}\nTest calls: 5 on 1 model`));
+  assert.match(out, /## Who uses which model, last 2 complete days\n.*\| a \| flat \| 20 \|/s);
 });
 
 test('a row without its output count cannot give a partial output or price per token', () => {

@@ -1,12 +1,10 @@
 /**
- * Router: how many model calls went out, for which program, on which model, how fast and at what cost, and which
- * models do not answer. Reads the daily usage table (the router's own log), its daily verdict
- * and the hourly model check.
+ * Router: how many model calls went out, for which program, how fast and at what cost, and which models do not
+ * answer. Reads the daily usage table (the router's own log), its daily verdict and the hourly model check.
  */
 import { heading, type Tile, table, top, usageDay, usageEnd, verdict } from './blocks.ts';
-import { callers, modelKey, splitProbes } from './callers.ts';
 import { line } from './chart.ts';
-import { addCount, dollars, summary } from './price.ts';
+import { dollars, summary } from './price.ts';
 import { DAILY_MAX_MS, type Json, json, list, num, stale, text, verdictOf } from './record.ts';
 import type { S3 } from './s3.ts';
 
@@ -15,12 +13,21 @@ export const DAILY = 'ops/checks/llm_usage_daily/latest.json';
 export const MODELS = 'ops/checks/model_check/latest.json';
 /** Calls no program owns are calls nobody can be asked about; past this share the gap needs closing. */
 export const UNATTRIBUTED_LIMIT_PCT = 10;
-const MODELS_SHOWN = 12;
 export const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 export const isTotal = (row: Json) => row.model === 'ALL' && row.category === 'ALL' && row.source === 'ALL';
 // Only the per-source rows: a total across sources would count every call twice.
 export const isDetail = (row: Json) => row.model !== 'ALL' && row.category !== 'ALL' && row.source !== 'ALL';
+
+/** The totals of real dates, oldest first, those of complete days, and these days. */
+export function usageDays(rows: Json[]) {
+  // Only rows whose day is a real date are used: the day is shown and does date arithmetic.
+  const totals = rows
+    .filter((row) => isTotal(row) && DAY.test(text(row.day)) && !Number.isNaN(Date.parse(text(row.day))))
+    .sort((a, b) => text(a.day).localeCompare(text(b.day)));
+  const complete = totals.filter((row) => row.state === 'complete');
+  return { totals, complete, days: [...new Set(complete.map((row) => text(row.day)))] };
+}
 
 export type Read = { rows: Json[]; written?: string; daily: Json; models: Json; problem?: string };
 
@@ -35,13 +42,6 @@ export async function read(s3: S3 | undefined): Promise<Read> {
 }
 
 const seconds = (ms: number | undefined): string => (ms === undefined ? '–' : `${(ms / 1000).toFixed(1)} s`);
-export const modelName = (key: string): string => (key === 'unknown' ? 'no model name recorded' : key);
-
-function sum(rows: Json[], by: (row: Json) => string) {
-  return [...Map.groupBy(rows, by)]
-    .map(([key, group]) => ({ key, ...summary(group) }))
-    .sort((a, b) => b.calls - a.calls);
-}
 
 export function page(found: Read, components: string, now: Date): string {
   if (found.problem) return verdict(found.problem, 'unknown');
@@ -49,21 +49,15 @@ export function page(found: Read, components: string, now: Date): string {
   // An old table is not used: its numbers read as not known, with the reason shown.
   const usageStale = stale({ generated_utc: found.written }, now, DAILY_MAX_MS, 'model usage table');
   const rows = usageStale ? [] : found.rows;
-  // Only rows whose day is a real date are used: the day is shown and does date arithmetic.
-  const totals = rows
-    .filter((row) => isTotal(row) && DAY.test(text(row.day)) && !Number.isNaN(Date.parse(text(row.day))))
-    .sort((a, b) => text(a.day).localeCompare(text(b.day)));
-  const complete = totals.filter((row) => row.state === 'complete');
-  const days = [...new Set(complete.map((row) => text(row.day)))];
+  const { totals, complete, days } = usageDays(rows);
   const latest = complete.at(-1) ?? {};
   const day = text(latest.day);
   const weekBefore = day ? new Date(Date.parse(`${day}T00:00:00Z`) - 7 * 86_400_000).toISOString().slice(0, 10) : '';
   const weekAgo = day ? totals.find((row) => row.day === weekBefore) : undefined;
-  const details = rows.filter(isDetail);
-  const detail = details.filter((row) => day && row.day === day);
-  const programs = sum(detail, (row) => text(row.category));
-  const { work, note } = splitProbes(detail);
-  const models = sum(work, modelKey).filter((row) => row.calls > 0);
+  const detail = rows.filter((row) => isDetail(row) && day && row.day === day);
+  const programs = [...Map.groupBy(detail, (row) => text(row.category))]
+    .map(([key, group]) => ({ key, ...summary(group) }))
+    .sort((a, b) => b.calls - a.calls);
   const calls = num(latest.calls);
   const unattributed = programs.find((row) => row.key === 'unattributed')?.calls ?? 0;
   const unattributedPct = calls ? (100 * unattributed) / calls : undefined;
@@ -143,24 +137,6 @@ export function page(found: Read, components: string, now: Date): string {
     })),
     'No calls on that day.',
   );
-  const byModel = table(
-    ['Model', 'Calls', 'Failed', 'Spend', 'Slowest 5%'],
-    models.slice(0, MODELS_SHOWN).map((row) => ({
-      // Calls a tracer recorded without a model name sum under "unknown"; the row says so, never reads as a model.
-      cells: [
-        modelName(row.key),
-        String(row.calls),
-        row.failed === undefined ? 'not known' : `${row.failed} of ${row.calls}`,
-        row.price,
-        seconds(row.p95),
-      ],
-      ...(row.calls >= 5 && row.failed === row.calls ? { tone: 'bad' as const } : {}),
-    })),
-    'No calls on that day.',
-  );
-  const hidden = models.slice(MODELS_SHOWN);
-  const hiddenCalls = hidden.reduce((total, row) => total + row.calls, 0);
-  const hiddenFailed = hidden.reduce<number | undefined>((total, row) => addCount(total, row.failed, row.calls), 0);
   const findings = modelStatus === 'unknown' ? [] : list(found.models.findings);
   const unanswered = table(
     ['Model', 'What it says'],
@@ -171,17 +147,10 @@ export function page(found: Read, components: string, now: Date): string {
   );
   return [
     top(said, daily === 'ok' ? 'good' : daily, numbers, { problems: [usageStale] }),
-    '<p class="note">The model router, which every program sends its model calls through: calls by caller, kind of work and model, how fast they answer, what they cost, and models that do not answer now.</p>',
+    '<p class="note">The model router, which every program sends its model calls through: calls by kind of work, how fast they answer, what they cost, and models that do not answer now.</p>',
     `<div class="charts">${chart}${spend}</div>`,
-    callers(details, days, modelName),
     heading(`By kind of work, ${day ? usageDay(latest, now).said : 'no current day'}`),
     byKind,
-    heading(`By model, ${day ? usageDay(latest, now).said : 'no current day'}`),
-    byModel,
-    note,
-    hidden.length
-      ? `<p class="note">${hidden.length} more model${hidden.length === 1 ? '' : 's'} with ${hiddenCalls} call${hiddenCalls === 1 ? '' : 's'} ${hidden.length === 1 ? 'is' : 'are'} not shown, ${hiddenFailed === undefined ? 'how many failed is not known' : `${hiddenFailed} of these failed`}.</p>`
-      : '',
     `<h2>Models that do not answer</h2>${unanswered}`,
     components,
   ].join('');
