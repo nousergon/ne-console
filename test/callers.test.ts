@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { page } from '../src/models.ts';
 import type { Json } from '../src/record.ts';
-import { page } from '../src/router.ts';
 import { text } from '../src/text.ts';
 
 const now = new Date('2026-12-10T12:00:00Z');
@@ -25,8 +25,8 @@ const detail = (day: number, app: string) => ({
 const tokens = { input_tokens: 12_000_000, cached_tokens: 4_000_000, output_tokens: 2_000_000 };
 
 function section(rows: Json[], written = now.toISOString()) {
-  const html = page({ rows, written, daily: {}, models: {} }, '', now);
-  const match = /## Who uses which model, last (.*?)\n## By kind of work,/s.exec(text(html));
+  const html = page({ rows, written, daily: {}, models: {} }, [], now);
+  const match = /## Who uses which model, (?:last )?(.*)$/s.exec(text(html));
   assert.ok(match?.[1]);
   return match[1].trimEnd();
 }
@@ -97,6 +97,7 @@ test('a later day of failed calls cannot hide the caller plan', () => {
 test('stale usage cannot show caller rows', () => {
   const result = section([total(1), detail(1, 'expired')], '2026-11-01T12:00:00Z');
   assert.doesNotMatch(result, /expired|Caller/);
+  assert.match(result, /^complete days not known\nNot known: The model usage table is out of date/);
 });
 
 test('provider prefixes cannot split one model into separate shares', () => {

@@ -1,4 +1,4 @@
-/** Router's caller shares count new input and output. Cache reads are shown separately. */
+/** Who uses which model, on the Models page: shares count new input and output. Cache reads are shown separately. */
 import { heading, table } from './blocks.ts';
 import { checkedSummary, isCount } from './price.ts';
 import { type Json, text } from './record.ts';
@@ -8,7 +8,10 @@ export function modelKey(row: Json) {
   return name.replace(/^(?:openai\/(?:responses\/)?|anthropic\/)/, '') || name;
 }
 
-function usage(rows: Json[]) {
+/** Calls a tracer recorded without a model name sum under "unknown"; the row says so, never reads as a model. */
+export const modelName = (key: string): string => (key === 'unknown' ? 'no model name recorded' : key);
+
+export function usage(rows: Json[]) {
   let input = 0;
   let cached = 0;
   let output = 0;
@@ -31,6 +34,12 @@ function usage(rows: Json[]) {
   };
 }
 
+export const millions = (value: number, { measured, missing }: { measured: number; missing: boolean }): string =>
+  measured ? `${(value / 1_000_000).toFixed(1)}M${missing ? '+' : ''}` : '–';
+export const failures = (failed: number | undefined, calls: number | undefined): string =>
+  failed === undefined || !calls ? '–' : `${failed} (${Math.round((100 * failed) / calls)}%)`;
+export const UNCOUNTED = '<p class="note">+ some calls have no token count</p>';
+
 const caller = (row: Json) => text(row.app).trim() || 'unknown';
 
 export function splitProbes(rows: Json[]) {
@@ -44,9 +53,8 @@ export function splitProbes(rows: Json[]) {
   return { work: split.get(false) ?? [], note };
 }
 
-export function callers(details: Json[], completeDays: string[], modelName: (key: string) => string): string {
-  const days = new Set(completeDays.slice(-7));
-  const recent = details.filter((row) => days.has(text(row.day)));
+/** `recent`: the rows of the days that `period` names. `problem`: why there are none, when the record can't be used. */
+export function callers(recent: Json[], period: string, problem: string | undefined): string {
   const { work, note } = splitProbes(recent);
   let missing = false;
   const hidden: Json[][] = [];
@@ -71,17 +79,15 @@ export function callers(details: Json[], completeDays: string[], modelName: (key
     .flatMap(({ model, groups, total }) =>
       groups.map((group) => {
         const { app, measured, tokens, calls, failed, price } = group;
-        const millions = (value: number) =>
-          measured ? `${(value / 1_000_000).toFixed(1)}M${group.missing ? '+' : ''}` : '–';
         return {
           cells: [
             app === 'unknown' ? 'no caller recorded' : app,
             modelName(model),
             String(calls),
-            failed === undefined ? '–' : `${failed} (${Math.round((100 * failed) / calls)}%)`,
-            millions(group.input),
-            millions(group.cached),
-            millions(group.output),
+            failures(failed, calls),
+            millions(group.input, group),
+            millions(group.cached, group),
+            millions(group.output, group),
             measured && total ? `${Math.round((100 * tokens) / total)}%` : '–',
             price,
           ],
@@ -89,7 +95,7 @@ export function callers(details: Json[], completeDays: string[], modelName: (key
       }),
     );
   return [
-    heading(`Who uses which model, last ${days.size} complete day${days.size === 1 ? '' : 's'}`),
+    heading(`Who uses which model, ${period}`),
     table(
       [
         'Caller',
@@ -103,12 +109,12 @@ export function callers(details: Json[], completeDays: string[], modelName: (key
         'Spend',
       ],
       rows,
-      recent.length ? 'No caller rows to show.' : 'No caller usage available.',
+      problem ? `Not known: ${problem}` : recent.length ? 'No caller rows to show.' : 'No caller usage available.',
     ),
     note,
     hidden.length
       ? `<p class="note">${hidden.length} more row${hidden.length === 1 ? '' : 's'} with ${omitted.calls ?? '–'} call${omitted.calls === 1 ? '' : 's'} ${hidden.length === 1 ? 'is' : 'are'} not shown, ${omitted.failed === undefined ? 'how many failed is not known' : `${omitted.failed} of these failed`}.</p>`
       : '',
-    missing ? '<p class="note">+ some calls have no token count</p>' : '',
+    missing ? UNCOUNTED : '',
   ].join('');
 }

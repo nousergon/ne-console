@@ -15,7 +15,7 @@ One row per module. A new module adds its row.
 | `src/actions.ts`          | Home's waiting count and table from the ordered queue of merges and asks or the legacy open-asks record                                |
 | `src/now.ts`              | Home's working-now table: each runner's Working, Idle, Not responding or Unknown line                                                  |
 | `src/overnight.ts`        | Home's overnight block: faults opened since 7 PM PT and merges by repository                                                           |
-| `src/usage.ts`            | Home's weekly model limits used, from each subscription meter's record                                                                 |
+| `src/usage.ts`            | Each subscription's weekly limit used, from its meter's record, for Home and Models                                                    |
 | `src/products.ts`         | Component rows by page: Home's one row per page, and each page's own components                                                        |
 | `src/crucible.ts`         | Crucible: the latest trading day, returns against benchmarks, models in use, holdings, orders, broker checks                           |
 | `src/data.ts`             | Data: feeds that ran when due, a 14-day feed grid and board progress                                                                   |
@@ -27,9 +27,9 @@ One row per module. A new module adds its row.
 | `src/notes.ts`            | Shipru: what reviews note without refusing, counted by repository and rubric point, with the newest notes                              |
 | `src/gen.ts`              | Slack agents: answering, conversation tests on the newest build, release, backup and calls                                             |
 | `src/leads.ts`            | Gen's last 24 hours of lead runs, by track and newest first                                                                            |
-| `src/router.ts`           | Router: model calls by kind of work and model, latency, spend and routes that cannot be used                                           |
+| `src/router.ts`           | Router: model calls by kind of work, latency, spend and models that do not answer                                                      |
 | `src/morningsignal.ts`    | Morning Signal: the current model, router choices and the last 14 Pacific days of decisions and published episodes                     |
-| `src/callers.ts`          | Router: calls, tokens and spend by caller and model over the last seven complete usage days                                            |
+| `src/callers.ts`          | Models: calls, tokens and spend by caller and model over the last seven complete usage days                                            |
 | `src/priorities.ts`       | Priorities: open tracks with goal and top priorities; this week's 3 to 5 focus tracks with their issues and score                      |
 | `src/sprints.ts`          | Sprints: weekly plans and results by track, priorities, retrospectives and ad hoc issues from the ledger                               |
 | `src/plan.ts`             | Plan: each track's items done, in progress and next, and the week's plan score by track, from the ledger                               |
@@ -38,6 +38,7 @@ One row per module. A new module adds its row.
 | `src/path.ts`             | One item's path from its Work card: its ledger moves and Shipru runs, from the ledger's paths and Shipru's record                      |
 | `src/delivery.ts`         | Delivery: open plan items, items landed and lines of code                                                                              |
 | `src/backoffice.ts`       | Back office: waiting proposals, recent decisions and HTML forms posting to the existing writer at `/back-office/decide`                |
+| `src/models.ts`           | Models: each plan used, and calls, tokens, spend and price per 1M tokens by model over the last seven complete usage days              |
 | `src/costs.ts`            | Costs: month against budget, lines over, closed months and their largest lines, subscription weeks used and paid CI minutes            |
 | `src/platform.ts`         | Platform: failed units, disk, CPU and memory by service, alert delivery and the box's checks                                           |
 | `src/changes.ts`          | The console's change log on Platform: the newest merges, written from git history by `npm run build`                                   |

@@ -108,6 +108,33 @@
       "why": "one tile per plan meter, each read against its own ops/checks/<plan>-plan/current.json weekly.used_percent; the plan's name is in the label"
     },
     {
+      "page": "models",
+      "label_suffix": " week used",
+      "unit": "pct",
+      "check": "judged",
+      "why": "one tile per plan meter, each read against its own ops/checks/<plan>-plan/current.json weekly.used_percent; the plan's name is in the label"
+    },
+    {
+      "page": "models",
+      "label": "Spend, last 7 complete days",
+      "unit": "usd",
+      "check": "script",
+      "sources": {
+        "usage": "ops/checks/llm_usage/table.json"
+      },
+      "sql": "select case when count(v)=count(*) then sum(v) end from (select json_extract(j,'$.spend_usd') as v from usage where json_extract(j,'$.model')='ALL' and json_extract(j,'$.source')='ALL' and json_extract(j,'$.category')='ALL' and json_extract(j,'$.state')='complete' group by json_extract(j,'$.day') order by json_extract(j,'$.day') desc limit 7)"
+    },
+    {
+      "page": "models",
+      "label": "Model calls, last 7 complete days",
+      "unit": "count",
+      "check": "script",
+      "sources": {
+        "usage": "ops/checks/llm_usage/table.json"
+      },
+      "sql": "select case when count(v)=count(*) then sum(v) end from (select json_extract(j,'$.calls') as v from usage where json_extract(j,'$.model')='ALL' and json_extract(j,'$.source')='ALL' and json_extract(j,'$.category')='ALL' and json_extract(j,'$.state')='complete' group by json_extract(j,'$.day') order by json_extract(j,'$.day') desc limit 7)"
+    },
+    {
       "page": "crucible",
       "label": "Since inception, against the S&P 500",
       "unit": "pct",

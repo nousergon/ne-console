@@ -4,7 +4,7 @@ export const isCount = (value: unknown): value is number => Number.isSafeInteger
 
 export const dollars = (value: number | undefined): string => (value === undefined ? '–' : `$${value.toFixed(2)}`);
 
-export function addCount(total: number | undefined, count: unknown, calls: number): number | undefined {
+function addCount(total: number | undefined, count: unknown, calls: number): number | undefined {
   return total !== undefined && isCount(count) && count <= calls ? total + count : undefined;
 }
 
@@ -31,19 +31,21 @@ export function summary(rows: Json[]) {
       p95 = latency;
     }
   }
+  const plan = unpriced === 0 && spend === 0 && hasOutput;
   const price =
     unpriced === calls
       ? 'not known'
       : unpriced
         ? `${dollars(spend)} + ${unpriced} unpriced`
-        : spend === 0 && hasOutput
+        : plan
           ? 'on a plan'
           : dollars(spend);
-  return { calls, failed, unpriced, p95, price };
+  // A spend that leaves out unpriced calls is no sum to divide.
+  return { calls, failed, unpriced, p95, price, plan, spend: unpriced ? undefined : spend };
 }
 
 export function checkedSummary(rows: Json[]) {
   return rows.every((row) => isCount(row.calls))
     ? summary(rows)
-    : { calls: undefined, failed: undefined, price: 'not known' };
+    : { calls: undefined, failed: undefined, price: 'not known', plan: false, spend: undefined };
 }
