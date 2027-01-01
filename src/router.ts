@@ -4,7 +4,6 @@
  * and the funded-routes check.
  */
 import { heading, type Tile, type Tone, table, top, usageDay, usageEnd, verdict } from './blocks.ts';
-import { callers } from './callers.ts';
 import { line } from './chart.ts';
 import { DAILY_MAX_MS, type Json, json, list, num, object, stale, text, verdictOf } from './record.ts';
 import type { S3 } from './s3.ts';
@@ -14,6 +13,7 @@ export const DAILY = 'ops/checks/llm_usage_daily/latest.json';
 export const FUNDED = 'ops/checks/router-funded-depth/latest.json';
 /** Calls no program owns are calls nobody can be asked about; past this share the gap needs closing. */
 export const UNATTRIBUTED_LIMIT_PCT = 10;
+const MODELS_SHOWN = 12;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 export type Read = { rows: Json[]; written?: string; daily: Json; funded: Json; problem?: string };
@@ -31,24 +31,37 @@ export async function read(s3: S3 | undefined): Promise<Read> {
 const seconds = (ms: number | undefined): string => (ms === undefined ? '–' : `${(ms / 1000).toFixed(1)} s`);
 const dollars = (value: number | undefined): string => (value === undefined ? '–' : `$${value.toFixed(2)}`);
 
-const modelName = (key: string): string => (key === 'unknown' ? 'no model name recorded' : key);
+function addCount(total: number | undefined, count: unknown, calls: number): number | undefined {
+  const n = num(count);
+  return total !== undefined && n !== undefined && Number.isSafeInteger(n) && n >= 0 && n <= calls
+    ? total + n
+    : undefined;
+}
 
-function sum(
-  rows: Json[],
-  by: string,
-): { key: string; calls: number; spend: number; unpriced: number; p95?: number }[] {
+function sum(rows: Json[], by: string) {
   const found = new Map<
     string,
-    { key: string; calls: number; spend: number; unpriced: number; p95?: number; most: number }
+    {
+      key: string;
+      calls: number;
+      failed: number | undefined;
+      spend: number;
+      unpriced: number | undefined;
+      p95?: number;
+      most: number;
+    }
   >();
   for (const row of rows) {
     const key = text(row[by]);
-    const at = found.get(key) ?? { key, calls: 0, spend: 0, unpriced: 0, most: -1 };
+    const at = found.get(key) ?? { key, calls: 0, failed: 0, spend: 0, unpriced: 0, most: -1 };
     const calls = num(row.calls) ?? 0;
     at.calls += calls;
     const spend = num(row.spend_usd);
-    if (spend === undefined) at.unpriced += calls;
-    else at.spend += spend;
+    at.failed = addCount(at.failed, row.calls_failed, calls);
+    const unpriced = row.calls_unpriced ?? (spend === undefined ? calls : 0);
+    at.unpriced = addCount(at.unpriced, unpriced, calls);
+    if (spend !== undefined) at.spend += spend;
+    else if (unpriced !== calls) at.unpriced = undefined;
     // A p95 can't be added up: the group shows the p95 of its busiest row.
     const p95 = num(row.latency_ms_p95);
     if (calls > at.most && p95 !== undefined) {
@@ -78,17 +91,16 @@ export function page(found: Read, components: string, now: Date): string {
         !Number.isNaN(Date.parse(text(row.day))),
     )
     .sort((a, b) => text(a.day).localeCompare(text(b.day)));
-  const complete = totals.filter((row) => row.state === 'complete');
-  const days = [...new Set(complete.map((row) => text(row.day)))];
-  const latest = complete.at(-1) ?? {};
+  const latest = totals.filter((row) => row.state === 'complete').at(-1) ?? {};
   const day = text(latest.day);
   const weekBefore = day ? new Date(Date.parse(`${day}T00:00:00Z`) - 7 * 86_400_000).toISOString().slice(0, 10) : '';
   const weekAgo = day ? totals.find((row) => row.day === weekBefore) : undefined;
   // Only the per-source rows: a total across sources would count every call twice.
-  const details = rows.filter((row) => row.model !== 'ALL' && row.category !== 'ALL' && row.source !== 'ALL');
-  const detail = details.filter((row) => day && row.day === day);
+  const detail = rows.filter(
+    (row) => day && row.day === day && row.model !== 'ALL' && row.category !== 'ALL' && row.source !== 'ALL',
+  );
   const programs = sum(detail, 'category');
-  const models = sum(detail, 'model');
+  const models = sum(detail, 'model').filter((row) => row.calls > 0);
   const calls = num(latest.calls);
   const unattributed = programs.find((row) => row.key === 'unattributed')?.calls ?? 0;
   const unattributedPct = calls ? (100 * unattributed) / calls : undefined;
@@ -105,7 +117,11 @@ export function page(found: Read, components: string, now: Date): string {
   const todayUtc = now.toISOString().slice(0, 10);
   const yesterdayUtc = new Date(Date.parse(`${todayUtc}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
   const windowStart = new Date(Date.parse(`${yesterdayUtc}T00:00:00Z`) - 13 * 86_400_000).toISOString().slice(0, 10);
-  const completeDays = days.filter((date) => date >= windowStart && date <= yesterdayUtc).length;
+  const completeDays = new Set(
+    totals
+      .filter((row) => row.state === 'complete' && text(row.day) >= windowStart && text(row.day) <= yesterdayUtc)
+      .map((row) => text(row.day)),
+  ).size;
   // A routes check that says bad is bad, with or without the findings that name the routes.
   const routesBad = verdictOf(found.funded, now) === 'bad';
   const tone: Tone =
@@ -180,22 +196,34 @@ export function page(found: Read, components: string, now: Date): string {
   const spend = line('Spend by day, in dollars (days end at 7 PM PT)', [
     { name: 'Spend', points: totals.map((row) => [usageEnd(row), num(row.spend_usd) ?? 0]) },
   ]);
-  const byKind = table(
-    ['Kind of work', 'Calls', 'Spend', 'Unpriced calls', 'Slowest 5%'],
+  const byProgram = table(
+    ['Program', 'Calls', 'Spend', 'Unpriced calls', 'Slowest 5%'],
     programs.map((row) => ({
-      cells: [row.key, String(row.calls), dollars(row.spend), String(row.unpriced), seconds(row.p95)],
+      cells: [row.key, String(row.calls), dollars(row.spend), String(row.unpriced ?? 'not known'), seconds(row.p95)],
       ...(row.key === 'unattributed' && over ? { tone: 'bad' as const } : {}),
     })),
     'No calls on that day.',
   );
   const byModel = table(
-    ['Model', 'Calls', 'Spend', 'Slowest 5%'],
-    models.slice(0, 12).map((row) => ({
+    ['Model', 'Calls', 'Failed', 'Spend', 'Slowest 5%'],
+    models.slice(0, MODELS_SHOWN).map((row) => ({
       // Calls a tracer recorded without a model name sum under "unknown"; the row says so, never reads as a model.
-      cells: [modelName(row.key), String(row.calls), dollars(row.spend), seconds(row.p95)],
+      cells: [
+        row.key === 'unknown' ? 'no model name recorded' : row.key,
+        String(row.calls),
+        row.failed === undefined ? 'not known' : `${row.failed} of ${row.calls}`,
+        row.unpriced === undefined || row.unpriced === row.calls
+          ? 'not known'
+          : dollars(row.spend) + (row.unpriced ? ` + ${row.unpriced} unpriced` : ''),
+        seconds(row.p95),
+      ],
+      ...(row.calls >= 5 && row.failed === row.calls ? { tone: 'bad' as const } : {}),
     })),
     'No calls on that day.',
   );
+  const hidden = models.slice(MODELS_SHOWN);
+  const hiddenCalls = hidden.reduce((total, row) => total + row.calls, 0);
+  const hiddenFailed = hidden.reduce<number | undefined>((total, row) => addCount(total, row.failed, row.calls), 0);
   const routes = table(
     ['Route', 'Why it cannot be used'],
     unfunded.map((row) => ({ cells: [text(row.key), text(row.detail)], tone: 'unknown' as const })),
@@ -211,11 +239,13 @@ export function page(found: Read, components: string, now: Date): string {
     }),
     '<p class="note">The model router, which every program sends its model calls through: calls by program and model, how fast they answer, what they cost, and routes that cannot be used now.</p>',
     `<div class="charts">${chart}${spend}</div>`,
-    callers(details, days, modelName, dollars),
-    heading(`By kind of work, ${day ? usageDay(latest, now).said : 'no current day'}`),
-    byKind,
+    heading(`By program, ${day ? usageDay(latest, now).said : 'no current day'}`),
+    byProgram,
     heading(`By model, ${day ? usageDay(latest, now).said : 'no current day'}`),
     byModel,
+    hidden.length
+      ? `<p class="note">${hidden.length} more model${hidden.length === 1 ? '' : 's'} with ${hiddenCalls} call${hiddenCalls === 1 ? '' : 's'} ${hidden.length === 1 ? 'is' : 'are'} not shown, ${hiddenFailed === undefined ? 'how many failed is not known' : `${hiddenFailed} of these failed`}.</p>`
+      : '',
     `<h2>Routes that cannot be used</h2>${routes}`,
     components,
   ].join('');
