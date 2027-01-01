@@ -20,6 +20,7 @@ One row per module. A new module adds its row.
 | `src/crucible.ts`         | Crucible: the latest trading day, returns against benchmarks, models in use, holdings, orders, broker checks                           |
 | `src/data.ts`             | Data: feeds that ran when due, a 14-day feed grid and board progress                                                                   |
 | `src/shipru.ts`           | Shipru: landed, held now, stopped with each next step, its work in flight and its models                                               |
+| `src/switches.ts`         | Shipru: current writer and reviewer order, issues at once, changed defaults and warnings                                               |
 | `src/steps.ts`            | Shipru: time per step and share of total time for issues landed in the last 7 days                                                     |
 | `src/writers.ts`          | Shipru: first reviews passed for its own changes over the last 7 days, by writer and complexity                                        |
 | `src/pairs.ts`            | Shipru: which writer and reviewer pairs its reviews refuse most, summed before dividing, own and threads apart                         |
