@@ -34,7 +34,7 @@ import { fresh, json, list, record } from './record.ts';
 import { page as router, read as routes } from './router.ts';
 import { bucket, type S3 } from './s3.ts';
 import { SHARE, SHIPRU_MAX_MS, shareDays, page as shipru } from './shipru.ts';
-import { SPRINTS, page as sprints } from './sprints.ts';
+import { page as sprints } from './sprints.ts';
 import { changes, choose, SWITCHES_PATH, save } from './switches.ts';
 import { text, tiles } from './text.ts';
 import { meters } from './usage.ts';
@@ -119,9 +119,9 @@ export const OWN: Record<
     return priorities(found, at);
   },
   sprints: async (records, at, log) => {
-    const found = await recent(records, 'sprints', at, () => json(records.s3, SPRINTS));
-    log('sprints', { read: Object.keys(found).length > 0 });
-    return sprints(found, at);
+    const found = await recent(records, 'plan', at, () => tracks(records.s3));
+    log('sprints', { read: Object.keys(found.sprints ?? {}).length > 0 });
+    return sprints(found.sprints ?? {}, at, found.week);
   },
   plan: async (records, at, log) => {
     const found = await recent(records, 'plan', at, () => tracks(records.s3));

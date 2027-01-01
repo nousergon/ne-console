@@ -615,9 +615,10 @@
       "unit": "pct",
       "check": "script",
       "sources": {
-        "sprints": "ops/checks/issue-ledger/sprints.json"
+        "sprints": "ops/checks/issue-ledger/sprints.json",
+        "week": "ops/checks/issue-ledger/cycle.json"
       },
-      "sql": "select round(100.0 * json_extract(j,'$.counts.finished') / (json_extract(j,'$.counts.planned') + json_extract(j,'$.counts.added'))) from sprints where json_extract(j,'$.closed_at') is not null order by julianday(json_extract(j,'$.starts')) desc limit 1"
+      "sql": "select round(100.0*sum(json_extract(j,'$.state')='finished')/count(*)) from week where json_extract(j,'$.added')=0 and julianday(json_extract(j,'$.starts'))=(select max(julianday(json_extract(j,'$.starts'))) from sprints where json_extract(j,'$.closed_at') is not null)"
     }
   ]
 }

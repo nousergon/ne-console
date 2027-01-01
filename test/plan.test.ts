@@ -1,8 +1,36 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { page } from '../src/plan.ts';
-import type { Json } from '../src/record.ts';
+import { type Read, page as renderPlan } from '../src/plan.ts';
+import { type Json, list } from '../src/record.ts';
 import { text } from '../src/text.ts';
+
+function page(found: Read, now: Date) {
+  const rows = [...Map.groupBy(list(found.week?.rows), (row) => row.milestone)].map(([week, entries]) => ({
+    week,
+    title: week,
+    url: '',
+    starts: entries[0]?.starts,
+    due: entries[0]?.due,
+    closed_at: now.toISOString(),
+    retro: null,
+    note: null,
+    counts: {
+      planned: 0,
+      added: 0,
+      finished: 0,
+      not_planned: 0,
+      moved: 0,
+      left: 0,
+      open: 0,
+      ad_hoc: 0,
+      ad_hoc_finished: 0,
+    },
+    items: [],
+    tracks: [],
+    ad_hoc: [],
+  }));
+  return renderPlan({ sprints: { generated_utc: now.toISOString(), rows }, ...found }, now);
+}
 
 const GOOD = '#d7f5dd';
 const now = new Date('2026-12-28T18:00:00Z');
@@ -213,7 +241,7 @@ test("the week's score counts an issue closed as not planned as expected and lea
     },
     now,
   );
-  assert.match(html, /1 of 3 expected finished \(33%\); 1 of 1 added finished/);
+  assert.match(html, /1 of 3 planned finished \(33%\); 1 of 1 added/);
   assert.match(html, /plans#1<\/td><td>2<\/td><td>1<\/td><td>50%<\/td><td>1<\/td><td>1<\/td>/);
   assert.match(html, /No track: its parent is not a track/);
   assert.doesNotMatch(html, /Previous plan/);
@@ -288,11 +316,11 @@ test("the added table matches the current plan's count and never presents an inc
   );
   assert.match(
     rows[0]?.[0] ?? '',
-    /href="https:\/\/github.com\/example\/a\/issues\/3"[^>]*>&#60;Fast &#38; done&#62;<\/a><\/td><td>First &#38; foremost<\/td><td>2026-12-28 17:10 UTC<\/td><td>finished<\/td>/,
+    /href="https:\/\/github.com\/example\/a\/issues\/3"[^>]*>&#60;Fast &#38; done&#62;<\/a><\/td><td>First &#38; foremost<\/td><td>Dec 28, 9:10 AM PT<\/td><td>finished<\/td>/,
   );
   assert.match(
     rows[1]?.[0] ?? '',
-    /href="https:\/\/github.com\/example\/a\/issues\/2"[^>]*>a#2<\/a><\/td><td>No track: its parent is not a track<\/td><td>2026-12-28 17:05 UTC<\/td><td>open<\/td>/,
+    /href="https:\/\/github.com\/example\/a\/issues\/2"[^>]*>a#2<\/a><\/td><td>No track: its parent is not a track<\/td><td>Dec 28, 9:05 AM PT<\/td><td>open<\/td>/,
   );
   assert.match(render(expected), /Nothing was added after the plan started\./);
 
