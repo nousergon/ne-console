@@ -33,6 +33,7 @@ function shipruDays(record: Json, now: number) {
   const latest = new Map<string | Json, Json>();
   let firstTaken = Infinity;
   let firstEnded = Infinity;
+  let firstLanded = Infinity;
   for (const row of list(record.rows)) {
     if (row.table !== 'issue') continue;
     const taken = at(row.taken);
@@ -40,17 +41,17 @@ function shipruDays(record: Json, now: number) {
     if (taken !== undefined && taken > now) continue;
     if (taken !== undefined) firstTaken = Math.min(firstTaken, taken);
     if (ended !== undefined && ended <= now) firstEnded = Math.min(firstEnded, ended);
+    // Every landing shows how far back the record reaches, also one that a later try of its item replaces below.
+    if (row.stage === 'landed' && ended !== undefined && ended <= now) firstLanded = Math.min(firstLanded, ended);
     // Without an item there is no way to join this try to another one.
     const key = text(row.item) || row;
     const seen = latest.get(key);
     if (!seen || (taken ?? 0) >= (at(seen.taken) ?? 0)) latest.set(key, row);
   }
   const counts = new Map<string, number>();
-  let firstLanded = Infinity;
   for (const row of latest.values()) {
     const ended = at(row.ended);
     if (row.stage !== 'landed' || ended === undefined || ended > now) continue;
-    firstLanded = Math.min(firstLanded, ended);
     const day = utcDay(ended);
     counts.set(day, (counts.get(day) ?? 0) + 1);
   }
@@ -70,7 +71,12 @@ const signed = (value: number): string => `${value > 0 ? '+' : ''}${value.toLoca
 export function page(found: Read, now: Date): string {
   // An old plan or Shipru record is shown as not known, never as the last good numbers.
   const plan = fresh(found.plan, now, PLAN_MAX_MS, 'plan', { rows: 'list' });
-  const shipruRead = fresh(found.shipru, now, SHIPRU_MAX_MS, 'Shipru record', { rows: 'list' });
+  const shipruFound = fresh(found.shipru, now, SHIPRU_MAX_MS, 'Shipru record', { rows: 'list' });
+  // A current record without a single issue measured nothing, so it is not known rather than none landed.
+  const shipruRead =
+    shipruFound.problem === undefined && !list(shipruFound.value.rows).some((row) => row.table === 'issue')
+      ? { value: {}, problem: 'The Shipru record holds no issues.' }
+      : shipruFound;
   const shipru = shipruDays(shipruRead.value, now.getTime());
   const start = utcDay(now.getTime() - 6 * DAY_MS);
   const before = utcDay(now.getTime() - 13 * DAY_MS);
@@ -92,14 +98,16 @@ export function page(found: Read, now: Date): string {
   const net = opened !== undefined && closed !== undefined ? opened - closed : undefined;
   // A day's scan may skip repositories, so each repository counts at its last known size; a day is drawn once most
   // of today's repositories had been counted at least once.
-  const scanDays = [...new Set(found.lines.map((row) => text(row.day)))].sort();
+  // A row without a count is a skipped repository too, never one of no lines.
+  const counted = found.lines.filter((row) => num(row.code) !== undefined);
+  const scanDays = [...new Set(counted.map((row) => text(row.day)))].sort();
   const lastDay = scanDays.at(-1) ?? '';
-  const latest = found.lines.filter((row) => row.day === lastDay);
+  const latest = counted.filter((row) => row.day === lastDay);
   const known = new Map<string, number>();
   const first = new Map<string, { day: string; code: number }>();
   const codeDays: [string, number][] = [];
   for (const day of scanDays) {
-    for (const row of found.lines.filter((one) => one.day === day)) {
+    for (const row of counted.filter((one) => one.day === day)) {
       known.set(text(row.repo), num(row.code) ?? 0);
       if (!first.has(text(row.repo))) first.set(text(row.repo), { day, code: num(row.code) ?? 0 });
     }
@@ -108,13 +116,10 @@ export function page(found: Read, now: Date): string {
   }
   const code = codeDays.at(-1)?.[1];
   // Growth is each repository's own change since it was first counted, so a repository counted for the first time
-  // today doesn't read as new code.
+  // today doesn't read as new code. It reads the last known sizes the total does, skipped repositories included.
   const codeChange =
     scanDays.length > 1
-      ? latest.reduce(
-          (sum, row) => sum + (num(row.code) ?? 0) - (first.get(text(row.repo))?.code ?? num(row.code) ?? 0),
-          0,
-        )
+      ? [...known].reduce((sum, [repo, size]) => sum + size - (first.get(repo)?.code ?? size), 0)
       : undefined;
   const since = scanDays[0] ?? '';
   const tone: Tone =

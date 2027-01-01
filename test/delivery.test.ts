@@ -51,6 +51,13 @@ test('a stale Shipru record makes the tile say Shipru is not known, never a tota
   assert.match(shown.note, /Shipru is not known/);
 });
 
+test('a current Shipru record without issues is not known, never nothing landed', () => {
+  const html = page({ plan, shipru: { generated_utc: recent, rows: [] }, lines: [] }, now);
+  assert.equal(tile(html).value, '–');
+  assert.match(tile(html).note, /Shipru is not known/);
+  assert.match(html, /Not known: items landed in 7 days/);
+});
+
 test('landings without item or taken stay distinct and appear on their UTC end dates', () => {
   const shipru = {
     generated_utc: recent,
@@ -125,6 +132,9 @@ test('a week before that the record only partly holds is never compared with', (
   const older = { table: 'issue', stage: 'stopped', taken: '2026-12-01T00:00:00Z', ended: '2026-12-02T00:00:00Z' };
   assert.equal(note([older, ...landings(2, 9), ...landings(562, 1)]), 'the week before is not covered by the record');
   assert.equal(note([...landings(1, 20), ...landings(300, 9), ...landings(562, 1)]), '+262 on the 7 days before');
+  // An item that landed 20 days ago and again today still shows that the record reaches back.
+  const twice = [...landings(1, 20), ...landings(1, 0)].map((row) => ({ ...row, item: 'a#1', taken: row.ended }));
+  assert.equal(note([...twice, ...landings(3, 9)]), '-2 on the 7 days before');
 });
 
 test('code that grew is amber and said to have grown, and only a late count is named as not known', () => {
@@ -146,4 +156,16 @@ test('code that grew is amber and said to have grown, and only a late count is n
   assert.match(read, /- Lines of code: 121,354 \(grew 120,354 since 2027-01-01; fewer is better\) \[AMBER\]/);
   assert.doesNotMatch(read, /not known/i);
   assert.match(html('2027-01-05'), /Not known: lines of code\./);
+});
+
+test('a repository that shrank and was then skipped is not left out of the change, as if code had grown', () => {
+  const lines = [
+    { day: '2027-01-08', repo: 'a', code: 100 },
+    { day: '2027-01-08', repo: 'b', code: 100 },
+    { day: '2027-01-09', repo: 'a', code: 50 },
+    { day: '2027-01-10', repo: 'a', code: null },
+    { day: '2027-01-10', repo: 'b', code: 110 },
+  ];
+  const read = text(page({ plan, shipru: { generated_utc: recent, rows: landings(1, 1) }, lines }, now));
+  assert.match(read, /- Lines of code: 160 \(-40 since 2027-01-08; fewer is better\)/);
 });
