@@ -6,7 +6,7 @@ import { type Tile, table, top, usd } from './blocks.ts';
 import { notes } from './notes.ts';
 import { html } from './page.ts';
 import { pairs } from './pairs.ts';
-import { fresh, instant, type Json, list, num, text } from './record.ts';
+import { fresh, instant, type Json, list, num, object, text } from './record.ts';
 import { steps } from './steps.ts';
 import { writers } from './writers.ts';
 
@@ -26,10 +26,53 @@ const NEXT: Record<string, string> = {
     'Every try failed. A person reads its last comment on the issue, then rewrites or splits the issue and marks it ready.',
 };
 
+const CAUSES = new Map([
+  ['turned_down', 'the review refused it too often'],
+  ['out_of_attempts', 'every try failed'],
+  ['unready', 'the start label was taken off'],
+  ['no_agent', 'no model was free'],
+  ['taken_over', 'a person took it over'],
+  ['used_up', 'its tries were used up'],
+]);
+
+function cause({ why, stage }: Json): string {
+  if (why == null || why === '') return stage === 'withdrawn' ? 'withdrawn after a draft' : 'not recorded';
+  if (typeof why === 'string') return CAUSES.get(why) ?? why.replaceAll('_', ' ');
+  const issue = text(object(why).issue);
+  return issue ? `the issue's text: ${issue.replaceAll('_', ' ')}` : 'not readable';
+}
+
 const at = (value: unknown): number | undefined => {
   const moment = Date.parse(text(value));
   return Number.isNaN(moment) ? undefined : moment;
 };
+
+const newest = (a: Json, b: Json) => (at(b.ended) ?? 0) - (at(a.ended) ?? 0);
+
+function weeklyStops(latest: Map<string, Json>, now: Date): string {
+  const end = now.getTime();
+  let finished = 0;
+  const stopped: Json[] = [];
+  for (const [item, row] of latest) {
+    if (row.stage !== 'landed' && row.stage !== 'stopped') continue;
+    const ended = instant(row.ended);
+    if (ended === undefined) return '<p>Not known: a finished issue lacks a valid end time.</p>';
+    if (ended < end - 7 * DAY_MS || ended > end) continue;
+    if (!item.trim()) return '<p>Not known: a finished issue lacks an item.</p>';
+    finished++;
+    if (row.stage === 'stopped') stopped.push(row);
+  }
+  return (
+    `<p class="note">${stopped.length} of ${finished} finished issues stopped</p>` +
+    table(
+      ['Cause', 'Issues', 'Newest'],
+      [...Map.groupBy(stopped.sort(newest), cause)]
+        .sort((a, b) => b[1].length - a[1].length)
+        .map(([why, group]) => ({ cells: [why, String(group.length), text(group[0]?.item)] })),
+      'Nothing stopped in the last 7 days.',
+    )
+  );
+}
 
 /** What Shipru did since `from`: landed, its longest idle stretch, and its reviews open now with the oldest. */
 export type Night = {
@@ -125,7 +168,7 @@ export function page(record: Json, work: string, components: string, now: Date, 
   const issues = rows.filter((row) => row.table === 'issue');
   const ended = (row: Json, span: number): boolean => {
     const when = at(row.ended);
-    return when !== undefined && now.getTime() - when <= span;
+    return when !== undefined && when <= now.getTime() && now.getTime() - when <= span;
   };
   // One row per issue, its latest try: an issue tried three times is one issue, and lands once.
   const latest = new Map<string, Json>();
@@ -167,20 +210,18 @@ export function page(record: Json, work: string, components: string, now: Date, 
     : `Shipru landed ${landed.length} in the last 24 hours; ${open.length} being worked on, ${waiting.length} waiting, ${stopped.length} stopped.`;
   const stops = table(
     ['Issue', 'Stopped', 'Why', 'Next step'],
-    [...stopped]
-      .sort((a, b) => (at(b.ended) ?? 0) - (at(a.ended) ?? 0))
-      .map((row) => {
-        const why = text(row.why) || (text(row.stage) === 'withdrawn' ? 'withdrawn after a draft' : 'not recorded');
-        return {
-          cells: [
-            text(row.item).split(':')[0] ?? '',
-            text(row.ended).slice(0, 16).replace('T', ' '),
-            why.replace(/_/g, ' '),
-            NEXT[why] ?? `Not known for "${why}": its last comment on the issue says what went wrong.`,
-          ],
-          tone: 'bad' as const,
-        };
-      }),
+    [...stopped].sort(newest).map((row) => {
+      const why = cause(row);
+      return {
+        cells: [
+          text(row.item).split(':')[0] ?? '',
+          text(row.ended).slice(0, 16).replace('T', ' '),
+          why,
+          text(NEXT[text(row.why)]) || `Not known for "${why}": its last comment on the issue says what went wrong.`,
+        ],
+        tone: 'bad' as const,
+      };
+    }),
     read.problem ? 'Not known: see the reason above.' : 'Nothing stopped in the last 24 hours.',
   );
   const models = table(
@@ -228,6 +269,8 @@ export function page(record: Json, work: string, components: string, now: Date, 
     top(said, 'plain', numbers, { problems: [read.problem] }),
     '<p class="note">Shipru takes issues marked ready, drafts the change, checks it, has it reviewed and merges it. This page shows what it landed, what it holds now and what stopped.</p>',
     `<h2>Stopped in the last 24 hours</h2>${stops}`,
+    '<h2>Why issues stopped, last 7 days</h2>',
+    read.problem ? '<p>Not known: see the reason above.</p>' : weeklyStops(latest, now),
     `<h2>Work in flight</h2>${work}`,
     read.problem ? '' : steps(rows, now),
     '<h2>Share of merged changes, day by day</h2>',
