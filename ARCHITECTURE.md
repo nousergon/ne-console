@@ -24,6 +24,7 @@ One row per module. A new module adds its row.
 | `src/pairs.ts`            | Shipru: which writer and reviewer pairs its reviews refuse most, summed before dividing, own and threads apart                         |
 | `src/notes.ts`            | Shipru: what reviews note without refusing, counted by repository and rubric point, with the newest notes                              |
 | `src/gen.ts`              | Slack agents: answering, conversation tests on the newest build, release, backup and calls                                             |
+| `src/leads.ts`            | Gen's last 24 hours of lead runs, by track and newest first                                                                            |
 | `src/router.ts`           | Router: model calls by kind of work and model, latency, spend and routes that cannot be used                                           |
 | `src/callers.ts`          | Router: calls, tokens and spend by caller and model over the last seven complete usage days                                            |
 | `src/priorities.ts`       | Priorities: open tracks with goal and top priorities; this week's 3 to 5 focus tracks with their issues and score                      |

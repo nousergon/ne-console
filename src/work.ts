@@ -26,8 +26,8 @@ export const LEDGER_ROWS = 'ops/checks/issue-ledger/rows.json';
 /** Gen's lead rows: one per run of a lead, keyed on `fire`. */
 export const GEN_LEADS = 'ops/checks/gen-leads/latest.json';
 /** The ledger runs hourly, Shipru and Gen every few minutes; past these a source is stale. */
-const MAX_MS = { ledger: 2 * 3_600_000, runner: 3_600_000 };
-const DAY_MS = 86_400_000;
+export const MAX_MS = { ledger: 2 * 3_600_000, runner: 3_600_000 };
+export const DAY_MS = 86_400_000;
 /** Count stops this far back and show those whose issues are not known to be closed. */
 const STOPPED_MS = 7 * DAY_MS;
 /** The records the board reads: the ledger, Shipru and Gen. */
@@ -98,7 +98,7 @@ const at = (value: unknown): number | undefined => {
   return Number.isNaN(moment) ? undefined : moment;
 };
 /** An issue's short name and address from `owner/repo#N`, `repo#N` or Shipru's `owner/repo#N:target`. */
-const issue = (item: string): { key: string; url?: string } => {
+export const issue = (item: string): { key: string; url?: string } => {
   const found = /^(?:([\w.-]+)\/)?([\w.-]+)#(\d+)(?::[^\s]+)?$/.exec(item);
   return found
     ? {
@@ -266,9 +266,12 @@ function shipru(found: Json, now: Date): Source & { rows: Json[] } {
   return { work: cards, rows, samples, written };
 }
 
+export const leadRecord = (found: Json | undefined, now: Date) =>
+  fresh(found, now, MAX_MS.runner, 'Gen lead record', { rows: 'list' });
+
 /** A lead's runs are not issues, so they make no cards; the rows feed the lead boxes. */
 function gen(found: Json, now: Date): Source & { rows: Json[] } {
-  const read = fresh(found, now, MAX_MS.runner, 'Gen lead record', { rows: 'list' });
+  const read = leadRecord(found, now);
   if (read.problem) return { work: [], rows: [], problem: read.problem };
   return { written: instant(read.value.generated_utc), rows: list(read.value.rows), work: [] };
 }
@@ -368,7 +371,7 @@ const span = (ms: number): string => {
       : `${Math.round(minutes / 1440)} days`;
 };
 
-const GEN_ISSUE = /^[\w.-]+\/[\w.-]+#\d+$/;
+export const GEN_ISSUE = /^[\w.-]+\/[\w.-]+#\d+$/;
 /** A lead's state in plain words; undefined when its step is unknown, and `ended` when it has no run left. */
 function leadState(row: Json) {
   const run = num(row.run);
