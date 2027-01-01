@@ -34,10 +34,13 @@ const store = {
   },
 };
 
-test('sharing the agent page leaves Gen HTML unchanged', async () => {
+test('a missing lead record leaves the rest of Gen unchanged', async () => {
   const html = page(AGENTS[0], await read(store, AGENTS[0]), '<p>Components</p>', now, '<p>Work</p>');
+  const missing =
+    '<h2>What the leads did, last 24 hours</h2><p class="problem">What the leads did is not known. The Gen lead record could not be read.</p>';
+  assert.ok(html.includes(`<p>Work</p>${missing}`));
   assert.equal(
-    createHash('sha256').update(html).digest('hex'),
+    createHash('sha256').update(html.replace(missing, '')).digest('hex'),
     '3ebe561e5667f1086f4663f7072c35226909c0a6d8fe95b1fc68c0c6b6609ff1',
   );
 });
@@ -54,5 +57,5 @@ test('Neo shows its own calls and tests and names its missing deploy check as no
   assert.match(html, /<b>23<\/b><span>Calls a day/);
   assert.match(html, /Not known: neo_deploy/);
   assert.match(html, /neo_deploy<\/td>.*Its record is missing or late/);
-  assert.doesNotMatch(html, /Gen|S3 answered/);
+  assert.doesNotMatch(html, /Gen|What the leads did|S3 answered/);
 });

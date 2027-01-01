@@ -1,9 +1,11 @@
 /** Each Slack agent's checks, newest build's conversation tests and model usage. */
 import { ago, checks, type Signal, type Tile, type Tone, table, top, usageDay, usageEnd, worst } from './blocks.ts';
 import { line } from './chart.ts';
+import { leads } from './leads.ts';
 import { fresh, type Json, json, list, num, text, verdictOf } from './record.ts';
 import { USAGE } from './router.ts';
 import type { S3 } from './s3.ts';
+import { GEN_LEADS } from './work.ts';
 
 export const AGENTS = [
   { slug: 'gen', title: 'Gen', role: 'the Slack teammate' },
@@ -24,19 +26,21 @@ function ids(agent: string) {
 /** The newest build is tested within hours of a commit; a record older than this is not about it. */
 const TESTS_MAX_MS = 2 * 86_400_000;
 
-export type Read = { checks: { id: string; found: Json }[]; tests: Json; usage: Json[] };
+export type Read = { checks: { id: string; found: Json }[]; tests: Json; usage: Json[]; leads?: Json };
 
 export async function read(s3: S3 | undefined, agent: Agent): Promise<Read> {
   const keys = ids(agent.slug);
   const checks = Object.values(keys);
-  const [tests, usage, ...found] = await Promise.all([
+  const [tests, usage, runs, ...found] = await Promise.all([
     json(s3, `ops/checks/${keys.slot}/record.json`),
     json(s3, USAGE),
+    json(s3, agent.slug === 'gen' ? GEN_LEADS : undefined),
     ...checks.map((id) => json(s3, `ops/checks/${id}/latest.json`)),
   ]);
   return {
     checks: checks.map((id, at) => ({ id, found: found[at] ?? {} })),
     tests,
+    leads: runs,
     usage: list(usage.rows).filter((row) => row.category === agent.slug),
   };
 }
@@ -162,6 +166,7 @@ export function page({ slug, title, role }: Agent, found: Read, components: stri
     `<div class="charts">${chart}</div>`,
     `<h2>Conversation tests that failed on the newest build</h2>${tests}`,
     work ? `<h2>${title}'s work in flight</h2>${work}` : '',
+    slug === 'gen' ? leads(found.leads, now) : '',
     `<h2>${title}'s checks</h2>${checks(found.checks, now)}`,
     components,
   ].join('');
