@@ -109,3 +109,30 @@ test('a cached read just before Pacific midnight cannot hide the new day', async
   assert.match(await show('2027-01-02T07:59:59Z'), /2027-01-01/);
   assert.match(await show('2027-01-02T08:00:00Z'), /2027-01-02/);
 });
+
+test('the picker excludes undescribed rows and disappears for missing config, duplicate ids or stale data', async () => {
+  const found = await load();
+  const action = '/own/morning-signal/model';
+  const out = page(found, now, action);
+  assert.match(out, /<select name="model"/);
+  assert.match(out, /<option value="gpt-sol-plan" selected>GPT Sol, subscription<\/option>/);
+  assert.match(out, /<button>Use from the next run<\/button>/);
+  assert.doesNotMatch(out, /Hidden/);
+  assert.doesNotMatch(page(found, now), /<form/);
+  assert.doesNotMatch(page(found, new Date('2027-01-02T18:00:01Z'), action), /<form/);
+  const duplicate = await load(pick, rss, { ...router, models: [...models, models[0]] });
+  assert.doesNotMatch(page(duplicate, now, action), /<form/);
+});
+
+test('a partial setting or ambiguous default cannot preselect a model', async () => {
+  const missing = new Error('S3 answered 404');
+  const duplicate = { ...models[2], id: 'another' };
+  const action = '/own/morning-signal/model';
+  for (const found of [
+    await load({ model: pick.model }),
+    await load(missing, rss, { ...router, models: [...models, duplicate] }),
+  ]) {
+    assert.match(page(found, now, action), /<option value="" disabled selected>/);
+  }
+  assert.match(page(await load(missing), now, action), /<option value="gpt-sol-plan" selected>/);
+});

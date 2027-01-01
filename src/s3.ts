@@ -1,13 +1,10 @@
-/**
- * Read-only S3 for the shell: list keys under a prefix and read one object, signed with AWS Signature Version 4
- * using the host's instance role (IMDSv2). Two calls need no SDK: the AWS SDK would be the shell's first runtime
- * dependency and need a bundler for the release, for the same two signed GETs written out below.
- */
+/** S3 for the shell, signed with AWS Signature Version 4 using the host's instance role (IMDSv2). */
 import { createHash, createHmac } from 'node:crypto';
 
 export type Listed = { key: string; modified: Date };
 export type S3 = {
   list(prefix: string): Promise<Listed[]>;
+  put?(key: string, body: string): Promise<void>;
   get(key: string): Promise<string>;
   /** The next path level under `prefix`, such as the day folders of a run log, without listing every file in them. */
   folders?(prefix: string): Promise<string[]>;
@@ -40,7 +37,7 @@ async function instanceCredentials(): Promise<Credentials> {
   return { id, secret, token: session, expires: Date.parse(expiration) };
 }
 
-/** The headers that sign one GET. Exported so a test can check it against AWS's published example. */
+/** The headers that sign one request. Exported so a test can check it against AWS's published example. */
 export function signedHeaders(
   credentials: Omit<Credentials, 'expires'>,
   region: string,
@@ -48,11 +45,12 @@ export function signedHeaders(
   path: string,
   query: Record<string, string>,
   at: Date,
+  body?: string,
 ): Record<string, string> {
   const stamp = at.toISOString().replace(/[-:]|\.\d{3}/g, '');
   const day = stamp.slice(0, 8);
-  const empty = sha256('');
-  const headers: Record<string, string> = { host, 'x-amz-content-sha256': empty, 'x-amz-date': stamp };
+  const payload = sha256(body ?? '');
+  const headers: Record<string, string> = { host, 'x-amz-content-sha256': payload, 'x-amz-date': stamp };
   if (credentials.token) headers['x-amz-security-token'] = credentials.token;
   const names = Object.keys(headers).sort();
   const canonicalQuery = Object.keys(query)
@@ -60,13 +58,13 @@ export function signedHeaders(
     .map((name) => `${encode(name)}=${encode(query[name] ?? '')}`)
     .join('&');
   const request = [
-    'GET',
+    body === undefined ? 'GET' : 'PUT',
     path.split('/').map(encode).join('/'),
     canonicalQuery,
     ...names.map((name) => `${name}:${headers[name]}`),
     '',
     names.join(';'),
-    empty,
+    payload,
   ].join('\n');
   const scope = `${day}/${region}/s3/aws4_request`;
   const text = ['AWS4-HMAC-SHA256', stamp, scope, sha256(request)].join('\n');
@@ -95,13 +93,14 @@ export function bucket(name: string, region: string, credentials = instanceCrede
     held = credentials();
     return held;
   };
-  const get = async (path: string, query: Record<string, string>): Promise<string> => {
-    const headers = signedHeaders(await current(), region, host, path, query, new Date());
+  const request = async (path: string, query: Record<string, string>, body?: string): Promise<string> => {
+    const headers = signedHeaders(await current(), region, host, path, query, new Date(), body);
     const search = Object.keys(query)
       .map((name) => `${encode(name)}=${encode(query[name] ?? '')}`)
       .join('&');
     const answer = await fetch(`https://${host}${path.split('/').map(encode).join('/')}${search ? `?${search}` : ''}`, {
       headers,
+      ...(body === undefined ? {} : { method: 'PUT', body, redirect: 'error' as const }),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     if (!answer.ok) throw new Error(`S3 answered ${answer.status}`);
@@ -114,7 +113,7 @@ export function bucket(name: string, region: string, credentials = instanceCrede
       do {
         const query: Record<string, string> = { 'list-type': '2', prefix };
         if (token) query['continuation-token'] = token;
-        const page = await get('/', query);
+        const page = await request('/', query);
         for (const [, body] of page.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
           const key = /<Key>([\s\S]*?)<\/Key>/.exec(body ?? '')?.[1];
           const modified = /<LastModified>([^<]*)<\/LastModified>/.exec(body ?? '')?.[1];
@@ -131,13 +130,16 @@ export function bucket(name: string, region: string, credentials = instanceCrede
       do {
         const query: Record<string, string> = { 'list-type': '2', prefix, delimiter: '/' };
         if (token) query['continuation-token'] = token;
-        const page = await get('/', query);
+        const page = await request('/', query);
         for (const [, body] of page.matchAll(/<CommonPrefixes>\s*<Prefix>([\s\S]*?)<\/Prefix>/g))
           if (body !== undefined) found.push(xmlText(body));
         token = /<NextContinuationToken>([^<]*)<\/NextContinuationToken>/.exec(page)?.[1];
       } while (token);
       return found;
     },
-    get: (key) => get(`/${key}`, {}),
+    get: (key) => request(`/${key}`, {}),
+    async put(key, body) {
+      await request(`/${key}`, {}, body);
+    },
   };
 }

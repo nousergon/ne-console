@@ -13,7 +13,15 @@ import { AGENTS, page as agentPage, read as agentRead } from './gen.ts';
 import { page as home, merges } from './home.ts';
 import { page as media, read as readings } from './media.ts';
 import { MENU } from './menu.ts';
-import { read as episodes, page as morningSignal, type Config as Podcast, config as podcast } from './morningsignal.ts';
+import {
+  choices,
+  read as episodes,
+  MODEL_PATH,
+  page as morningSignal,
+  type Config as Podcast,
+  config as podcast,
+  SETTING,
+} from './morningsignal.ts';
 import { judge, read, type Sources } from './now.ts';
 import { read as nightly } from './overnight.ts';
 import { render } from './page.ts';
@@ -63,7 +71,10 @@ function recent<T>(records: Records, name: string, at: Date, read: () => Promise
   return found;
 }
 /** The pages: each reads its records in S3, never the database. */
-export const OWN: Record<string, (records: Records, at: Date, log: Log, query: URLSearchParams) => Promise<string>> = {
+export const OWN: Record<
+  string,
+  (records: Records, at: Date, log: Log, query: URLSearchParams, base?: string) => Promise<string>
+> = {
   home: async (records, at, log) => {
     const [running, waiting, parts, trades, spend, runner, usage, overnight] = await Promise.all([
       recent(records, 'now', at, () => read(records.s3, records.sources)),
@@ -136,7 +147,7 @@ export const OWN: Record<string, (records: Records, at: Date, log: Log, query: U
     log('delivery', { repos: found.lines.length });
     return delivery({ ...found, shipru }, at);
   },
-  'morning-signal': async (records, at, log) => {
+  'morning-signal': async (records, at, log, _query, base) => {
     // The set of decision keys changes at Pacific midnight.
     const keep = pacific(at.getTime() - SHARED_MS) === pacific(at) ? SHARED_MS : 0;
     const found = await recent(
@@ -147,7 +158,7 @@ export const OWN: Record<string, (records: Records, at: Date, log: Log, query: U
       keep,
     );
     log('morning-signal', { feed: found.feed !== undefined });
-    return morningSignal(found, at);
+    return morningSignal(found, at, base !== undefined && writer(records) ? base + MODEL_PATH : undefined);
   },
   router: async (records, at, log) => {
     const [found, parts] = await Promise.all([
@@ -231,8 +242,8 @@ for (const agent of AGENTS) {
 const MOVED = new Set(['now', 'actions', 'praxis', 'compare']);
 const REFRESH_MS = 60_000;
 
-/** Reuse unchanged Back office rows, but remove forms for changed, removed or stale proposals. */
-const KEEP_DECISIONS = `
+/** Keep unsent edits on refresh while removing changed or stale forms. */
+const keepForms = (failure: string) => `
 let requested = 0, applied = 0;
 // Compare the server markup, not live markup, which changes when details open.
 const markup = new WeakMap();
@@ -241,7 +252,7 @@ function update(request, body) {
   if (request <= applied) return;
   applied = request;
   if (!body) {
-    own.innerHTML = '<p class="problem">Back office could not refresh. Decisions are unavailable.</p>';
+    own.innerHTML = '<p class="problem">${failure}</p>';
     return;
   }
   const template = document.createElement('template');
@@ -271,6 +282,57 @@ function update(request, body) {
 }
 `;
 
+function writer(records: Records) {
+  const source = records.podcast;
+  if (records.s3 && source?.models && source.store?.put && source.authorize && !source.missing.length)
+    return { authorize: source.authorize, models: source.models, put: source.store.put.bind(source.store) };
+}
+
+async function submitted(request: IncomingMessage) {
+  const type = request.headers['content-type']?.split(';')[0]?.trim().toLowerCase();
+  if (type !== 'application/x-www-form-urlencoded') return;
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > 1024) return;
+    chunks.push(chunk);
+  }
+  const body = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
+  if (body.startsWith('?') || body.includes('&')) return;
+  const fields = new URLSearchParams(body);
+  return fields.get('model');
+}
+
+async function pickModel(request: IncomingMessage, response: ServerResponse, log: Log, base: string, records: Records) {
+  // Only a known model id may reach the log.
+  let model: string | null = null;
+  function refuse(reason: string, status = 403) {
+    log('morning-signal-model', { outcome: status === 502 ? 'failed' : 'refused', reason, model });
+    response.writeHead(status).end(reason);
+  }
+  const source = writer(records);
+  if (!source) return refuse('config');
+  const id = await submitted(request).catch(() => undefined);
+  const token = request.headers['cf-access-jwt-assertion'];
+  const result = await source.authorize(request.headers.origin, typeof token === 'string' ? token : undefined);
+  if ('reason' in result) return refuse(result.reason);
+  if (!id) return refuse('bad_form', 400);
+  const list = await json(records.s3, source.models);
+  const names = choices(list, new Date());
+  if (!names) return refuse('model_list');
+  if (!names.get(id)) return refuse('unknown_model', 400);
+  model = id;
+  try {
+    await source.put(SETTING, JSON.stringify({ model, by: result.email, at: new Date().toISOString() }));
+  } catch {
+    return refuse('put', 502);
+  }
+  shared.get(records)?.delete('morning-signal');
+  log('morning-signal-model', { outcome: 'saved', model });
+  response.writeHead(303, { location: `${base}/p/morning-signal` }).end();
+}
+
 async function answer(
   request: IncomingMessage,
   response: ServerResponse,
@@ -283,6 +345,9 @@ async function answer(
   const url = full.startsWith(`${base}/`) ? full.slice(base.length) : full === base ? '/' : undefined;
   const query = new URLSearchParams(search);
   if (url === undefined) return void response.writeHead(404).end('No such page');
+  const method = request.method ?? 'GET';
+  if (method === 'POST' && url === MODEL_PATH) return pickModel(request, response, log, base, records);
+  if (method !== 'GET' && method !== 'HEAD') return void response.writeHead(405).end('Method not allowed');
   if (url === '/') return void response.writeHead(302, { location: `${base}/p/home` }).end();
   if (url === '/healthz') return void response.writeHead(200, { 'content-type': 'text/plain' }).end('ok');
   // An own page's content alone, which the open page asks for once a minute.
@@ -292,7 +357,7 @@ async function answer(
     if (build === undefined) return void response.writeHead(404).end('No such page');
     return void response
       .writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
-      .end(await build(records, new Date(), log, query));
+      .end(await build(records, new Date(), log, query, base));
   }
   // Each page as plain text, for a reader who cannot open the console; /text lists the pages, one slug a line.
   if (url === '/text')
@@ -322,16 +387,21 @@ async function answer(
   if (slug === undefined) return void response.writeHead(404).end('No such page');
   if (MOVED.has(slug)) return void response.writeHead(301, { location: `${base}/p/home` }).end();
   const build = Object.hasOwn(OWN, slug) ? OWN[slug] : undefined;
-  const content = await build?.(records, new Date(), log, query);
+  const content = await build?.(records, new Date(), log, query, base);
   const current = MENU.items.find((item) => item.slug === slug);
   let own: string | undefined;
   if (content !== undefined) {
     // Re-encode the view after the page has dropped any filters it cannot use.
     const view = query.size ? `?${query}` : '';
     const url = JSON.stringify(`${base}/own/${slug}${view}`);
-    const script =
+    const failure =
       slug === 'back-office'
-        ? `{const own=document.getElementById('own');${KEEP_DECISIONS}
+        ? 'Back office could not refresh. Decisions are unavailable.'
+        : slug === 'morning-signal'
+          ? 'Morning Signal could not refresh. Model selection is unavailable.'
+          : undefined;
+    const script = failure
+      ? `{const own=document.getElementById('own');${keepForms(failure)}
 setInterval(async()=>{
   const request=++requested;
   let body;
@@ -341,7 +411,7 @@ setInterval(async()=>{
   } catch {}
   update(request,body);
 },${REFRESH_MS})}`
-        : `setInterval(async()=>{try{const a=await fetch(${url});if(a.ok)document.getElementById('own').innerHTML=await a.text()}catch{}},${REFRESH_MS})`;
+      : `setInterval(async()=>{try{const a=await fetch(${url});if(a.ok)document.getElementById('own').innerHTML=await a.text()}catch{}},${REFRESH_MS})`;
     own = `<section id="own">${content}</section><script>${script}</script>`;
   }
   const status = current !== undefined ? 200 : 404;

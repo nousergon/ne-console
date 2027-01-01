@@ -1,11 +1,14 @@
 /** Morning Signal: the setting for the next run and what actually ran and reached the feed. */
+import { access } from './access.ts';
 import { day, heading, problems, type Tone, table, verdict } from './blocks.ts';
 import { pacific } from './cycle.ts';
 import { html } from './page.ts';
 import { fresh, instant, type Json, json, list, object, text } from './record.ts';
 import { bucket, type S3 } from './s3.ts';
 
-export const SETTING = 'ops/llm_model.json';
+export const SETTING = 'schedule/model.json';
+export const MODEL_PATH = '/own/morning-signal/model';
+const DEFAULT = 'GPT Sol, subscription';
 const UNKNOWN = 'not known';
 const INTRO =
   'Which model writes the morning episode, and how the last 14 days went. A pick counts from the next run, 4 AM PT.';
@@ -19,7 +22,9 @@ export function config(env: NodeJS.ProcessEnv) {
   }
   const name = configured('CONSOLE_PODCAST_BUCKET');
   const region = configured('CONSOLE_PODCAST_REGION');
+  const authorize = access(env);
   return {
+    ...(authorize && { authorize }),
     store: name && region ? bucket(name, region) : undefined,
     feed: configured('CONSOLE_PODCAST_FEED'),
     models: configured('CONSOLE_MODEL_LIST'),
@@ -29,12 +34,14 @@ export function config(env: NodeJS.ProcessEnv) {
 export type Config = ReturnType<typeof config>;
 
 /** Only a missing object means the default. json() would also hide a denied or malformed read. */
-async function setting(store: S3 | undefined): Promise<Json | undefined> {
+async function setting(store: S3 | undefined, key = SETTING): Promise<Json | undefined> {
   if (!store) return {};
   try {
-    return object(JSON.parse(await store.get(SETTING)));
+    return object(JSON.parse(await store.get(key)));
   } catch (error) {
-    return error instanceof Error && error.message === 'S3 answered 404' ? undefined : {};
+    if (!(error instanceof Error) || error.message !== 'S3 answered 404') return {};
+    // Keep the previous pick until the first write to the schedule.
+    return key === SETTING ? setting(store, 'ops/llm_model.json') : undefined;
   }
 }
 
@@ -151,7 +158,7 @@ const date = new Intl.DateTimeFormat('en-GB', { ...zone, day: 'numeric', month: 
 const hour = new Intl.DateTimeFormat('en-US', { ...zone, hour: 'numeric', minute: '2-digit' });
 const when = (at: number) => `${hour.format(at)} PT`;
 
-function choices(record: Json, now: Date) {
+export function choices(record: Json, now: Date) {
   const at = instant(record.read_at);
   if (at === undefined || at > now.getTime()) return;
   const { value } = fresh({ generated_at: record.read_at, models: record.models }, now, 3 * 3_600_000, 'model list', {
@@ -170,19 +177,29 @@ function choices(record: Json, now: Date) {
 }
 
 function current(pick: Json | undefined, names: Map<string, string> | undefined) {
-  if (pick === undefined) return 'GPT Sol, subscription (the setting)';
+  if (pick === undefined) {
+    const matches = names && [...names].filter(([, name]) => name === DEFAULT);
+    return { label: `${DEFAULT} (the setting)`, selected: matches?.length === 1 ? matches[0]?.[0] : undefined };
+  }
   const model = text(pick.model).trim();
   const by = text(pick.by).trim();
   const at = instant(pick.at);
-  if (!model || !by || at === undefined) return 'not known: the setting could not be read';
+  if (!model || !by || at === undefined) return { label: 'not known: the setting could not be read' };
   const name = names && !names.has(model) ? `${model} (not in the router's list)` : names?.get(model) || model;
-  return `${name} — picked by ${by}, ${date.format(at)} ${when(at)}`;
+  return { label: `${name} — picked by ${by}, ${date.format(at)} ${when(at)}`, selected: model };
 }
 
-export function page(found: Awaited<ReturnType<typeof read>>, now: Date): string {
+export function page(found: Awaited<ReturnType<typeof read>>, now: Date, action?: string): string {
   const names = choices(found.models, now);
-  const model = current(found.pick, names);
-  const available = names && [...names.values()].filter(Boolean);
+  const { label: model, selected } = current(found.pick, names);
+  const available = names && [...names].filter(([, name]) => name);
+  const form =
+    action && available?.length
+      ? `<form method="post" action="${html(action)}"><select name="model" aria-label="Model" required>
+        ${selected && names?.get(selected) ? '' : '<option value="" disabled selected>Choose a model</option>'}
+        ${available.map(([id, name]) => `<option value="${html(id)}"${id === selected ? ' selected' : ''}>${html(name)}</option>`).join('')}
+      </select><button>Use from the next run</button></form>`
+      : '';
   const rows = found.decisions.map(({ date, decision }) => {
     const at = instant(decision.ts);
     const used = text(decision.used_model).trim();
@@ -207,9 +224,10 @@ export function page(found: Awaited<ReturnType<typeof read>>, now: Date): string
     heading('Model now'),
     `<p>${html(model)}</p>`,
     heading('Model list'),
-    available?.length
-      ? available.map((name) => `<p>${html(name)}</p>`).join('')
-      : problems(['not known: the model list is unreadable or out of date']),
+    form ||
+      (available?.length
+        ? available.map(([, name]) => `<p>${html(name)}</p>`).join('')
+        : problems(['not known: the model list is unreadable or out of date'])),
     heading('Last 14 days'),
     found.feed ? '' : problems(['not known: the feed could not be read']),
     table(['Episode', 'Day', 'Time', 'Model', 'Note'], rows, UNKNOWN),
