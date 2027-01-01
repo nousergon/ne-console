@@ -7,6 +7,7 @@ import { notes } from './notes.ts';
 import { html } from './page.ts';
 import { pairs } from './pairs.ts';
 import { fresh, instant, type Json, list, num, text } from './record.ts';
+import { steps } from './steps.ts';
 import { writers } from './writers.ts';
 
 /** Shipru writes every few minutes; past an hour its record says nothing about now. Home and Delivery use the same. */
@@ -228,6 +229,7 @@ export function page(record: Json, work: string, components: string, now: Date, 
     '<p class="note">Shipru takes issues marked ready, drafts the change, checks it, has it reviewed and merges it. This page shows what it landed, what it holds now and what stopped.</p>',
     `<h2>Stopped in the last 24 hours</h2>${stops}`,
     `<h2>Work in flight</h2>${work}`,
+    read.problem ? '' : steps(rows, now),
     '<h2>Share of merged changes, day by day</h2>',
     `<p class="note">${html("Without the changes that only follow a release, and without the plan's own repository.")}</p>`,
     table(
