@@ -7,6 +7,7 @@ import { notes } from './notes.ts';
 import { html } from './page.ts';
 import { pairs } from './pairs.ts';
 import { fresh, instant, type Json, list, num, text } from './record.ts';
+import { writers } from './writers.ts';
 
 /** Shipru writes every few minutes; past an hour its record says nothing about now. Home and Delivery use the same. */
 export const SHIPRU_MAX_MS = 3_600_000;
@@ -215,6 +216,7 @@ export function page(record: Json, work: string, components: string, now: Date, 
     ),
     `<h2>Models</h2>${models}`,
     `<h2>Which model solves most</h2><p class="note">${html('Every night each model tries issues that were solved before. A task counts as solved when the tests of the real change pass.')}</p>${comparison}`,
+    read.problem ? '' : writers(rows, now),
     read.problem ? '' : pairs(rows),
     read.problem ? '' : notes(rows),
     read.problem ? '' : `<p class="note">${html(text(read.value.summary))}</p>`,

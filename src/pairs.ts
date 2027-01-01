@@ -53,7 +53,7 @@ function sums(rows: Json[], bySize: boolean): Sum[] {
   return [...found.values()].sort((a, b) => rate(b) - rate(a) || b.first - a.first);
 }
 
-const share = (part: number, of: number, few: boolean): string =>
+export const share = (part: number, of: number, few: boolean): string =>
   few ? `too few (${part} of ${of})` : of === 0 ? 'no review' : `${pct((100 * part) / of)} (${part} of ${of})`;
 
 function view(rows: Json[], bySize: boolean): string {
