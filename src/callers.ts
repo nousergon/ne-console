@@ -1,10 +1,7 @@
-/** Models' caller shares count new input and output. Cache reads are shown separately. */
+/** Router's caller shares count new input and output. Cache reads are shown separately. */
 import { heading, table } from './blocks.ts';
 import { checkedSummary, isCount } from './price.ts';
 import { type Json, text } from './record.ts';
-import { isDetail, usageDays } from './router.ts';
-
-export const modelName = (key: string): string => (key === 'unknown' ? 'no model name recorded' : key);
 
 export function modelKey(row: Json) {
   const name = text(row.model);
@@ -47,9 +44,9 @@ export function splitProbes(rows: Json[]) {
   return { work: split.get(false) ?? [], note };
 }
 
-export function callers(all: Json[]): string {
-  const days = new Set(usageDays(all).days.slice(-7));
-  const recent = all.filter((row) => isDetail(row) && days.has(text(row.day)));
+export function callers(details: Json[], completeDays: string[], modelName: (key: string) => string): string {
+  const days = new Set(completeDays.slice(-7));
+  const recent = details.filter((row) => days.has(text(row.day)));
   const { work, note } = splitProbes(recent);
   let missing = false;
   const hidden: Json[][] = [];

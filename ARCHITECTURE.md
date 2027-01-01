@@ -22,14 +22,14 @@ One row per module. A new module adds its row.
 | `src/shipru.ts`           | Shipru: landed, held now, stopped with each next step, its work in flight and its models                                               |
 | `src/switches.ts`         | Shipru: settings in force and defaults; check its form and write `shipru.json` in the folder `CONSOLE_SHIPRU_SWITCHES` names           |
 | `src/steps.ts`            | Shipru: time per step and share of total time for issues landed in the last 7 days                                                     |
-| `src/writers.ts`          | Shipru: first reviews passed for its own changes over the last 7 days, by writer and complexity                                        |
+| `src/writers.ts`          | Models: first reviews passed for Shipru's own changes over the last 7 days, by writer and size                                         |
 | `src/pairs.ts`            | Shipru: which writer and reviewer pairs its reviews refuse most, summed before dividing, own and threads apart                         |
 | `src/notes.ts`            | Shipru: what reviews note without refusing, counted by repository and rubric point, with the newest notes                              |
 | `src/gen.ts`              | Slack agents: answering, conversation tests on the newest build, release, backup and calls                                             |
 | `src/leads.ts`            | Gen's last 24 hours of lead runs, by track and newest first                                                                            |
-| `src/router.ts`           | Router: model calls by kind of work, latency, spend and routes that cannot be used                                                     |
+| `src/router.ts`           | Router: model calls by kind of work and model, latency, spend and routes that cannot be used                                           |
 | `src/morningsignal.ts`    | Morning Signal: the current model, router choices and the last 14 Pacific days of decisions and published episodes                     |
-| `src/callers.ts`          | Models: calls, tokens and spend by caller and model over the last seven complete usage days                                            |
+| `src/callers.ts`          | Router: calls, tokens and spend by caller and model over the last seven complete usage days                                            |
 | `src/priorities.ts`       | Priorities: open tracks with goal and top priorities; this week's 3 to 5 focus tracks with their issues and score                      |
 | `src/sprints.ts`          | Sprints: weekly plans and results by track, priorities, retrospectives and ad hoc issues from the ledger                               |
 | `src/plan.ts`             | Plan: each track's items done, in progress and next, and the week's plan score by track, from the ledger                               |
@@ -38,7 +38,7 @@ One row per module. A new module adds its row.
 | `src/path.ts`             | One item's path from its Work card: its ledger moves and Shipru runs, from the ledger's paths and Shipru's record                      |
 | `src/delivery.ts`         | Delivery: open plan items, items landed and lines of code                                                                              |
 | `src/backoffice.ts`       | Back office: waiting proposals, recent decisions and HTML forms posting to the existing writer at `/back-office/decide`                |
-| `src/models.ts`           | Models: calls, tokens and spend of each model over the last seven complete usage days, each figure whole or not known                  |
+| `src/models.ts`           | Models: calls, tokens and spend of each model over the last seven complete usage days, whole or not known; first reviews passed        |
 | `src/costs.ts`            | Costs: month against budget, lines over, closed months and their largest lines, subscription weeks used and paid CI minutes            |
 | `src/platform.ts`         | Platform: failed units, disk, CPU and memory by service, alert delivery and the box's checks                                           |
 | `src/changes.ts`          | The console's change log on Platform: the newest merges, written from git history by `npm run build`                                   |

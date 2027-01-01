@@ -9,7 +9,6 @@ import { pairs } from './pairs.ts';
 import { fresh, instant, type Json, list, num, object, text } from './record.ts';
 import { steps } from './steps.ts';
 import { type SwitchForm, switches } from './switches.ts';
-import { writers } from './writers.ts';
 
 /** Shipru writes every few minutes; past an hour its record says nothing about now. Home and Delivery use the same. */
 export const SHIPRU_MAX_MS = 3_600_000;
@@ -323,7 +322,6 @@ export function page(
     ),
     `<h2>Models</h2><p class="note">${html("These totals go back as far as Shipru's record, beyond a single day.")}</p>${models}`,
     `<h2>Which model solves most</h2><p class="note">${html('Every night each model tries issues that were solved before. A task counts as solved when the tests of the real change pass.')}</p>${comparison}`,
-    read.problem ? '' : writers(rows, now),
     read.problem ? '' : pairs(rows),
     read.problem ? '' : notes(rows),
     read.problem ? '' : `<p class="note">${html(text(read.value.summary))}</p>`,

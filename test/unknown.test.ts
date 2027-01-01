@@ -6,7 +6,6 @@ import { CHECK, MESSAGES, ROWS } from '../src/faults.ts';
 import { OWN, serve } from '../src/main.ts';
 import { page as media } from '../src/media.ts';
 import { MENU } from '../src/menu.ts';
-import { page as models } from '../src/models.ts';
 import { LEDGER, PLAN } from '../src/plan.ts';
 import { page as platform, read as platformRead } from '../src/platform.ts';
 import { page as router } from '../src/router.ts';
@@ -334,7 +333,7 @@ test('router counts a partial day as complete', () => {
 });
 
 test('calls recorded without a model name never read as a model called unknown', () => {
-  const html = models(
+  const html = router(
     {
       rows: [
         { model: 'ALL', source: 'ALL', category: 'ALL', state: 'complete', day: '2026-12-23', calls: 4 },
@@ -344,6 +343,7 @@ test('calls recorded without a model name never read as a model called unknown',
       daily: { status: 'ok', ran_at: recent, cadence_minutes: 60, findings: [] },
       models: {},
     },
+    '',
     now,
   );
   assert.match(html, /<td>no model name recorded<\/td>/);
@@ -380,7 +380,7 @@ test('router never names a usage day by its start anywhere on the page', () => {
     '',
     new Date('2026-12-27T21:00:00Z'),
   );
-  assert.equal(html.match(/the day ending Dec 26, 7 PM PST/g)?.length, 2);
+  assert.equal(html.match(/the day ending Dec 26, 7 PM PST/g)?.length, 3);
   assert.doesNotMatch(html, /2026-12-25|Dec 25/);
 });
 

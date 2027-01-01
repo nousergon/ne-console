@@ -1,17 +1,20 @@
 import { table } from './blocks.ts';
-import { FEW, share } from './pairs.ts';
+import { FEW } from './pairs.ts';
 import { instant, type Json, text } from './record.ts';
 
 const DAYS = 7;
-const LEVELS = ['low', 'mid', 'high', 'not rated'];
+const SIZES = [1, 2, 3, 4, 5];
+const ALONE = 'No model reviews its own work, so the reviewers differ from writer to writer.';
 
-function level(row: Json): string {
-  const value = text(row.complexity);
-  if (value === 'medium') return 'mid';
-  return LEVELS.includes(value) ? value : 'not rated';
+/** A percent says little about a few reviews, so those show only their counts. */
+function cell(found: Json[] = []): string {
+  if (!found.length) return '–';
+  const passed = found.filter((row) => row.refused === false).length;
+  const counts = `${passed} of ${found.length}`;
+  return found.length < FEW ? counts : `${Math.round((100 * passed) / found.length)}% (${counts})`;
 }
 
-/** Shipru's own first reviews, busiest writer first across all levels. */
+/** Shipru's own first reviews by size, busiest writer first across all sizes. */
 export function writers(rows: Json[], now: Date): string {
   const heading = `<h2>How often each writer's work passes its first review, last ${DAYS} days</h2>`;
   const end = now.getTime();
@@ -33,23 +36,18 @@ export function writers(rows: Json[], now: Date): string {
 
   const reviews = [...first.values()].filter((row) => row !== undefined);
   const unread = first.size - reviews.length;
-  const note = unread ? `<p class="note">Not known: ${unread} of ${all.size} review rows were left out.</p>` : '';
+  const left = unread ? ` Not known: ${unread} of ${all.size} review rows were left out.` : '';
+  const note = `<p class="note">${ALONE}${left}</p>`;
   if (!reviews.length && unread) return heading + note;
 
+  const size = (row: Json) => SIZES.find((one) => one === row.level);
+  const columns = reviews.some((row) => size(row) === undefined) ? [...SIZES, undefined] : SIZES;
   const body = [...Map.groupBy(reviews, (row) => text(row.writer))]
     .sort(([, a], [, b]) => b.length - a.length)
-    .flatMap(([writer, group]) => {
-      const levels = Map.groupBy(group, level);
-      return LEVELS.flatMap((name) => {
-        const found = levels.get(name);
-        if (!found) return [];
-        const passed = found.filter((row) => row.refused === false).length;
-        return [{ cells: [writer, name, String(found.length), share(passed, found.length, found.length < FEW)] }];
-      });
+    .map(([writer, group]) => {
+      const sizes = Map.groupBy(group, size);
+      return { cells: [writer, ...columns.map((one) => cell(sizes.get(one)))] };
     });
-  return (
-    heading +
-    note +
-    table(['Writer', 'Level', 'First reviews', 'Passed'], body, `No first review in the last ${DAYS} days.`)
-  );
+  const heads = ['Writer', ...columns.map((one) => (one ? `Size ${one}` : 'Not rated'))];
+  return heading + table(heads, body, `No first review in the last ${DAYS} days.`) + note;
 }
