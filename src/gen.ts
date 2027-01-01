@@ -2,6 +2,7 @@
 import { ago, checks, type Signal, type Tile, type Tone, table, top, usageDay, usageEnd, worst } from './blocks.ts';
 import { line } from './chart.ts';
 import { leads } from './leads.ts';
+import { checkedSummary } from './price.ts';
 import { fresh, instant, type Json, json, list, num, text, verdictOf } from './record.ts';
 import { USAGE } from './router.ts';
 import type { S3 } from './s3.ts';
@@ -50,25 +51,6 @@ export async function read(s3: S3 | undefined, agent: Agent): Promise<Read> {
         instant(`${text(row.day)}T00:00:00Z`) !== undefined,
     ),
   };
-}
-
-function totals(rows: Json[]) {
-  let calls: number | undefined = 0;
-  let failed: number | undefined = 0;
-  let spend: number | undefined = 0;
-  for (const row of rows) {
-    const count = num(row.calls);
-    const failures = num(row.calls_failed);
-    const cost = num(row.spend_usd);
-    if (count === undefined || !Number.isSafeInteger(count) || count < 0) calls = undefined;
-    else if (calls !== undefined) calls += count;
-    if (failures === undefined || !Number.isSafeInteger(failures) || failures < 0 || failures > (count ?? -1))
-      failed = undefined;
-    else if (failed !== undefined) failed += failures;
-    if (cost === undefined) spend = undefined;
-    else if (spend !== undefined) spend += cost;
-  }
-  return { calls, failed, spend: spend === undefined ? 'not known' : `$${spend.toFixed(2)}` };
 }
 
 export function page({ slug, title, role }: Agent, found: Read, components: string, now: Date, work = ''): string {
@@ -120,7 +102,7 @@ export function page({ slug, title, role }: Agent, found: Read, components: stri
   ].join('; ');
   const perDay = [...Map.groupBy(found.usage, (row) => text(row.day))]
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([, rows]) => ({ rows, row: rows[0] ?? {}, ...totals(rows) }));
+    .map(([, rows]) => ({ rows, row: rows[0] ?? {}, ...checkedSummary(rows) }));
   const last = perDay.at(-1);
   const numbers: Tile[] = [
     {
@@ -144,7 +126,7 @@ export function page({ slug, title, role }: Agent, found: Read, components: stri
     {
       label: 'Calls a day',
       value: String(last?.calls ?? '–'),
-      note: last ? `${last.spend}; figures for ${usageDay(last.row, now).said}` : 'no usage recorded',
+      note: last ? `${last.price}; figures for ${usageDay(last.row, now).said}` : 'no usage recorded',
       // A late newest day is not a figure for now.
       tone: last?.calls === undefined || usageDay(last.row, now).late ? 'unknown' : 'plain',
     },
@@ -158,10 +140,10 @@ export function page({ slug, title, role }: Agent, found: Read, components: stri
   const byKind = table(
     ['Kind of work', 'Calls', 'Failed', 'Spend'],
     [...Map.groupBy(last?.rows ?? [], (row) => text(row.category) || 'not known')]
-      .map(([kind, rows]) => ({ kind, ...totals(rows) }))
+      .map(([kind, rows]) => ({ kind, ...checkedSummary(rows) }))
       .sort((a, b) => (b.calls ?? -1) - (a.calls ?? -1))
-      .map(({ kind, calls, failed, spend }) => ({
-        cells: [kind, String(calls ?? 'not known'), String(failed ?? 'not known'), spend],
+      .map(({ kind, calls, failed, price }) => ({
+        cells: [kind, String(calls ?? 'not known'), String(failed ?? 'not known'), price],
       })),
     'No usage recorded.',
   );

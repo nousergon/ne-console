@@ -76,6 +76,24 @@ test('Gen sums the newest day across kinds and lists the busiest kind first acro
   assert.doesNotMatch(html, /<td>gen<\/td>/);
 });
 
+test('zero spend with output tokens shows a plan on both the agent tile and the work row', async () => {
+  const html = await genUsage([
+    { day: '2026-12-23', app: 'gen', category: 'reply', calls: 10, calls_failed: 0, spend_usd: 0, output_tokens: 20 },
+  ]);
+  assert.match(html, /Calls a day<\/span><small>on a plan; figures for/);
+  assert.ok(html.includes('<td>reply</td><td>10</td><td>0</td><td>on a plan</td>'));
+});
+
+test('five failed calls without a price cannot hide the price of ninety agent calls', async () => {
+  const row = { day: '2026-12-23', app: 'gen', category: 'reply' };
+  const html = await genUsage([
+    { ...row, model: 'a', calls: 90, calls_failed: 0, spend_usd: 2 },
+    { ...row, model: 'b', calls: 5, calls_failed: 5 },
+  ]);
+  assert.match(html, /Calls a day<\/span><small>\$2\.00; figures for/);
+  assert.ok(html.includes('<td>reply</td><td>95</td><td>5</td><td>$2.00</td>'));
+});
+
 test('Gen never counts Neo replies or falls back to category when another app is named', async () => {
   const row = { day: '2026-12-23', app: 'neo', calls: 8, spend_usd: 1 };
   const html = await genUsage([

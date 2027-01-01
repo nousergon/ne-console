@@ -4,8 +4,9 @@
  * and the hourly model check.
  */
 import { heading, type Tile, table, top, usageDay, usageEnd, verdict } from './blocks.ts';
-import { callers } from './callers.ts';
+import { callers, modelKey, splitProbes } from './callers.ts';
 import { line } from './chart.ts';
+import { addCount, dollars, summary } from './price.ts';
 import { DAILY_MAX_MS, type Json, json, list, num, stale, text, verdictOf } from './record.ts';
 import type { S3 } from './s3.ts';
 
@@ -30,53 +31,10 @@ export async function read(s3: S3 | undefined): Promise<Read> {
 }
 
 const seconds = (ms: number | undefined): string => (ms === undefined ? '–' : `${(ms / 1000).toFixed(1)} s`);
-const dollars = (value: number | undefined): string => (value === undefined ? '–' : `$${value.toFixed(2)}`);
-
-function addCount(total: number | undefined, count: unknown, calls: number): number | undefined {
-  const n = num(count);
-  return total !== undefined && n !== undefined && Number.isSafeInteger(n) && n >= 0 && n <= calls
-    ? total + n
-    : undefined;
-}
-
 const modelName = (key: string): string => (key === 'unknown' ? 'no model name recorded' : key);
 
-function summary(rows: Json[]) {
-  let calls = 0;
-  let failed: number | undefined = 0;
-  let spend = 0;
-  let unpriced = 0;
-  let hasOutput = false;
-  let p95: number | undefined;
-  let most = -1;
-  for (const row of rows) {
-    const count = num(row.calls) ?? 0;
-    calls += count;
-    const cost = num(row.spend_usd);
-    failed = addCount(failed, row.calls_failed, count);
-    if (cost !== undefined && cost >= 0) spend += cost;
-    else if (row.calls_failed !== count) unpriced += count;
-    if ((num(row.output_tokens) ?? 0) > 0) hasOutput = true;
-    // A p95 can't be added up: the group shows the p95 of its busiest row.
-    const latency = num(row.latency_ms_p95);
-    if (count > most && latency !== undefined) {
-      most = count;
-      p95 = latency;
-    }
-  }
-  const price =
-    unpriced === calls
-      ? 'not known'
-      : unpriced
-        ? `${dollars(spend)} + ${unpriced} unpriced`
-        : spend === 0 && hasOutput
-          ? 'on a plan'
-          : dollars(spend);
-  return { calls, failed, unpriced, p95, price };
-}
-
-function sum(rows: Json[], by: string) {
-  return [...Map.groupBy(rows, (row) => text(row[by]))]
+function sum(rows: Json[], by: (row: Json) => string) {
+  return [...Map.groupBy(rows, by)]
     .map(([key, group]) => ({ key, ...summary(group) }))
     .sort((a, b) => b.calls - a.calls);
 }
@@ -107,8 +65,9 @@ export function page(found: Read, components: string, now: Date): string {
   // Only the per-source rows: a total across sources would count every call twice.
   const details = rows.filter((row) => row.model !== 'ALL' && row.category !== 'ALL' && row.source !== 'ALL');
   const detail = details.filter((row) => day && row.day === day);
-  const programs = sum(detail, 'category');
-  const models = sum(detail, 'model').filter((row) => row.calls > 0);
+  const programs = sum(detail, (row) => text(row.category));
+  const { work, note } = splitProbes(detail);
+  const models = sum(work, modelKey).filter((row) => row.calls > 0);
   const calls = num(latest.calls);
   const unattributed = programs.find((row) => row.key === 'unattributed')?.calls ?? 0;
   const unattributedPct = calls ? (100 * unattributed) / calls : undefined;
@@ -218,11 +177,12 @@ export function page(found: Read, components: string, now: Date): string {
     top(said, daily === 'ok' ? 'good' : daily, numbers, { problems: [usageStale] }),
     '<p class="note">The model router, which every program sends its model calls through: calls by caller, kind of work and model, how fast they answer, what they cost, and models that do not answer now.</p>',
     `<div class="charts">${chart}${spend}</div>`,
-    callers(details, days, modelName, summary),
+    callers(details, days, modelName),
     heading(`By kind of work, ${day ? usageDay(latest, now).said : 'no current day'}`),
     byKind,
     heading(`By model, ${day ? usageDay(latest, now).said : 'no current day'}`),
     byModel,
+    note,
     hidden.length
       ? `<p class="note">${hidden.length} more model${hidden.length === 1 ? '' : 's'} with ${hiddenCalls} call${hiddenCalls === 1 ? '' : 's'} ${hidden.length === 1 ? 'is' : 'are'} not shown, ${hiddenFailed === undefined ? 'how many failed is not known' : `${hiddenFailed} of these failed`}.</p>`
       : '',

@@ -99,6 +99,20 @@ test('invalid prices and missing failure counts cannot make calls look free', ()
   assert.ok(html.includes('<td>program</td><td>7</td><td>not known</td><td>7</td>'));
 });
 
+test('By model merges provider names and counts probes only below the table', () => {
+  const html = render([
+    { model: 'zq-one', calls: 8, calls_failed: 1 },
+    { model: 'openai/zq-one', calls: 6, calls_failed: 0 },
+    { model: 'zq-one', app: 'probe', calls: 3, calls_failed: 2 },
+    { model: 'test-only', app: 'probe', calls: 4, calls_failed: 1 },
+  ]);
+  const [, byModel] = html.split('<h2>By model,');
+  assert.ok(byModel);
+  assert.ok(byModel.includes('<td>zq-one</td><td>14</td><td>1 of 14</td>'));
+  assert.doesNotMatch(byModel, /openai\/|test-only/);
+  assert.ok(byModel.includes('</table><p class="note">Test calls: 7 on 2 models, 3 failed.</p>'));
+});
+
 const busiest = Array.from({ length: 12 }, (_, i) => ({ model: `m${i}`, calls: 20, calls_failed: 0 }));
 
 test('the two models left out of fourteen are counted below the table with their calls and failures', () => {
