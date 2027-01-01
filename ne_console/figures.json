@@ -615,9 +615,10 @@
       "unit": "text",
       "check": "script",
       "sources": {
-        "sprints": "ops/checks/issue-ledger/sprints.json"
+        "sprints": "ops/checks/issue-ledger/sprints.json",
+        "week": "ops/checks/issue-ledger/cycle.json"
       },
-      "sql": "select coalesce((select coalesce(cast(round(100.0 * json_extract(j,'$.counts.finished') / (json_extract(j,'$.counts.planned') + json_extract(j,'$.counts.added'))) as integer)||'%','not known') from sprints where json_extract(j,'$.closed_at') is not null order by julianday(json_extract(j,'$.starts')) desc limit 1),'none ended yet')"
+      "sql": "with last as (select max(julianday(json_extract(j,'$.starts'))) as start from sprints where json_extract(j,'$.closed_at') is not null) select case when start is null then 'none ended yet' else coalesce((select coalesce(cast(round(100.0*sum(json_extract(j,'$.state')='finished' and json_extract(j,'$.added')=0)/sum(json_extract(j,'$.added')=0)) as integer)||'%','–') from week where julianday(json_extract(j,'$.starts'))=start having count(*)>0),'not known') end from last"
     }
   ]
 }

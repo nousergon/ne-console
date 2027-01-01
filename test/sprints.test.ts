@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { page as plan } from '../src/plan.ts';
 import { page } from '../src/sprints.ts';
 
 const now = new Date('2026-12-30T18:00:00Z');
@@ -76,6 +77,7 @@ test('the first sprint repeats neither its name nor its dates and needs no previ
   const title = 'Sprint 1: 2026-12-30 to 2027-01-04';
   const body = show({ ...running, week: 'Sprint 1', title, due: '2027-01-04' });
   assert.equal(body.match(/<h2>(.*?)<\/h2>/)?.[1]?.replace(/<[^>]+>/g, ''), title);
+  assert.match(body, /Started Dec 30, 12 AM PT/);
   assert.equal(body.match(/2026-12-30/g)?.length, 1);
   assert.match(body, /background:#f3f4f6"><b>none ended yet<\/b><span>Finished last sprint/);
 });
@@ -87,18 +89,89 @@ test('a reference to Sprint 10 cannot hide the Sprint 1 label', () => {
 
 test('a partial match before the sprint name does not duplicate the label', () => {
   const body = show({ ...closed, title: 'Sprint 10 follows Sprint 1' });
-  assert.match(body, /<h2><a [^>]*>Sprint 10 follows Sprint 1<\/a>: 2026-12-23 to 2026-12-29<\/h2>/);
+  assert.match(body, /<h2><a [^>]*>Sprint 10 follows Sprint 1<\/a>: Dec 23, 12 AM PT to 2026-12-29<\/h2>/);
+});
+
+function cycle(sprint: typeof running | typeof closed, n: number, added: boolean, state: string) {
+  return {
+    table: 'cycle',
+    milestone: sprint.title,
+    starts: sprint.starts,
+    due: sprint.due,
+    item: `work#${n}`,
+    title: 'Report',
+    url: `${url}/${n}`,
+    track: null,
+    added,
+    milestoned_at: added ? sprint.starts : null,
+    state,
+    closed_at: state === 'open' ? null : (sprint.closed_at ?? sprint.starts),
+  };
+}
+
+test('snapshot totals cannot change the planned score or move the start to the next Pacific day', () => {
+  const starts = '2026-12-31T02:00:00Z';
+  const at = new Date('2027-01-01T12:00:00Z');
+  const sprint = { ...running, starts, counts: { ...counts, planned: 123, added: 47, finished: 122, open: 45 } };
+  const rows = Array.from({ length: 167 }, (_, i) => {
+    const added = i >= 120;
+    const finished = added ? i - 120 < 33 : i < 89;
+    return cycle(sprint, i, added, finished ? 'finished' : i === 153 ? 'not planned' : 'open');
+  });
+  const week = { generated_utc: at.toISOString(), rows };
+  const sprints = { generated_utc: at.toISOString(), rows: [sprint] };
+  const sprintPage = page(sprints, at, week);
+  const planPage = plan({ ledger: {}, plan: {}, week, sprints }, at);
+  assert.match(sprintPage, /Dec 30, 6 PM PT to 2027-01-05/);
+  assert.match(planPage, /Started Dec 30, 6 PM PT/);
+  for (const body of [sprintPage, planPage]) {
+    assert.match(body, /89 of 120 planned finished \(74%\); 33 of 47 added/);
+    assert.doesNotMatch(body, /122 of 170|123 planned/);
+  }
+});
+
+test('neither page scores a sprint when either record is unreadable', () => {
+  const week = { generated_utc, rows: [cycle(closed, 1, false, 'finished')] };
+  const sprints = { generated_utc, rows: [closed] };
+  for (const [record, cycle] of [
+    [{}, week],
+    [{ generated_utc, rows: [{ ...closed, starts: running.starts }] }, week],
+    [{ generated_utc, rows: [closed, { ...running, starts: closed.starts }] }, week],
+    [{ ...sprints, generated_utc: '2026-12-30T15:00:00Z' }, week],
+    [sprints, { ...week, generated_utc: '2026-12-30T15:00:00Z' }],
+    [sprints, { ...week, generated_utc: '2026-12-30T15:00:00Z', valid_until: generated_utc }],
+    [sprints, { ...week, generated_utc: '2026-12-30T19:00:00Z' }],
+    [sprints, {}],
+    [sprints, { generated_utc, rows: [{}] }],
+  ] as const) {
+    const body = page(record, now, cycle);
+    assert.match(body, /<b>not known<\/b><span>Finished last sprint/);
+    assert.doesNotMatch(body, /of \d+ planned finished/);
+    assert.match(
+      plan({ ledger: {}, plan: {}, week: cycle, sprints: record }, now),
+      /<b>–<\/b><span>Week&#39;s plan score/,
+    );
+  }
 });
 
 test('the running sprint comes first but never supplies the last closed score', () => {
-  const body = show({ ...closed, counts: { ...counts, planned: 9, finished: 10, moved: 0, open: 0 } }, running);
+  const week = {
+    generated_utc,
+    rows: [
+      cycle(running, 1, false, 'finished'),
+      cycle(closed, 1, false, 'finished'),
+      cycle(closed, 2, false, 'open'),
+      cycle(closed, 3, false, 'not planned'),
+    ],
+  };
+  const body = page({ generated_utc, rows: [closed, running] }, now, week);
   assert.match(body, /<b>2<\/b><span>Sprints recorded/);
-  assert.match(body, /<b>91%<\/b><span>Finished last sprint/);
+  assert.match(body, /<b>33%<\/b><span>Finished last sprint/);
   assert.match(
     body,
-    /Current plan.*2026-12-30 to 2027-01-05<\/h2>.*still running.*Past plan.*10 of 11 finished \(91%\)/,
+    /Current plan.*Dec 30, 12 AM PT to 2027-01-05.*still running.*Past plan.*1 of 3 planned finished \(33%\)/,
   );
-  assert.match(body, /8 planned, 2 added: 5 finished, 1 dropped, 2 moved, 0 left, 2 open/);
+  assert.match(body, /5 finished, 1 dropped, 2 moved, 0 left, 2 open/);
   assert.match(body, /Retro: Start earlier.*Note: Short week/);
   assert.doesNotMatch(show(running), /Retro:|Note:|counts disagree/);
 });

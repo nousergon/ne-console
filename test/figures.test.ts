@@ -177,14 +177,19 @@ test('the sprint query says that no sprint has ended, as the page does, instead 
   const ended = { ...open, starts: '2026-12-31T02:00:00Z', closed_at: '2027-01-03T20:00:00Z' };
   const db = new DatabaseSync(':memory:');
   try {
-    db.exec('CREATE TABLE sprints(j);');
+    db.exec('CREATE TABLE sprints(j); CREATE TABLE week(j);');
     const insert = db.prepare('INSERT INTO sprints VALUES (?)');
-    for (const [rows, expected] of [
-      [[open], 'none ended yet'],
-      [[open, { ...ended, counts: { finished: 122, planned: 120, added: 50 } }], '72%'],
-      [[open, { ...ended, counts: { finished: 0, planned: 0, added: 0 } }], 'not known'],
+    const issue = db.prepare('INSERT INTO week VALUES (?)');
+    const added = { starts: ended.starts, added: true, state: 'finished' };
+    const done = { ...added, added: false };
+    for (const [rows, issues, expected] of [
+      [[open], [], 'none ended yet'],
+      [[open, ended], [], 'not known'],
+      [[ended], [added], '–'],
+      [[open, ended], [added, done, { ...done, state: 'not planned' }, { ...done, starts: open.starts }], '50%'],
     ] as const) {
-      db.exec('DELETE FROM sprints');
+      db.exec('DELETE FROM sprints; DELETE FROM week');
+      for (const row of issues) issue.run(JSON.stringify(row));
       for (const row of rows) insert.run(JSON.stringify(row));
       assert.deepEqual(
         db
