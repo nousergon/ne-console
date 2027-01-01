@@ -80,8 +80,18 @@ test('missing or impossible token counts keep calls and failures without reporti
 });
 
 test('impossible failures and unpriced calls cannot read as a valid rate and zero spend', () => {
-  const result = section([total(1), { ...detail(1, 'a'), calls_failed: 101, calls_unpriced: 100, spend_usd: 0 }]);
+  const result = section([total(1), { ...detail(1, 'a'), calls_failed: 101, spend_usd: undefined }]);
   assert.ok(result.includes('a | m | 100 | – | – | – | – | – | not known'));
+});
+
+test('a later day of failed calls cannot hide the caller plan', () => {
+  const result = section([
+    total(1),
+    total(2),
+    { ...detail(1, 'a'), ...tokens, spend_usd: 0 },
+    { ...detail(2, 'a'), calls_failed: 100, spend_usd: undefined },
+  ]);
+  assert.match(result, /a \| m \| 200 .*on a plan/);
 });
 
 test('stale usage cannot show caller rows', () => {

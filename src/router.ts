@@ -45,7 +45,8 @@ function summary(rows: Json[]) {
   let calls = 0;
   let failed: number | undefined = 0;
   let spend = 0;
-  let unpriced: number | undefined = 0;
+  let unpriced = 0;
+  let hasOutput = false;
   let p95: number | undefined;
   let most = -1;
   for (const row of rows) {
@@ -53,10 +54,9 @@ function summary(rows: Json[]) {
     calls += count;
     const cost = num(row.spend_usd);
     failed = addCount(failed, row.calls_failed, count);
-    const missing = row.calls_unpriced ?? (cost === undefined ? count : 0);
-    unpriced = addCount(unpriced, missing, count);
-    if (cost !== undefined) spend += cost;
-    else if (missing !== count) unpriced = undefined;
+    if (cost !== undefined && cost >= 0) spend += cost;
+    else if (row.calls_failed !== count) unpriced += count;
+    if ((num(row.output_tokens) ?? 0) > 0) hasOutput = true;
     // A p95 can't be added up: the group shows the p95 of its busiest row.
     const latency = num(row.latency_ms_p95);
     if (count > most && latency !== undefined) {
@@ -65,10 +65,14 @@ function summary(rows: Json[]) {
     }
   }
   const price =
-    unpriced === undefined || unpriced === calls
+    unpriced === calls
       ? 'not known'
-      : dollars(spend) + (unpriced ? ` + ${unpriced} unpriced` : '');
-  return { calls, failed, spend, unpriced, p95, price };
+      : unpriced
+        ? `${dollars(spend)} + ${unpriced} unpriced`
+        : spend === 0 && hasOutput
+          ? 'on a plan'
+          : dollars(spend);
+  return { calls, failed, unpriced, p95, price };
 }
 
 function sum(rows: Json[], by: string) {
@@ -179,7 +183,7 @@ export function page(found: Read, components: string, now: Date): string {
   const byKind = table(
     ['Kind of work', 'Calls', 'Spend', 'Unpriced calls', 'Slowest 5%'],
     programs.map((row) => ({
-      cells: [row.key, String(row.calls), dollars(row.spend), String(row.unpriced ?? 'not known'), seconds(row.p95)],
+      cells: [row.key, String(row.calls), row.price, String(row.unpriced), seconds(row.p95)],
       ...(row.key === 'unattributed' && over ? { tone: 'bad' as const } : {}),
     })),
     'No calls on that day.',
