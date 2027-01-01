@@ -496,6 +496,8 @@ test('missing counts look like a quiet day', async () => {
     { generated_utc: '2026-12-28T09:29:59Z', rows: [messages] },
     { generated_utc: snapshot, rows: [{ ...messages, day: '2026-12-26' }] },
     { generated_utc: snapshot, rows: [messages, messages] },
+    { generated_utc: snapshot, rows: [{ ...messages, asked_nothing: 11 }] },
+    { generated_utc: snapshot, rows: [{ ...messages, not_known: null }] },
     ...[undefined, -1, 1.5, '2', 11].map((asked_action) => ({
       generated_utc: snapshot,
       rows: [messages, { ...messages, day: '2026-12-26', asked_action }],
@@ -507,12 +509,13 @@ test('missing counts look like a quiet day', async () => {
   }
 });
 
-test('messages without evidence vanish from the count', async () => {
+test('a day with unknown delivery disappears from Platform', async () => {
   const rows = Array.from({ length: 7 }, (_, i) => ({
     ...messages,
     day: `2026-12-${21 + i}`,
-    telegram_delivered: 16 - i,
-    asked_action: 9 - i,
+    ...(i === 0
+      ? { telegram_delivered: 0, asked_nothing: 0, asked_action: 0 }
+      : { telegram_delivered: 16 - i, asked_action: 9 - i }),
   }));
   const page = await repairs([], [], { [MESSAGES]: { generated_utc: snapshot, rows } });
   assert.match(
@@ -524,10 +527,33 @@ test('messages without evidence vanish from the count', async () => {
     rows
       .reverse()
       .map(
-        ({ day, telegram_delivered, asked_action }) =>
-          `<tr><td>${day}</td><td>${telegram_delivered}</td><td>5</td><td>${asked_action}</td><td>2</td></tr>`,
+        ({ day, telegram_delivered, asked_nothing, asked_action }) =>
+          `<tr><td>${day}</td><td>${telegram_delivered}</td><td>${asked_nothing}</td><td>${asked_action}</td><td>2</td></tr>`,
       ),
   );
+});
+
+function messagePage(at: string, rows: (typeof messages)[]) {
+  const faults = { rows: {}, check: {}, messages: { generated_utc: at, rows } };
+  return platform({ units: [], checks: [], faults }, '', new Date(at));
+}
+
+test('UTC midnight selects the wrong Pacific yesterday', () => {
+  const page = messagePage('2026-12-28T06:30:00Z', [messages, { ...messages, day: '2026-12-26', asked_nothing: 7 }]);
+  assert.match(page, /asked nothing of you: 7 of 10/);
+  assert.equal(
+    page.match(/<tr><td>2026-12-.*?<\/tr>/)?.[0],
+    '<tr><td>2026-12-26</td><td>10</td><td>7</td><td>3</td><td>2</td></tr>',
+  );
+});
+
+test('a short Pacific day skips a date in the completed week', () => {
+  const page = messagePage('2026-03-09T07:30:00Z', [{ ...messages, day: '2026-03-08' }]);
+  assert.deepEqual(
+    [...page.matchAll(/<tr><td>2026-03-(\d\d)<\/td>/g)].map((match) => match[1]),
+    ['08', '07', '06', '05', '04', '03', '02'],
+  );
+  assert.ok(page.includes('<td>2026-03-07</td><td>–</td><td>–</td><td>–</td><td>–</td>'));
 });
 
 test('a second Platform request does not reuse message counts after a failed read', async () => {

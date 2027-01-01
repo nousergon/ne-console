@@ -53,13 +53,16 @@ function messages(found: Json | undefined, now: Date): string {
     if (instant(`${day}T00:00:00Z`) === undefined || byDay.has(day)) return unknown;
     const counts = [row.telegram_delivered, row.asked_nothing, row.asked_action, row.not_known];
     if (!counts.every((n): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0)) return unknown;
-    const [sent, ...categories] = counts;
-    if (sent === undefined || categories.some((n) => n > sent)) return unknown;
+    const [sent] = counts;
+    if (sent === undefined || counts.slice(1, 3).some((n) => n > sent)) return unknown;
     byDay.set(day, counts);
   }
   if (!byDay.size) return unknown;
-  const week = Array.from({ length: 7 }, (_, i) => {
-    const day = new Date(now.getTime() - (i + 1) * 86_400_000).toISOString().slice(0, 10);
+  // Step through Pacific date labels in UTC so a 23- or 25-hour day still counts once.
+  const date = new Date(now.toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' }));
+  const week = Array.from({ length: 7 }, () => {
+    date.setUTCDate(date.getUTCDate() - 1);
+    const day = date.toISOString().slice(0, 10);
     return { day, counts: byDay.get(day) };
   });
   const [sent, nothing, , unclassified] = week[0]?.counts ?? [];
