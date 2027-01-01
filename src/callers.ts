@@ -4,6 +4,11 @@ import { type Json, text } from './record.ts';
 
 const count = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) >= 0;
 
+function modelKey(row: Json) {
+  const name = text(row.model);
+  return name.replace(/^(?:openai\/(?:responses\/)?|anthropic\/)/, '') || name;
+}
+
 function usage(rows: Json[]) {
   let input = 0;
   let cached = 0;
@@ -35,39 +40,49 @@ export function callers(
 ): string {
   const days = new Set(completeDays.slice(-7));
   const recent = details.filter((row) => days.has(text(row.day)));
-  const models = [...Map.groupBy(recent, (row) => text(row.model))].map(([model, rows]) => {
-    const apps = Map.groupBy(rows, (row) => text(row.app).trim() || 'unknown');
-    const groups = [...apps]
-      .map(([app, rows]) => ({
-        app,
-        ...usage(rows),
-        counts: rows.every((row) => count(row.calls)) ? summary(rows) : undefined,
-      }))
-      .sort((a, b) => b.tokens - a.tokens);
-    return { model, groups, total: groups.reduce((sum, group) => sum + group.tokens, 0) };
-  });
+  const caller = (row: Json) => text(row.app).trim() || 'unknown';
+  const countsFor = (rows: Json[]) => (rows.every((row) => count(row.calls)) ? summary(rows) : undefined);
+  const split = Map.groupBy(recent, (row) => caller(row) === 'probe');
+  const probes = split.get(true) ?? [];
+  const tests = countsFor(probes);
+  const tested = new Set(probes.map(modelKey)).size;
   let missing = false;
+  const hidden: Json[][] = [];
+  const models = [...Map.groupBy(split.get(false) ?? [], modelKey)].map(([model, rows]) => {
+    let total = 0;
+    const groups = [...Map.groupBy(rows, caller)].flatMap(([app, rows]) => {
+      const used = usage(rows);
+      total += used.tokens;
+      missing ||= used.missing;
+      const counts = countsFor(rows);
+      if (!counts || counts.calls < 10) {
+        hidden.push(rows);
+        return [];
+      }
+      return [{ app, ...used, counts }];
+    });
+    return { model, groups: groups.sort((a, b) => b.tokens - a.tokens), total };
+  });
+  const omitted = countsFor(hidden.flat());
   const rows = models
     .sort((a, b) => b.total - a.total)
     .flatMap(({ model, groups, total }) =>
       groups.map((group) => {
         const { app, counts, measured, tokens } = group;
-        const calls = counts?.calls;
-        const failed = counts?.failed;
-        missing ||= group.missing;
+        const { calls, failed, price } = counts;
         const millions = (value: number) =>
           measured ? `${(value / 1_000_000).toFixed(1)}M${group.missing ? '+' : ''}` : '–';
         return {
           cells: [
             app === 'unknown' ? 'no caller recorded' : app,
             modelName(model),
-            String(calls ?? '–'),
-            failed === undefined ? '–' : calls ? `${failed} (${Math.round((100 * failed) / calls)}%)` : String(failed),
+            String(calls),
+            failed === undefined ? '–' : `${failed} (${Math.round((100 * failed) / calls)}%)`,
             millions(group.input),
             millions(group.cached),
             millions(group.output),
             measured && total ? `${Math.round((100 * tokens) / total)}%` : '–',
-            counts?.price ?? '–',
+            price,
           ],
         };
       }),
@@ -87,8 +102,14 @@ export function callers(
         'Spend',
       ],
       rows,
-      'No caller usage available.',
+      recent.length ? 'No caller rows to show.' : 'No caller usage available.',
     ),
+    probes.length
+      ? `<p class="note">Test calls: ${tests?.calls ?? '–'} on ${tested} model${tested === 1 ? '' : 's'}, ${tests?.failed === undefined ? 'how many failed is not known' : `${tests.failed} failed`}.</p>`
+      : '',
+    hidden.length
+      ? `<p class="note">${hidden.length} more row${hidden.length === 1 ? '' : 's'} with ${omitted?.calls ?? '–'} call${omitted?.calls === 1 ? '' : 's'} ${hidden.length === 1 ? 'is' : 'are'} not shown, ${omitted?.failed === undefined ? 'how many failed is not known' : `${omitted.failed} of these failed`}.</p>`
+      : '',
     missing ? '<p class="note">+ some calls have no token count</p>' : '',
   ].join('');
 }

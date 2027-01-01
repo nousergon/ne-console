@@ -88,3 +88,67 @@ test('stale usage cannot show caller rows', () => {
   const result = section([total(1), detail(1, 'expired')], '2026-11-01T12:00:00Z');
   assert.doesNotMatch(result, /expired|Caller/);
 });
+
+test('provider prefixes cannot split one model into separate shares', () => {
+  const result = section([
+    total(1),
+    { ...detail(1, 'a'), model: 'openai/m', input_tokens: 30, cached_tokens: 0, output_tokens: 0 },
+    { ...detail(1, 'b'), input_tokens: 10, cached_tokens: 0, output_tokens: 0 },
+  ]);
+  assert.match(result, /a \| m \| .*75%/);
+  assert.match(result, /b \| m \| .*25%/);
+});
+
+test('model names keep other prefixes and prefixes with no name after them', () => {
+  const result = section([
+    total(1),
+    { ...detail(1, 'a'), model: 'deepseek-ai/m' },
+    { ...detail(1, 'a'), model: 'openai/responses/' },
+  ]);
+  assert.ok(result.includes('a | deepseek-ai/m |'));
+  assert.ok(result.includes('a | openai/responses/ |'));
+});
+
+test('probes count each model once without taking a share', () => {
+  const result = section([
+    total(1),
+    { ...detail(1, 'a'), ...tokens },
+    { ...detail(1, 'probe'), ...tokens, model: 'openai/responses/m' },
+    { ...detail(1, 'probe'), ...tokens },
+    { ...detail(1, 'probe'), model: 'other' },
+  ]);
+  assert.doesNotMatch(result, /probe/);
+  assert.match(result, /a \| m \| .*100%/);
+  assert.ok(result.includes('Test calls: 300 on 2 models, 3 failed.'));
+});
+
+test('nine calls still count in shares and ten calls across names and days stay visible', () => {
+  const result = section([
+    total(1),
+    total(2),
+    { ...detail(1, 'a'), ...tokens, calls: 5 },
+    { ...detail(2, 'a'), model: 'anthropic/m', calls: 5 },
+    { ...detail(1, 'small'), ...tokens, calls: 9 },
+  ]);
+  assert.ok(result.includes('a | m | 10 | 2 (20%) | 8.0M+ | 4.0M+ | 2.0M+ | 50%'));
+  assert.doesNotMatch(result, /small/);
+  assert.ok(result.includes('1 more row with 9 calls is not shown, 1 of these failed.'));
+});
+
+test('missing counts in test calls and hidden rows cannot read as zero', () => {
+  const result = section([
+    total(1),
+    { ...detail(1, 'probe'), calls: undefined },
+    { ...detail(1, 'small'), calls: 2, calls_failed: undefined },
+    { ...detail(1, 'small'), calls: 3 },
+    { ...detail(1, 'other'), calls: 1 },
+  ]);
+  assert.ok(result.includes('No caller rows to show.'));
+  assert.ok(result.includes('Test calls: – on 1 model, how many failed is not known.'));
+  assert.ok(result.includes('2 more rows with 6 calls are not shown, how many failed is not known.'));
+});
+
+test('hiding a caller cannot hide missing token counts from the share calculation', () => {
+  const result = section([total(1), { ...detail(1, 'a'), ...tokens }, { ...detail(1, 'small'), calls: 9 }]);
+  assert.ok(result.includes('+ some calls have no token count'));
+});
