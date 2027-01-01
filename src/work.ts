@@ -15,6 +15,7 @@ import {
   NO_PULL,
   num,
   pullRequest,
+  span,
   standing,
   text,
   waitsForProof,
@@ -362,15 +363,6 @@ export function gather(found: Read, now: Date) {
     samples: runner.samples ?? { working: [], review: [] },
   };
 }
-
-const span = (ms: number): string => {
-  const minutes = ms / 60_000;
-  return minutes < 60
-    ? `${Math.max(0, Math.round(minutes))} min`
-    : minutes < 48 * 60
-      ? `${Math.round(minutes / 60)} h`
-      : `${Math.round(minutes / 1440)} days`;
-};
 
 export const GEN_ISSUE = /^[\w.-]+\/[\w.-]+#\d+$/;
 /** A lead's state in plain words; undefined when its step is unknown, and `ended` when it has no run left. */

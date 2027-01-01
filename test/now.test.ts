@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 import { serve } from '../src/main.ts';
-import { judge, lines, shipru } from '../src/now.ts';
+import { judge, lines, shipru, table } from '../src/now.ts';
 import type { S3 } from '../src/s3.ts';
 
 const now = new Date('2026-12-24T18:00:00Z');
@@ -75,6 +75,25 @@ test('a Shipru issue whose tries keep failing, or that has not left its step wit
   assert.equal(shipru(report({ trouble: null, tries: 0, stage_minutes: 267 }), now)[0]?.state, 'Stuck');
 });
 
+test('a Shipru issue still in its queue reads as waiting to start, and a long step reads in hours', () => {
+  const report = (row: Record<string, unknown>) => ({
+    report: {
+      ran_at: ago(60_000),
+      rows: [
+        { table: 'feed', worker: 'ok' },
+        { table: 'issue', item: 'o/r#1', taken: ago(55 * 60_000), ended: null, tries: 0, ...row },
+      ],
+    },
+  });
+  const queued = shipru(report({ stage: 'ready', stage_minutes: 55 }), now);
+  assert.equal(queued[0]?.state, 'Waiting to start');
+  assert.match(table(queued, now), /<td>55 min<\/td>/);
+  const stuck = shipru(report({ stage: 'landing', stage_minutes: 1365, taken: ago(1365 * 60_000) }), now);
+  assert.equal(stuck[0]?.state, 'Stuck');
+  assert.match(stuck[0]?.note ?? '', /in landing for 23 h/);
+  assert.match(table(stuck, now), /<td>23 h<\/td>/);
+});
+
 test('a listed landing waits for the operator behind a stuck review and working issues', () => {
   const pull = 'https://github.com/o/r/pull/1';
   const issue = { table: 'issue', ended: null, stage_minutes: 300, pull };
@@ -117,7 +136,7 @@ test('a model failure does not hide a working issue', () => {
 test('a worker warning follows the stuck reason only on the first issue', () => {
   const [first, second] = reported([{ stage: 'reviewing', stage_minutes: 267 }, { ended: null }]);
   assert.equal(first?.state, 'Stuck');
-  assert.equal(first?.note, `in reviewing for 267 min; ${warning}`);
+  assert.equal(first?.note, `in reviewing for 4 h; ${warning}`);
   assert.equal(second?.state, 'Working');
   assert.equal(second?.note, undefined);
 });

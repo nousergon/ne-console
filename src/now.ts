@@ -4,10 +4,10 @@
  * missing, unreadable or late reads Unknown or Not responding, never Idle. Nothing here touches the database.
  */
 import { html } from './page.ts';
-import { clock, instant, time } from './record.ts';
+import { clock, instant, span, time } from './record.ts';
 import type { S3 } from './s3.ts';
 
-export type State = 'Working' | 'Stuck' | 'Waits for you' | 'Idle' | 'Not responding' | 'Unknown';
+export type State = 'Working' | 'Waiting to start' | 'Stuck' | 'Waits for you' | 'Idle' | 'Not responding' | 'Unknown';
 export type Line = {
   runner: string;
   state: State;
@@ -92,19 +92,21 @@ export function shipru(found: NonNullable<Read['shipru']>, now: Date, merges?: R
       // Stuck, not working: its tries keep ending on the same trouble, or it has not left its step within the lease.
       const tries = typeof row.tries === 'number' ? row.tries : 0;
       const stepMinutes = typeof row.stage_minutes === 'number' ? row.stage_minutes : undefined;
+      // Taken but not started: Shipru lists the item before a writer picks it up.
+      const queued = row.stage === 'ready';
       const failing = !waits && text(row.trouble) !== undefined && tries >= SHIPRU_FAILED_TRIES;
       const still = !waits && stepMinutes !== undefined && stepMinutes * 60_000 > SHIPRU_STEP_MS;
       const note = [
         waits ? 'its change waits for your merge' : '',
         failing ? `${tries} tries in a row ended by ${text(row.trouble)}` : '',
-        still ? `in ${text(row.stage) ?? 'its step'} for ${stepMinutes} min` : '',
+        still ? `in ${text(row.stage) ?? 'its step'} for ${span(stepMinutes * 60_000)}` : '',
         index === 0 ? warning : undefined,
       ]
         .filter(Boolean)
         .join('; ');
       return {
         runner: 'Shipru',
-        state: waits ? 'Waits for you' : failing || still ? 'Stuck' : 'Working',
+        state: waits ? 'Waits for you' : failing || still ? 'Stuck' : queued ? 'Waiting to start' : 'Working',
         item: text(row.item),
         model: text(row.writer),
         step: text(row.stage),
@@ -145,6 +147,7 @@ export async function lines(s3: S3 | undefined, sources: Sources, now: Date): Pr
 const CALM = '#e3ebff';
 const COLOR: Record<State, string> = {
   Working: '#d7f5dd',
+  'Waiting to start': '#eeeeee',
   Stuck: '#fdd8d8',
   'Waits for you': CALM,
   Idle: CALM,
@@ -154,8 +157,7 @@ const COLOR: Record<State, string> = {
 
 /** The table the page shows and replaces once a minute. Every value is escaped: records come from other programs. */
 export function table(found: Line[], now: Date): string {
-  const minutes = (since?: Date): string =>
-    since ? `${Math.max(0, Math.round((now.getTime() - since.getTime()) / 60_000))} min` : '';
+  const minutes = (since?: Date): string => (since ? span(now.getTime() - since.getTime()) : '');
   const rows = found
     .map(
       (line) =>

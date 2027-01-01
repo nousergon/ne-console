@@ -168,6 +168,16 @@ const PACIFIC = new Intl.DateTimeFormat('en-US', {
   hour: 'numeric',
   minute: '2-digit',
 });
+/** A length of time as people say it: minutes under an hour, hours under two days, then days. */
+export const span = (ms: number): string => {
+  const minutes = ms / 60_000;
+  return minutes < 60
+    ? `${Math.max(0, Math.round(minutes))} min`
+    : minutes < 48 * 60
+      ? `${Math.round(minutes / 60)} h`
+      : `${Math.round(minutes / 1440)} days`;
+};
+
 export const clock = (at: Date | undefined): string =>
   at === undefined || Number.isNaN(at.getTime()) ? 'an unknown time' : `${PACIFIC.format(at)} PT`;
 
