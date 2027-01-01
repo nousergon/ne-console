@@ -91,3 +91,41 @@ test('an empty or failed listing leaves closed months unknown without hiding cur
     assert.doesNotMatch(out, /403/);
   }
 });
+
+function january(day: string, lines: object[] = []) {
+  const at = new Date(`2027-01-${day}T12:00:00Z`);
+  const rows = [{ line_id: 'total', billing_period: '2027-01', mtd_usd: null }, ...lines];
+  return text(page({ ledger: { generated_utc: at.toISOString(), rows }, minutes: {} }, at)).split('\n')[0] ?? '';
+}
+
+const unavailable = { line_id: 'aws-subtotal', service: 'AWS (subtotal)', verdict: 'Spend unavailable' };
+const subscription = { line_id: 'plan', verdict: 'Too early to tell' };
+
+test('the first two days explain missing AWS figures without listing individual lines', () => {
+  const headline =
+    "[AMBER, not known] January's first AWS figures arrive on the 2nd or 3rd; until then this month's spend is not known.";
+  assert.equal(january('01', [subscription]), headline);
+  assert.equal(
+    january('02', [unavailable, subscription, { provider: 'aws', billing_period: '2026-12', mtd_usd: 7 }]),
+    headline,
+  );
+});
+
+test('late AWS figures give a reason and line states in words after day two', () => {
+  for (const headline of [january('03', [unavailable, subscription]), january('10', [subscription])]) {
+    assert.match(headline, /spend is not known because the AWS export has no figures for January/);
+    assert.match(headline, /plan \(too early to tell\)/);
+    assert.doesNotMatch(headline, /verdict|first AWS figures|"/);
+  }
+  assert.match(january('10', [unavailable]), /aws \(subtotal\) \(spend unavailable\)/);
+});
+
+test('a reported zero or a broken AWS row cannot be explained away as a late export', () => {
+  for (const row of [
+    { ...unavailable, mtd_usd: 0 },
+    { ...unavailable, billing_period: 'broken' },
+    { ...unavailable, verdict: undefined },
+    { ...unavailable, verdict: 'Stale data' },
+  ])
+    assert.doesNotMatch(january('01', [unavailable, row]), /first AWS figures/);
+});
