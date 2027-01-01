@@ -85,6 +85,11 @@ test('a reference to Sprint 10 cannot hide the Sprint 1 label', () => {
   assert.match(body, /<h2>Sprint 1 — .*Planning for Sprint 10/);
 });
 
+test('a partial match before the sprint name does not duplicate the label', () => {
+  const body = show({ ...closed, title: 'Sprint 10 follows Sprint 1' });
+  assert.match(body, /<h2><a [^>]*>Sprint 10 follows Sprint 1<\/a>: 2026-12-23 to 2026-12-29<\/h2>/);
+});
+
 test('the running sprint comes first but never supplies the last closed score', () => {
   const body = show({ ...closed, counts: { ...counts, planned: 9, finished: 10, moved: 0, open: 0 } }, running);
   assert.match(body, /<b>2<\/b><span>Sprints recorded/);

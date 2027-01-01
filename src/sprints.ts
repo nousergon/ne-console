@@ -158,18 +158,24 @@ function beside(row: Sprint, now: Date): string {
   ].join('');
 }
 
+function namesWeek(title: string, week: string): boolean {
+  for (let i = title.indexOf(week); i !== -1; i = title.indexOf(week, i + 1)) {
+    if (!/\w/.test(title[i - 1] ?? '') && !/\w/.test(title[i + week.length] ?? '')) return true;
+  }
+  return false;
+}
+
 function sprint(row: Sprint, now: Date): string {
   const c = row.counts;
   const total = size(c);
   const title = text(row.title);
   const week = text(row.week);
-  const hasWeek = new RegExp(String.raw`(?<!\w)${RegExp.escape(week)}(?!\w)`).test(title);
   const start = pacific(Date.parse(text(row.starts)));
   const due = text(row.due);
   const dates = title.includes(start) && title.includes(due) ? '' : `: ${start} to ${due}`;
   const balanced = total === c.finished + c.not_planned + c.moved + c.left + c.open;
   return [
-    `<h2>${hasWeek ? '' : `${html(week)} — `}${link(row)}${html(dates)}</h2>`,
+    `<h2>${namesWeek(title, week) ? '' : `${html(week)} — `}${link(row)}${html(dates)}</h2>`,
     row.closed_at === null ? '<p>(still running)</p>' : '',
     `<p>${html(`${c.planned} planned, ${c.added} added: ${c.finished} finished, ${c.not_planned} dropped, ${c.moved} moved, ${c.left} left, ${c.open} open`)}</p>`,
     balanced ? '' : '<p class="problem">The counts disagree.</p>',
