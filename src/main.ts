@@ -30,11 +30,12 @@ import { page as plan, read as tracks } from './plan.ts';
 import { read as box, page as platform, readShared } from './platform.ts';
 import { read as goals, page as priorities } from './priorities.ts';
 import { components } from './products.ts';
-import { json, record } from './record.ts';
+import { fresh, json, list, record } from './record.ts';
 import { page as router, read as routes } from './router.ts';
 import { bucket, type S3 } from './s3.ts';
-import { SHARE, shareDays, page as shipru } from './shipru.ts';
+import { SHARE, SHIPRU_MAX_MS, shareDays, page as shipru } from './shipru.ts';
 import { SPRINTS, page as sprints } from './sprints.ts';
+import { choose, SWITCHES_PATH, save } from './switches.ts';
 import { text, tiles } from './text.ts';
 import { meters } from './usage.ts';
 import { read as snapshot, page as wiki } from './wiki.ts';
@@ -48,6 +49,8 @@ export type Records = {
   s3?: S3;
   trading?: S3;
   podcast?: Podcast;
+  /** The folder Shipru reads its chosen settings from. */
+  switches?: string;
   sources: Sources;
   asks?: string;
   components?: string;
@@ -178,7 +181,7 @@ export const OWN: Record<
     log('media', { read: found.index !== undefined });
     return media(found, at);
   },
-  shipru: async (records, at, log) => {
+  shipru: async (records, at, log, _query, base) => {
     const [found, parts, flight, ledgerShare] = await Promise.all([
       recent(records, 'shipru', at, () => json(records.s3, records.sources.shipru)),
       recent(records, 'components', at, () => record(records.s3, records.components, 'table of components')),
@@ -187,7 +190,8 @@ export const OWN: Record<
     ]);
     const share = shareDays(ledgerShare, at);
     log('shipru', { read: Object.keys(found).length > 0, share: !share.problem });
-    return shipru(found, slice(flight, 'Shipru', at), components(parts, ['Shipru'], at), at, share);
+    const action = base !== undefined && switcher(records) ? base + SWITCHES_PATH : undefined;
+    return shipru(found, slice(flight, 'Shipru', at), components(parts, ['Shipru'], at), at, share, action);
   },
   platform: async (records, at, log) => {
     const [found, parts] = await Promise.all([
@@ -288,20 +292,30 @@ function writer(records: Records) {
     return { authorize: source.authorize, models: source.models, put: source.store.put.bind(source.store) };
 }
 
-async function submitted(request: IncomingMessage) {
+/** The sign-in check is the one Morning Signal's form uses, so the Access keys are held once. */
+function switcher({ switches: folder, podcast, s3, sources }: Records) {
+  if (folder && podcast?.authorize && s3 && sources.shipru)
+    return { folder, authorize: podcast.authorize, s3, record: sources.shipru };
+}
+
+async function formBody(request: IncomingMessage, limit: number) {
   const type = request.headers['content-type']?.split(';')[0]?.trim().toLowerCase();
   if (type !== 'application/x-www-form-urlencoded') return;
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     size += chunk.length;
-    if (size > 1024) return;
+    if (size > limit) return;
     chunks.push(chunk);
   }
   const body = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
-  if (body.startsWith('?') || body.includes('&')) return;
-  const fields = new URLSearchParams(body);
-  return fields.get('model');
+  return body.startsWith('?') ? undefined : body;
+}
+
+async function submitted(request: IncomingMessage) {
+  const body = await formBody(request, 1024);
+  if (body === undefined || body.includes('&')) return;
+  return new URLSearchParams(body).get('model');
 }
 
 async function pickModel(request: IncomingMessage, response: ServerResponse, log: Log, base: string, records: Records) {
@@ -333,6 +347,39 @@ async function pickModel(request: IncomingMessage, response: ServerResponse, log
   response.writeHead(303, { location: `${base}/p/morning-signal` }).end();
 }
 
+async function pickSwitches(
+  request: IncomingMessage,
+  response: ServerResponse,
+  log: Log,
+  base: string,
+  records: Records,
+) {
+  function refuse(reason: string, status = 403) {
+    log('shipru-switches', { outcome: status === 502 ? 'failed' : 'refused', reason });
+    response.writeHead(status).end(reason);
+  }
+  const source = switcher(records);
+  if (!source) return refuse('config');
+  // Room for a name in every place.
+  const body = await formBody(request, 16_384).catch(() => undefined);
+  const token = request.headers['cf-access-jwt-assertion'];
+  const result = await source.authorize(request.headers.origin, typeof token === 'string' ? token : undefined);
+  if ('reason' in result) return refuse(result.reason);
+  if (!body) return refuse('bad_form', 400);
+  const found = await json(source.s3, source.record);
+  const now = new Date();
+  const { value } = fresh(found, now, SHIPRU_MAX_MS, 'Shipru record', { rows: 'list' });
+  const chosen = choose(list(value.rows), new URLSearchParams(body), now);
+  if ('reason' in chosen) return refuse(chosen.reason, chosen.reason === 'settings_row' ? 403 : 400);
+  try {
+    await save(source.folder, { ...chosen.choice, by: result.email, at: now.toISOString() });
+  } catch {
+    return refuse('write', 502);
+  }
+  log('shipru-switches', { outcome: 'saved', reason: 'parallel' in chosen.choice ? 'chosen' : 'defaults' });
+  response.writeHead(303, { location: `${base}/p/shipru` }).end();
+}
+
 async function answer(
   request: IncomingMessage,
   response: ServerResponse,
@@ -347,6 +394,7 @@ async function answer(
   if (url === undefined) return void response.writeHead(404).end('No such page');
   const method = request.method ?? 'GET';
   if (method === 'POST' && url === MODEL_PATH) return pickModel(request, response, log, base, records);
+  if (method === 'POST' && url === SWITCHES_PATH) return pickSwitches(request, response, log, base, records);
   if (method !== 'GET' && method !== 'HEAD') return void response.writeHead(405).end('Method not allowed');
   if (url === '/') return void response.writeHead(302, { location: `${base}/p/home` }).end();
   if (url === '/healthz') return void response.writeHead(200, { 'content-type': 'text/plain' }).end('ok');
@@ -399,7 +447,9 @@ async function answer(
         ? 'Back office could not refresh. Decisions are unavailable.'
         : slug === 'morning-signal'
           ? 'Morning Signal could not refresh. Model selection is unavailable.'
-          : undefined;
+          : slug === 'shipru' && switcher(records)
+            ? 'Shipru could not refresh. Its settings cannot be changed.'
+            : undefined;
     const script = failure
       ? `{const own=document.getElementById('own');${keepForms(failure)}
 setInterval(async()=>{
@@ -449,6 +499,8 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
     if (process.env.CONSOLE_NOW_SHIPRU) sources.shipru = process.env.CONSOLE_NOW_SHIPRU;
     const records: Records = name && region ? { s3: bucket(name, region), sources } : { sources };
     records.podcast = podcast(process.env);
+    const switches = process.env.CONSOLE_SHIPRU_SWITCHES?.trim();
+    if (switches) records.switches = switches;
     const tradingBucket = process.env.CONSOLE_TRADING_BUCKET;
     if (tradingBucket && region) records.trading = bucket(tradingBucket, region);
     if (process.env.CONSOLE_ACTIONS_CHECK) records.asks = process.env.CONSOLE_ACTIONS_CHECK;

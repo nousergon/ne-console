@@ -5,7 +5,7 @@ One row per module. A new module adds its row.
 | Module                    | The one thing it owns                                                                                                                  |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `src/main.ts`             | Route and refresh pages, keep unchanged Back office rows, share reads for 30 s (15 min if slow), log one JSON line per key step        |
-| `src/access.ts`           | Verify the Cloudflare Access assertion, writer allowlist and request origin for the Morning Signal form                                |
+| `src/access.ts`           | Verify the Cloudflare Access assertion, writer allowlist and request origin for the Morning Signal and Shipru forms                    |
 | `src/menu.ts`             | The approved pages, in order                                                                                                           |
 | `src/page.ts`             | Render one page: the menu beside the page's content, and the shared style                                                              |
 | `src/text.ts`             | A page as plain text (colours in words, tables as rows, and literal preformatted text) for readers who cannot open the console         |
@@ -20,7 +20,7 @@ One row per module. A new module adds its row.
 | `src/crucible.ts`         | Crucible: the latest trading day, returns against benchmarks, models in use, holdings, orders, broker checks                           |
 | `src/data.ts`             | Data: feeds that ran when due, a 14-day feed grid and board progress                                                                   |
 | `src/shipru.ts`           | Shipru: landed, held now, stopped with each next step, its work in flight and its models                                               |
-| `src/switches.ts`         | Shipru: current writer and reviewer order, issues at once, changed defaults and warnings                                               |
+| `src/switches.ts`         | Shipru: settings in force and defaults; check its form and write `shipru.json` in the folder `CONSOLE_SHIPRU_SWITCHES` names           |
 | `src/steps.ts`            | Shipru: time per step and share of total time for issues landed in the last 7 days                                                     |
 | `src/writers.ts`          | Shipru: first reviews passed for its own changes over the last 7 days, by writer and complexity                                        |
 | `src/pairs.ts`            | Shipru: which writer and reviewer pairs its reviews refuse most, summed before dividing, own and threads apart                         |

@@ -182,7 +182,14 @@ function modelCost(row: Json): string {
   return unknown > 0 && unknown < sessions ? `${amount}, ${unknown} of ${sessions} sessions not known` : amount;
 }
 
-export function page(record: Json, work: string, components: string, now: Date, share = shareDays({}, now)): string {
+export function page(
+  record: Json,
+  work: string,
+  components: string,
+  now: Date,
+  share = shareDays({}, now),
+  form?: string,
+): string {
   const read = fresh(record, now, SHIPRU_MAX_MS, 'Shipru record', { rows: 'list' });
   const rows = read.problem ? [] : list(read.value.rows);
   const issues = rows.filter((row) => row.table === 'issue');
@@ -291,7 +298,7 @@ export function page(record: Json, work: string, components: string, now: Date, 
   return [
     top(said, 'plain', numbers, { problems: [read.problem] }),
     '<p class="note">Shipru takes issues marked ready, drafts the change, checks it, has it reviewed and merges it. This page shows what it landed, what it holds now and what stopped.</p>',
-    switches(rows),
+    switches(rows, form),
     `<h2>Stopped in the last 24 hours</h2>${stops}`,
     '<h2>Why issues stopped, last 7 days</h2>',
     read.problem ? '<p>Not known: see the reason above.</p>' : weeklyStops(latest, now),
