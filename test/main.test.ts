@@ -90,7 +90,7 @@ test('the Neo menu link opens its agent page under the base path', async () => {
     assert.equal(response.status, 200);
     assert.match(body, /href="\/next\/p\/neo"/);
     assert.match(body, /Neo's checks/);
-    assert.match(body, /neo_deploy<\/td>.*Its record is missing or late/);
+    assert.match(body, /gen_deploy<\/td>.*Its record is missing or late/);
   } finally {
     server.close();
   }

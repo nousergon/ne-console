@@ -7,15 +7,10 @@ import { USAGE } from '../src/router.ts';
 
 const now = new Date('2026-12-24T18:00:00Z');
 const ran_at = '2026-12-24T17:30:00Z';
-const neoChecks = ['neo_health', 'agent-slot-neo', 'agent-swap-neo', 'neo_deploy', 'neo_state_backup'];
-const available = [
-  'gen_health',
-  'agent-slot-gen',
-  'agent-swap-gen',
-  'gen_deploy',
-  'gen_state_backup',
-  ...neoChecks.filter((id) => id !== 'neo_deploy'),
-].map((id) => `ops/checks/${id}/latest.json`);
+const neoChecks = ['neo_health', 'agent-slot-neo', 'agent-swap-neo', 'gen_deploy', 'neo_state_backup'];
+const available = ['gen_health', 'agent-slot-gen', 'agent-swap-gen', 'gen_state_backup', ...neoChecks].map(
+  (id) => `ops/checks/${id}/latest.json`,
+);
 const store = {
   list: async () => [],
   async get(key: string) {
@@ -115,9 +110,17 @@ test('partial usage cannot turn missing counts or spend into zero', async () => 
   assert.match(html, /No points yet/);
 });
 
-test('Neo shows its own calls and tests and names its missing deploy check as not known', async () => {
+test('Neo shows its own calls and tests and reads only the shared deploy check', async () => {
   const neo = AGENTS[1];
-  const found = await read(store, neo);
+  const deploy = 'ops/checks/gen_deploy/latest.json';
+  const requested: string[] = [];
+  const get = async (key: string) => {
+    if (key.endsWith('_deploy/latest.json')) requested.push(key);
+    if (key === deploy) return JSON.stringify({ ran_at, status: 'ok', label: 'Shared deploy' });
+    return store.get(key);
+  };
+  const found = await read({ ...store, get }, neo);
+  assert.deepEqual(requested, [deploy]);
   assert.deepEqual(
     found.checks.map(({ id }) => id),
     neoChecks,
@@ -125,7 +128,6 @@ test('Neo shows its own calls and tests and names its missing deploy check as no
   const html = page(neo, found, '', now);
   assert.match(html, /Neo is answering; its newest build passed 2 of 2/);
   assert.match(html, /<b>23<\/b><span>Calls a day/);
-  assert.match(html, /Not known: neo_deploy/);
-  assert.match(html, /neo_deploy<\/td>.*Its record is missing or late/);
+  assert.match(html, /Shared deploy<\/td><td>ok<\/td>/);
   assert.doesNotMatch(html, /Gen|S3 answered/);
 });

@@ -49,12 +49,15 @@ test('a known failure is never hidden by a signal that cannot be told', () => {
     [unit],
     [
       { id: 'box-units', found: { status: 'unknown', ran_at: recent } },
-      { id: 'box_memory_headroom', found: { status: 'error', ran_at: recent, cadence_minutes: 15, label: 'Memory' } },
+      {
+        id: 'alert-delivery',
+        found: { status: 'error', ran_at: recent, cadence_minutes: 15, label: 'Alert delivery' },
+      },
     ],
     95,
   );
   assert.equal(tone(full), BAD);
-  assert.match(full, /not ok: Memory/);
+  assert.match(full, /alerts may not reach anyone/);
   // Units, disk and alerts are fine, but another box check is not ok: never green.
   const checkDown = box(
     [unit],

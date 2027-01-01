@@ -18,7 +18,7 @@ function ids(agent: string) {
     health: `${agent}_health`,
     slot: `agent-slot-${agent}`,
     swap: `agent-swap-${agent}`,
-    deploy: `${agent}_deploy`,
+    deploy: 'gen_deploy',
     backup: `${agent}_state_backup`,
   };
 }
