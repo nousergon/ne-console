@@ -124,6 +124,8 @@ test('a complete Actions count with no projection to judge has no sign, so it ne
   assert.match(html, /not known: [^<]*GitHub Actions minutes, today/);
 });
 
+const set = { write: ['a'], review: ['b'], parallel: 5 };
+const switchRow = { table: 'switches', now: set, settings: set, allowed: set, chosen: false, wrong: null };
 const total = { app: 'ALL', model: 'ALL', category: 'ALL', source: 'ALL', day: '2027-01-01', state: 'complete' };
 const call = (app: string, model: string, calls: number, spend: number | null, unpriced = 0) => ({
   app,
@@ -151,9 +153,9 @@ test('who uses what: each service counts once for its first owner, with the rout
   const shipru = {
     generated_utc: ago(60_000),
     rows: [
-      { table: 'switches', now: { parallel: 5 } },
-      { table: 'issue', ended: null, stage: 'reviewing' },
-      { table: 'issue', ended: null, stage: 'ready' },
+      switchRow,
+      { table: 'issue', item: 'x#1', ended: null, stage: 'reviewing' },
+      { table: 'issue', item: 'x#2', ended: null, stage: 'ready' },
     ],
   };
   const found = { box: {} as Box, meters: [], minutes: {}, shipru, usage, owners: 'Shipru=shipru;Gen=gen' };
@@ -171,7 +173,7 @@ test('who uses what: each service counts once for its first owner, with the rout
 
 test('who uses what reads not known, never zero or none, when a record is unusable', () => {
   const rows: Json[] = [{ ...total, calls: 48 }, call('shipru', 'a', 48, 2)];
-  const shipru = { generated_utc: ago(60_000), rows: [{ table: 'switches', now: { parallel: 5 } }] };
+  const shipru = { generated_utc: ago(60_000), rows: [switchRow] };
   const found = { box: {} as Box, meters: [], minutes: {}, shipru, owners: 'Shipru=shipru' };
   const held = [{ unit: 'shipru.service', memory: 1_048_576, cpuPct: 1 }];
   const row = (shown: string) => />Shipru<\/td>((<td>[^<]*<\/td>){5})/.exec(shown)?.[1] ?? '';
@@ -195,6 +197,16 @@ test('who uses what reads not known, never zero or none, when a record is unusab
   assert.match(cells({ ...good, written: ago(31 * 3_600_000) }), unknown);
   // An old Shipru report: Places not known.
   assert.match(cells(good, { ...shipru, generated_utc: ago(2 * 3_600_000) }), /<td>not known<\/td>$/);
+  // An issue in hand whose record has no end field counts once however often it was tried, as on the Shipru page.
+  const tried = [
+    { table: 'issue', item: 'x#1', stage: 'reviewing', taken: ago(60_000) },
+    { table: 'issue', item: 'x#1', stage: 'stopped', taken: ago(120_000), ended: ago(100_000) },
+  ];
+  assert.match(cells(good, { ...shipru, rows: [switchRow, ...tried] }), /<td>1 of 5<\/td>$/);
+  // Two settings rows, or a parallel setting that is not a whole number: Places not known, as on the Shipru page.
+  assert.match(cells(good, { ...shipru, rows: [switchRow, switchRow] }), /<td>not known<\/td>$/);
+  const half = { ...switchRow, now: { ...set, parallel: 1.5 } };
+  assert.match(cells(good, { ...shipru, rows: [half] }), /<td>not known<\/td>$/);
   // An unusable units scan: memory and CPU not known, not "no service".
   assert.match(cells(good, shipru, null), /^<td>not known<\/td><td>not known<\/td>/);
 });

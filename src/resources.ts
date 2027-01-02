@@ -10,7 +10,8 @@ import { html } from './page.ts';
 import { type Read as Box, disk, scan } from './platform.ts';
 import { clock, fresh, instant, type Json, list, num, object, text } from './record.ts';
 import type { Read as Usage } from './router.ts';
-import { SHIPRU_MAX_MS } from './shipru.ts';
+import { inHand, latestTries, SHIPRU_MAX_MS } from './shipru.ts';
+import { read as switchesIn } from './switches.ts';
 import { type Meters, weekly } from './usage.ts';
 
 /** From this share used a resource is near its limit; from the second it is at it. */
@@ -159,15 +160,14 @@ export type Held = { unit: string; memory?: number | undefined; cpuPct?: number 
 
 const UNKNOWN = { calls: 'not known', spend: 'not known' };
 
-/** Shipru's places: items it holds that have neither ended nor only been listed, of its parallel setting in force. */
+/** Shipru's places: the issues it has in hand, of its parallel setting in force, both read as the Shipru page reads them. */
 function places(report: Json, now: Date): string {
   const read = fresh(report, now, SHIPRU_MAX_MS, 'Shipru record', { rows: 'list' });
   if (read.problem) return 'not known';
   const rows = list(read.value.rows);
-  const parallel = num(object(object(rows.find((row) => row.table === 'switches')).now).parallel);
-  if (parallel === undefined) return 'not known';
-  const busy = rows.filter((row) => row.table === 'issue' && row.ended === null && row.stage !== 'ready').length;
-  return `${busy} of ${parallel}`;
+  const setting = switchesIn(rows);
+  if (!setting) return 'not known';
+  return `${inHand(latestTries(rows.filter((row) => row.table === 'issue'))).length} of ${setting.now.parallel}`;
 }
 
 /**

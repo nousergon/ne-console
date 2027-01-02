@@ -27,7 +27,7 @@ function settings(value: unknown): Settings | undefined {
 }
 
 /** The one row that says what is in force and what is allowed, or undefined when any of it cannot be trusted. */
-function read(rows: Json[]) {
+export function read(rows: Json[]) {
   const found = rows.filter((row) => row.table === 'switches');
   if (found.length !== 1 || !found[0]) return undefined;
   const row = found[0];
