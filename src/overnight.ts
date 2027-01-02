@@ -6,7 +6,7 @@
 import { type Cell, table } from './blocks.ts';
 import { nextStep } from './faults.ts';
 import { html } from './page.ts';
-import { clock, instant, type Json, json, list, num, object, text } from './record.ts';
+import { calendarDay, clock, instant, type Json, json, list, num, object, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 export const MERGED = 'ops/checks/issue-ledger/merged.json';
@@ -28,10 +28,8 @@ export async function read(s3: S3 | undefined): Promise<Omit<Read, 'actions'>> {
  * next, so it is labelled by the evening it starts. NaN for a value that is not a date.
  */
 export function closes(day: string): number {
+  if (calendarDay(day) === undefined) return Number.NaN;
   const start = Date.parse(`${day}T00:00:00Z`);
-  // Date.parse rolls an impossible date over (02-30 is 03-02): only a date that reads back the same is a date.
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || Number.isNaN(start) || new Date(start).toISOString().slice(0, 10) !== day)
-    return Number.NaN;
   // 7 PM Pacific the next day is 02:00 or 03:00 UTC the day after, by daylight time; take the one Pacific calls 19:00.
   const hour = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', hourCycle: 'h23' });
   const at = [2, 3].map((h) => start + (2 * 24 + h) * 3_600_000).find((t) => hour.format(new Date(t)) === '19');

@@ -6,7 +6,7 @@
 import { heading, pct, plain, type Tile, type Tone, table, top, usd, worst } from './blocks.ts';
 import { line } from './chart.ts';
 import { html } from './page.ts';
-import { instant, type Json, list, num, object, stale, text } from './record.ts';
+import { calendarDay, instant, type Json, list, num, object, stale, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 /** Where the records are, relative to their buckets. Layouts, not deployment facts. */
@@ -57,12 +57,6 @@ export type Read = {
 function datedDay(key: string, prefix: string, suffix = '.json'): string | undefined {
   if (!key.startsWith(prefix) || !key.endsWith(suffix)) return undefined;
   return calendarDay(key.slice(prefix.length, -suffix.length));
-}
-
-function calendarDay(day: string): string | undefined {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return undefined;
-  const at = new Date(`${day}T00:00:00Z`);
-  return Number.isFinite(at.getTime()) && at.toISOString().slice(0, 10) === day ? day : undefined;
 }
 
 /**
@@ -609,8 +603,8 @@ export function page(found: Read, components: string, now: Date, nameLimitPct?: 
     keyDay !== undefined && calendarDaysBehind(keyDay, now) > LATEST_DAY_MAX_DAYS
       ? `The latest trading day table is out of date: its newest record is for ${keyDay}, more than ${LATEST_DAY_MAX_DAYS} calendar days ago.`
       : undefined;
-  const recordDay = calendarDay(text(found.orders?.trading_day)) ?? keyDay;
-  const orderRows = (orderList ?? []).map((order) => ({ order, orderDay: calendarDay(text(order.trading_day)) }));
+  const recordDay = calendarDay(found.orders?.trading_day) ?? keyDay;
+  const orderRows = (orderList ?? []).map((order) => ({ order, orderDay: calendarDay(order.trading_day) }));
   const byDay = Map.groupBy(orderRows, (row) => row.orderDay ?? recordDay);
   if (!byDay.size) byDay.set(recordDay, []);
   const sessionDay = calendarDay(day);

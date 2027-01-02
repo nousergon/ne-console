@@ -4,7 +4,7 @@
  * valid plan is lives in one place. Anything the ledger's contract does not allow makes the whole record not known,
  * with the reason: a page never scores a partial or ambiguous plan.
  */
-import { fresh, instant, type Json, text } from './record.ts';
+import { calendarDay, fresh, instant, type Json, text } from './record.ts';
 
 export const WEEK = 'ops/checks/issue-ledger/cycle.json';
 const STATES = ['open', 'finished', 'not planned'] as const;
@@ -22,13 +22,6 @@ export type Entry = {
 export type Plan = { name: string; starts: number; due: string; entries: Entry[] };
 export type Plans = { plans: Plan[]; problem?: string };
 
-const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
-const calendar = (value: unknown): string | undefined => {
-  const found = typeof value === 'string' ? DATE.exec(value) : null;
-  if (!found) return undefined;
-  const at = new Date(Date.UTC(Number(found[1]), Number(found[2]) - 1, Number(found[3])));
-  return at.toISOString().slice(0, 10) === value ? value : undefined;
-};
 const PACIFIC = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' });
 /** The Pacific calendar date of an instant. */
 export const pacific = (at: number | Date): string => PACIFIC.format(at).padStart(10, '0');
@@ -78,7 +71,7 @@ export function plans(found: Json | undefined, now: Date, maxMs: number): Plans 
     const item = typeof row.item === 'string' ? row.item.trim() : '';
     if (!name || !item) return fail('has a row with no milestone or no item');
     const starts = instant(row.starts);
-    const due = calendar(row.due);
+    const due = calendarDay(row.due);
     const closed = optional(row.closed_at);
     const milestoned = optional(row.milestoned_at);
     const state = STATES.find((one) => one === row.state);

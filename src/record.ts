@@ -31,6 +31,13 @@ export const time = (value: unknown): Date | undefined => {
   const parsed = typeof value === 'string' ? new Date(value) : undefined;
   return parsed && !Number.isNaN(parsed.getTime()) ? parsed : undefined;
 };
+const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+export const calendarDay = (value: unknown): string | undefined => {
+  const found = typeof value === 'string' ? DATE.exec(value) : null;
+  if (!found) return undefined;
+  const at = new Date(Date.UTC(Number(found[1]), Number(found[2]) - 1, Number(found[3])));
+  return at.toISOString().slice(0, 10) === value ? value : undefined;
+};
 /** A full RFC 3339 instant as written by record producers: no bare dates or normalized invalid days. */
 const CLOCK = '(?:[01]\\d|2[0-3]):[0-5]\\d';
 const INSTANT = new RegExp(`^(\\d{4})-(\\d{2})-(\\d{2})T${CLOCK}:[0-5]\\d(?:\\.\\d+)?(?:Z|[+-]${CLOCK})$`);

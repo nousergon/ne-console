@@ -5,7 +5,7 @@
 import { heading, type Tile, table, top, usageDay, usageEnd, verdict } from './blocks.ts';
 import { line } from './chart.ts';
 import { dollars, summary } from './price.ts';
-import { DAILY_MAX_MS, type Json, json, list, num, stale, text, verdictOf } from './record.ts';
+import { calendarDay, DAILY_MAX_MS, type Json, json, list, num, stale, text, verdictOf } from './record.ts';
 import type { S3 } from './s3.ts';
 
 export const USAGE = 'ops/checks/llm_usage/table.json';
@@ -23,7 +23,7 @@ export const isDetail = (row: Json) => row.model !== 'ALL' && row.category !== '
 export function usageDays(rows: Json[]) {
   // Only rows whose day is a real date are used: the day is shown and does date arithmetic.
   const totals = rows
-    .filter((row) => isTotal(row) && DAY.test(text(row.day)) && !Number.isNaN(Date.parse(text(row.day))))
+    .filter((row) => isTotal(row) && calendarDay(row.day) !== undefined)
     .sort((a, b) => text(a.day).localeCompare(text(b.day)));
   const complete = totals.filter((row) => row.state === 'complete');
   return { totals, complete, days: [...new Set(complete.map((row) => text(row.day)))] };

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { Json } from '../src/record.ts';
-import { page } from '../src/router.ts';
+import { calendarDay, type Json } from '../src/record.ts';
+import { page, usageDays } from '../src/router.ts';
 
 const now = new Date('2026-12-31T12:00:00Z');
 const check = { ran_at: now.toISOString(), cadence_minutes: 60 };
@@ -14,6 +14,19 @@ function render(detail: Json[], models: Json = {}) {
   ];
   return page({ rows, written: now.toISOString(), daily: {}, models }, '', now);
 }
+
+test('calendarDay rejects impossible, unpadded and non-text dates but accepts leap day', () => {
+  assert.equal(calendarDay('2027-02-30'), undefined);
+  assert.equal(calendarDay('2027-2-3'), undefined);
+  assert.equal(calendarDay(20270203), undefined);
+  assert.equal(calendarDay('2024-02-29'), '2024-02-29');
+});
+
+test('a complete total on an impossible day is not counted', () => {
+  const total = { model: 'ALL', category: 'ALL', source: 'ALL', state: 'complete' };
+  const valid = { ...total, day: '2027-02-28' };
+  assert.deepEqual(usageDays([valid, { ...total, day: '2027-02-30' }]).totals, [valid]);
+});
 
 test('a passing model check shows a green yes with its summary', () => {
   const html = render([], { ...check, status: 'ok', summary: 'All responded', findings: [] });
