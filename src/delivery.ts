@@ -46,6 +46,8 @@ function shipruDays(record: Json, now: number) {
     if (!seen || (taken ?? 0) >= (at(seen.taken) ?? 0)) latest.set(key, row);
   }
   const counts = new Map<string, number>();
+  // The record's reach is its earliest try of any item, measured before later tries replace earlier ones.
+  const reach = Math.min(firstTaken, firstEnded);
   for (const row of latest.values()) {
     const ended = at(row.ended);
     if (row.stage !== 'landed' || ended === undefined || ended > now) continue;
@@ -60,7 +62,7 @@ function shipruDays(record: Json, now: number) {
     const date = utcDay(day);
     points.push([date, counts.get(date) ?? 0]);
   }
-  return { counts, points };
+  return { counts, points, rows: latest.size, reach };
 }
 
 const signed = (value: number): string => `${value > 0 ? '+' : ''}${value.toLocaleString('en-US')}`;
@@ -74,9 +76,13 @@ export function page(found: Read, now: Date): string {
   const before = utcDay(now.getTime() - 13 * DAY_MS);
   const week = (from: string, until: string): number =>
     [...shipru.counts].reduce((total, [day, count]) => (day >= from && day < until ? total + count : total), 0);
-  const shipruKnown = shipruRead.problem === undefined;
+  // A record with no issue rows says nothing about landings: not known, never 0.
+  const shipruProblem = shipruRead.problem ?? (shipru.rows === 0 ? 'The Shipru record has no issue rows.' : undefined);
+  const shipruKnown = shipruProblem === undefined;
   const landedTotal = shipruKnown ? week(start, utcDay(now.getTime() + DAY_MS)) : undefined;
-  const beforeTotal = shipruKnown ? week(before, start) : undefined;
+  // The week before counts only where the record reaches back to its start.
+  const covered = shipru.reach <= Date.parse(`${before}T00:00:00Z`);
+  const beforeTotal = shipruKnown && covered ? week(before, start) : undefined;
   // The open tracks' own counts, as the ledger writes them; a track without them leaves the total not known.
   const tracks = list(plan.value.rows).filter((row) => row.table === 'track' && text(row.state) === 'open');
   const sum = (field: string): number | undefined =>
@@ -106,29 +112,31 @@ export function page(found: Read, now: Date): string {
   const code = codeDays.at(-1)?.[1];
   // Growth is each repository's own change since it was first counted, so a repository counted for the first time
   // today doesn't read as new code.
+  // It is read from the same last known size per repository as the total, so a repository skipped today counts at
+  // its last size in both.
   const codeChange =
     scanDays.length > 1
-      ? latest.reduce(
-          (sum, row) => sum + (num(row.code) ?? 0) - (first.get(text(row.repo))?.code ?? num(row.code) ?? 0),
-          0,
-        )
+      ? [...known].reduce((sum, [repo, size]) => sum + size - (first.get(repo)?.code ?? size), 0)
       : undefined;
+  const grew = codeChange !== undefined && codeChange > 0;
   const since = scanDays[0] ?? '';
   const tone: Tone =
     open === undefined || net === undefined
       ? 'unknown'
       : net > 0
         ? 'bad'
-        : // Fewer lines is the target: growth is not green.
-          !shipruKnown || (codeChange !== undefined && codeChange > 0)
+        : !shipruKnown
           ? 'unknown'
-          : 'good';
+          : // Fewer lines is the target: growth is known, and to watch.
+            grew
+            ? 'watch'
+            : 'good';
   const said = `${open === undefined || net === undefined ? 'Open plan items are not known' : `${open} plan items open in ${tracks.length} tracks (${net > 0 ? 'up' : 'down'} ${Math.abs(net)} in 7 days: ${opened} opened, ${closed} closed)`}; ${landedTotal === undefined ? 'items landed not known' : `${landedTotal} items landed in 7 days`}; code ${code === undefined ? 'size unknown' : `${code.toLocaleString('en-US')} lines`}${codeChange === undefined ? '' : `, ${signed(codeChange)} since ${since}`}.`;
-  const change =
-    landedTotal === undefined || beforeTotal === undefined ? 'change not known' : signed(landedTotal - beforeTotal);
-  const landedNote = shipruKnown
-    ? `${change} on the 7 days before`
-    : `Shipru is not known: ${shipruRead.problem ?? 'the Shipru record is not current'}`;
+  const landedNote = !shipruKnown
+    ? `Shipru is not known: ${shipruProblem}`
+    : landedTotal === undefined || beforeTotal === undefined
+      ? 'the week before is not covered by the record'
+      : `${signed(landedTotal - beforeTotal)} on the 7 days before`;
   const numbers: Tile[] = [
     {
       label: 'Plan items open',
@@ -145,11 +153,11 @@ export function page(found: Read, now: Date): string {
     {
       label: 'Lines of code',
       value: code === undefined ? '–' : code.toLocaleString('en-US'),
-      note: codeChange === undefined ? 'one day so far' : `${signed(codeChange)} since ${since}; fewer is better`,
-      tone:
-        code === undefined || dayBehind(lastDay, now) || (codeChange !== undefined && codeChange > 0)
-          ? 'unknown'
-          : 'plain',
+      note:
+        codeChange === undefined
+          ? 'one day so far'
+          : `${grew ? 'grew ' : ''}${signed(codeChange)} since ${since}; fewer is better`,
+      tone: code === undefined || dayBehind(lastDay, now) ? 'unknown' : grew ? 'watch' : 'plain',
     },
   ];
   const landed = line('Items landed by day', [{ name: 'Shipru', points: shipru.points }]);
@@ -174,7 +182,7 @@ export function page(found: Read, now: Date): string {
     'No line counts.',
   );
   return [
-    top(said, tone, numbers, { problems: [plan.problem, shipruRead.problem] }),
+    top(said, tone, numbers, { problems: [plan.problem, shipruProblem] }),
     '<p class="note">What the fleet delivers: plan items open, items Shipru landed by day, and how many lines of code each repository holds.</p>',
     `<div class="charts">${landed}${lines}</div>`,
     `<h2>Largest repositories</h2>${repos}`,
