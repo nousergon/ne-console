@@ -42,10 +42,12 @@ export function finished(rows: Json[], now: Date): string {
     if (!row.ended && !ENDED.has(text(row.stage))) continue;
     const ended = instant(row.ended);
     if (ended !== undefined && (ended < start || ended > end)) continue;
-    if (ended === undefined) unread++;
-    else if (!text(row.writer).trim()) unnamed.push(row);
-    else if ((num(row.usd) ?? -1) < 0 || !isCount(row.unknown_cost)) unread++;
-    else counted.push(row);
+    // A row can lack both, and then each note counts it.
+    const named = text(row.writer).trim() !== '';
+    const readable = ended !== undefined && (num(row.usd) ?? -1) >= 0 && isCount(row.unknown_cost);
+    if (!named) unnamed.push(row);
+    if (!readable) unread++;
+    if (named && readable) counted.push(row);
   }
   const left = [
     unnamed.length ? `issues that ended without a known writer: ${issues(unnamed)}` : '',

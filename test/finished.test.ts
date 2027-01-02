@@ -50,6 +50,15 @@ test('an unknown writer, time or cost is counted below and never in the table', 
   assert.match(out, /Left out: issues that ended without a known writer: 1; rows with an unreadable time or cost: 5\./);
 });
 
+test('a row without a writer does not hide that its time or cost is missing too', () => {
+  const bare = { table: 'issue', stage: 'landed' };
+  const out = show([
+    { ...bare, item: 'a#1', ended: at },
+    { ...bare, item: 'a#2' },
+  ]);
+  assert.match(out, /Left out: issues that ended without a known writer: 2; rows with an unreadable time or cost: 2\./);
+});
+
 test('open work and work that ended outside the week count nowhere', () => {
   const out = show([
     { ...issue, stage: 'drafting', ended: null },
