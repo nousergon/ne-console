@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import type { Json } from '../src/record.ts';
 import { reviewers } from '../src/reviewers.ts';
 import { text } from '../src/text.ts';
 import { writers } from '../src/writers.ts';
@@ -32,7 +33,7 @@ test('a later review counts as a first one, a repeated one twice, or a pass as a
 });
 
 test('the reviewers have other first reviews than the writers', () => {
-  const rows = Array.from({ length: 40 }, (_, i) => ({
+  const rows: Json[] = Array.from({ length: 40 }, (_, i) => ({
     ...review,
     key: i % 30,
     first: i % 3 > 0,
@@ -40,6 +41,9 @@ test('the reviewers have other first reviews than the writers', () => {
     reviewer: 'abcd'[i % 4],
     at: i % 7 ? at : '2028-01-01T00:00:00Z',
   }));
+  // One name is missing, or a later copy of the same review says otherwise.
+  rows.push({ ...rows[1], key: 50, writer: '' }, { ...rows[1], key: 51, reviewer: '' });
+  rows.push({ ...rows[1], key: 52, first: false }, { ...rows[1], key: 52, first: true });
   const sum = (found: string[]) => found.reduce((total, one) => total + Number(one), 0);
   const ofReviewers = lines(reviewers(rows, now)).slice(1);
   const ofWriters = lines(writers(rows, now)).slice(1).join();
@@ -48,16 +52,17 @@ test('the reviewers have other first reviews than the writers', () => {
   assert.equal(counted, sum([...ofWriters.matchAll(/of (\d+)/g)].map((one) => one[1] ?? '')));
 });
 
-test('a review that lacks its reviewer, its kind or its answer is counted for nobody and not reported', () => {
+test('a review that lacks a name, its kind or its answer is counted for nobody and not reported', () => {
   const rows = [
     review,
     { ...review, reviewer: ' ' },
+    { ...review, writer: '' },
     { ...review, first: undefined },
     { ...review, refused: 'no' },
     { ...review, at: 'bad' },
   ];
   const html = reviewers(rows, now);
-  assert.match(html, /Not known: 4 of 5 review rows were left out/);
+  assert.match(html, /Not known: 5 of 6 review rows were left out/);
   assert.deepEqual(lines(html).slice(1), ['| a | 1 | 0 of 1 | 0 | – |']);
   assert.match(reviewers([], now), /Not known: the record has no review rows/);
 });
