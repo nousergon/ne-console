@@ -140,3 +140,37 @@ test('the Resources page refreshes every 5 s, and shows a problem instead of old
   assert.match(html, /},5000\)\}/);
   assert.match(html, /Resources could not refresh/);
 });
+
+test('a service in a nested slice is read too, so the live memory sum is not missing instances', async () => {
+  const root = server(1, 1);
+  const getty = join(root, 'sys/fs/cgroup/system.slice/system-getty.slice/getty@tty1.service');
+  mkdirSync(getty, { recursive: true });
+  writeFileSync(join(getty, 'memory.current'), '4096');
+  const read = reader(
+    () => {},
+    root,
+    () => 0,
+    () => 0,
+  );
+  const units = (await read())?.units ?? [];
+  assert.deepEqual(units.map((one) => one.unit).sort(), ['a.service', 'getty@tty1.service']);
+});
+
+test('the record CPU row keeps the record count of CPUs when the live reading has no CPU figure', () => {
+  const at = Date.parse('2027-01-02T01:00:00Z');
+  const box = {
+    units: [{ unit: 'a.service', kind: 'service', active_state: 'active' }],
+    checks: [
+      {
+        id: 'box-units',
+        found: { status: 'ok', ran_at: new Date(at - 60_000).toISOString(), summary: '1 units read' },
+      },
+    ],
+    faults: { rows: {}, check: {} },
+    unitsAt: new Date(at - 60_000).toISOString(),
+    host: { vcpus: 2, load_1m: 1 },
+  };
+  const live = { at, cpus: 4, units: [] };
+  const shown = page({ box, meters: [], minutes: {}, shipru: {}, live } as never, new Date(at + 1_000));
+  assert.match(shown, />Server CPU<\/td><td>2 vCPUs<\/td><td>50% \(load 1\.00\)</);
+});

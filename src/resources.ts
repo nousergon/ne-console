@@ -1,7 +1,7 @@
 /**
  * Resources: for each thing the fleet can run out of, its capacity, its use, what is left and whether it is near the
- * limit. It reads only records other pages already read (the units scan and size check, the plan meters, the Actions
- * meter, Shipru's report), so each figure says the time of its reading rather than pretending to be live.
+ * limit. It reads the records other pages already read (the units scan and size check, the plan meters, the Actions
+ * meter, Shipru's report) and the server's own memory and CPU (live.ts); each figure says the time of its reading.
  */
 import { type Signal, type Tile, type Tone, table, top } from './blocks.ts';
 import { actionsToday } from './costs.ts';
@@ -156,7 +156,8 @@ export function page(found: Read, now: Date): string {
     live.units.every((one) => one.memory !== undefined);
   const host: Json = {
     ...recorded,
-    ...(live?.cpus === undefined ? {} : { vcpus: live.cpus }),
+    // The live CPU count goes with the live CPU figure only: the record's load is divided by the record's own count.
+    ...(live?.cpuPct !== undefined && live.cpus !== undefined ? { vcpus: live.cpus } : {}),
     ...(liveMemory ? { mem_total_bytes: live?.memTotal, mem_available_bytes: live?.memAvailable } : {}),
   };
   const scannedAt = found.box.unitsAt && units.known ? clock(new Date(found.box.unitsAt)) : 'not known';

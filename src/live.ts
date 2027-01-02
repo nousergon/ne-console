@@ -78,20 +78,23 @@ async function sample(root: string, at: number): Promise<Sample> {
   const idle = counted ? (fields[3] ?? 0) + (fields[4] ?? 0) : undefined;
   const cpus = lines.filter((line) => /^cpu\d+\s/.test(line)).length || undefined;
   const units = new Map<string, { memory?: number; usage?: number }>();
-  const slice = 'sys/fs/cgroup/system.slice';
-  const names = await readdir(join(root, slice)).catch(() => [] as string[]);
+  // Every service under system.slice, including instances systemd puts in a nested slice (system-getty.slice/getty@tty1.service).
+  const services = async (slice: string): Promise<string[]> => {
+    const names = await readdir(join(root, slice)).catch(() => [] as string[]);
+    const nested = await Promise.all(
+      names.filter((name) => name.endsWith('.slice')).map((name) => services(join(slice, name))),
+    );
+    return [...names.filter((name) => name.endsWith('.service')).map((name) => join(slice, name)), ...nested.flat()];
+  };
+  const paths = await services('sys/fs/cgroup/system.slice');
   await Promise.all(
-    names
-      .filter((name) => name.endsWith('.service'))
-      .map(async (name) => {
-        const [memory, cpu] = await Promise.all([
-          read(join(slice, name, 'memory.current')),
-          read(join(slice, name, 'cpu.stat')),
-        ]);
-        const usage = number(/^usage_usec (\d+)/m.exec(cpu ?? '')?.[1]);
-        const held = number(memory);
-        units.set(name, { ...(held === undefined ? {} : { memory: held }), ...(usage === undefined ? {} : { usage }) });
-      }),
+    paths.map(async (path) => {
+      const name = path.slice(path.lastIndexOf('/') + 1);
+      const [memory, cpu] = await Promise.all([read(join(path, 'memory.current')), read(join(path, 'cpu.stat'))]);
+      const usage = number(/^usage_usec (\d+)/m.exec(cpu ?? '')?.[1]);
+      const held = number(memory);
+      units.set(name, { ...(held === undefined ? {} : { memory: held }), ...(usage === undefined ? {} : { usage }) });
+    }),
   );
   return {
     at,
