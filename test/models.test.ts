@@ -6,6 +6,7 @@ import { page } from '../src/models.ts';
 import type { Json } from '../src/record.ts';
 import { USAGE } from '../src/router.ts';
 import { text } from '../src/text.ts';
+import type { Read as Wiki } from '../src/wiki.ts';
 
 const now = new Date('2026-12-20T12:00:00Z');
 const date = (day: number) => `2026-12-${String(day).padStart(2, '0')}`;
@@ -36,7 +37,7 @@ const row = (day: number, more: Json = {}): Json => ({
   ...more,
 });
 const show = (rows: Json[], written: string | undefined = now.toISOString()) =>
-  text(page({ rows, ...(written ? { written } : {}), daily: {}, models: {} }, {}, now));
+  text(page({ rows, ...(written ? { written } : {}), daily: {}, models: {} }, {}, { problem: '' }, now));
 /** The cells of one day's only model. */
 const cells = (...rows: Json[]) =>
   show([total(18, rows.length * 10), ...rows.map((more) => row(18, more))])
@@ -142,7 +143,8 @@ test('finished work and first reviews show without a usage table, and an old Shi
     { ...review, at: ended },
     { table: 'issue', item: 'a#1', stage: 'landed', ended, writer: 'a', usd: 2, unknown_cost: 0 },
   ];
-  const view = (generated_utc: string) => text(page({ rows: [], daily: {}, models: {} }, { generated_utc, rows }, now));
+  const view = (generated_utc: string) =>
+    text(page({ rows: [], daily: {}, models: {} }, { generated_utc, rows }, { problem: '' }, now));
   assert.match(
     view(now.toISOString()),
     /model usage table does not say.*\| a \| 1 \| 1 \(100%\) \| \$2\.00 \| \$2\.00 \|.*\| a \| – \| 1 of 1 \|.*\| b \| 1 \| 0 of 1 \| 0 \| – \|/s,
@@ -150,6 +152,49 @@ test('finished work and first reviews show without a usage table, and an old Shi
   const old = view('2026-12-20T10:00:00Z');
   assert.match(old, /Finished work and reviews are not known\. The Shipru record is out of date/);
   assert.doesNotMatch(old, /\|/);
+});
+
+const snapshot = (body: string | undefined, updated = '2026-12-19', made = now.getTime()) => {
+  const entry = { path: 'experts/neo/models.md', name: 'Models', description: '', updated };
+  return { commit: 'abcdef0', made, pages: new Map(body === undefined ? [] : [[entry.path, { ...entry, body }]]) };
+};
+const advice = (wiki: Wiki) => {
+  const html = page({ rows: [], daily: {}, models: {} }, {}, wiki, now);
+  // It is the first block.
+  return /^<p class="note">Every [^<]*<\/p>(<h2>What to use for what<\/h2>.*?)<[^>]*>The model usage/s.exec(html)?.[1];
+};
+
+test("Neo's advice becomes markup, loses its lines, or stands below the tables", () => {
+  const html = advice(snapshot('Use <b>small</b>\n  for a & b.\n'));
+  assert.equal(
+    html,
+    '<h2>What to use for what</h2><p class="note">Written by Neo, updated December 19</p>' +
+      '<pre>\nUse &#60;b&#62;small&#60;/b&#62;\n  for a &#38; b.\n</pre>',
+  );
+});
+
+test('advice that is missing, old or without a date reads as current', () => {
+  const cases = [
+    [snapshot(undefined), "Neo hasn't written this yet."],
+    [{ problem: 'The wiki is not known: unread.' }, "Neo's advice is not known. The wiki is not known: unread."],
+    [
+      snapshot('x', '2026-12-19', now.getTime() - 4 * 3_600_000),
+      'not known. The wiki is out of date: the snapshot is older than 3 hours.',
+    ],
+    [snapshot('x', '2026-12-10'), 'Written by Neo, updated December 10 x'],
+    [snapshot('x', '2026-12-09'), 'Written by Neo, updated December 9, may be out of date x'],
+    [snapshot('x', '2026-12-10T02:00:00Z'), 'Written by Neo, updated December 9, may be out of date x'],
+    [snapshot('x', '2026-12-23'), 'Written by Neo, date not known x'],
+    [snapshot('x', '2026-02-30'), 'Written by Neo, date not known x'],
+    [snapshot('x', ''), 'Written by Neo, date not known x'],
+  ] as const;
+  for (const [wiki, says] of cases)
+    assert.ok(
+      text(advice(wiki) ?? '')
+        .replace(/\s+/g, ' ')
+        .includes(says),
+      says,
+    );
 });
 
 test('first reviews and models are on the Models page and are gone from the Shipru page', async () => {
