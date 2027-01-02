@@ -179,3 +179,64 @@ test('a repository skipped today counts at its last size in both the total and t
   ];
   assert.deepEqual(code(page({ plan, lines }, now))?.slice(2), ['160', '-40 since 2027-01-08; fewer is better']);
 });
+
+const repos = (html: string) =>
+  [...html.slice(html.indexOf('<h2>Largest repositories')).matchAll(/<tr[^>]*>(<td.*?)<\/tr>/g)].map(([, row]) =>
+    [...(row ?? '').matchAll(/<td[^>]*>([^<]*)<\/td>/g)].map(([, cell]) => cell),
+  );
+
+test('a repository without a line count counts as 0 lines, so the code seems to shrink or grow by all of it', () => {
+  const [one, two] = ['2027-01-09', '2027-01-10'];
+  for (const bad of [undefined, null, '5000', -1, 0.5, Number.NaN]) {
+    const shrunk = page(
+      {
+        plan,
+        lines: [
+          { day: one, repo: 'a', code: 5000, config: 10, docs: 20 },
+          { day: one, repo: 'b', code: 4000, config: 10, docs: 20 },
+          { day: two, repo: 'a', code: bad, config: bad, docs: bad },
+          { day: two, repo: 'b', code: 4000, config: 0, docs: 20 },
+        ],
+      },
+      now,
+    );
+    assert.deepEqual(code(shrunk)?.slice(2), ['9,000', '0 since 2027-01-09; fewer is better']);
+    assert.match(
+      shrunk,
+      /No line count on 2027-01-10 for 1 of 2 repositories; 1 of them count at their last known size/,
+    );
+    assert.deepEqual(repos(shrunk), [
+      ['a', '5,000', '0', one, '–', '–'],
+      ['b', '4,000', '0', one, '0', '20'],
+    ]);
+    const grown = page(
+      {
+        plan,
+        lines: [
+          { day: one, repo: 'a', code: bad },
+          { day: one, repo: 'b', code: 4000 },
+          { day: two, repo: 'a', code: 5000 },
+          { day: two, repo: 'b', code: 4000 },
+        ],
+      },
+      now,
+    );
+    assert.deepEqual(code(grown)?.slice(2), ['9,000', '0 since 2027-01-09; fewer is better']);
+    assert.doesNotMatch(grown, /No line count/);
+  }
+});
+
+test('a repository that never had a line count is listed with 0 lines, or a counted 0 as not known', () => {
+  const lines = Array.from({ length: 4 }, (_, i) => ({ day: '2027-01-10', repo: `r${i}`, code: i }));
+  const html = page({ plan, lines: [{ day: '2027-01-10', repo: 'never' }, ...lines] }, now);
+  assert.deepEqual(
+    repos(html).map((row) => row.slice(0, 4)),
+    [...lines.toReversed().map(({ repo, code, day }) => [repo, String(code), '0', day]), ['never', '–', '–', '–']],
+  );
+  assert.match(html, /for 1 of 5 repositories; 0 of them/);
+  // With no count at all there is no size and no change.
+  const none = ['2027-01-09', '2027-01-10'].map((day) => ({ day, repo: 'never' }));
+  const unknown = page({ plan, lines: none }, now);
+  assert.deepEqual(code(unknown)?.slice(2), ['–', 'change not known']);
+  assert.match(unknown, /code size unknown\./);
+});
