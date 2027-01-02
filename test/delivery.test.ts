@@ -102,6 +102,7 @@ test('the seven-day window starts at UTC midnight six days back', () => {
   const shipru = {
     generated_utc: recent,
     rows: [
+      { table: 'issue', stage: 'landed', ended: '2026-12-20T00:00:00Z' },
       { table: 'issue', stage: 'landed', ended: '2027-01-03T23:59:59Z' },
       { table: 'issue', stage: 'landed', ended: '2027-01-04T00:00:00Z' },
     ],
@@ -109,4 +110,61 @@ test('the seven-day window starts at UTC midnight six days back', () => {
   const shown = tile(page({ plan, shipru, lines: [] }, now));
   assert.equal(shown.value, '1');
   assert.match(shown.note, /^0 on the 7 days before/);
+});
+
+const landings = (from: number, count: number, day: number) =>
+  Array.from({ length: count }, (_, index) => ({
+    table: 'issue',
+    item: `a#${from + index}`,
+    stage: 'landed',
+    taken: new Date(now.getTime() - day * 86_400_000 - 120_000).toISOString(),
+    ended: new Date(now.getTime() - day * 86_400_000 - 60_000).toISOString(),
+  }));
+
+test('a record that does not reach back a whole week before gives no change, never a small one', () => {
+  const shipru = { generated_utc: recent, rows: [...landings(0, 2, 9), ...landings(10, 5, 1)] };
+  assert.equal(tile(page({ plan, shipru, lines: [] }, now)).note, 'the week before is not covered by the record');
+});
+
+test('an earlier try of an item that landed again today still shows how far the record reaches', () => {
+  const again = { ...landings(0, 1, 20)[0], stage: 'failed' };
+  const shipru = {
+    generated_utc: recent,
+    rows: [again, ...landings(0, 1, 0), ...landings(1, 300, 9), ...landings(400, 561, 2)],
+  };
+  const shown = tile(page({ plan, shipru, lines: [] }, now));
+  assert.equal(shown.value, '562');
+  assert.equal(shown.note, '+262 on the 7 days before');
+});
+
+test('a current Shipru record with no rows reads as not known, never 0 landed', () => {
+  const shown = tile(page({ plan, shipru: { generated_utc: recent, rows: [] }, lines: [] }, now));
+  assert.equal(shown.value, '–');
+  assert.match(shown.note, /no issue rows/);
+});
+
+const code = (html: string) =>
+  /<div class="tile" style="background:([^"]+)"><b>([^<]*)<\/b><span>Lines of code<\/span><small>([^<]*)<\/small>/.exec(
+    html,
+  );
+
+test('code that grew is amber to watch and left out of the not-known list', () => {
+  const lines = [
+    { day: '2027-01-01', repo: 'a', code: 100000 },
+    { day: '2027-01-10', repo: 'a', code: 220354 },
+  ];
+  const html = page({ plan, lines }, now);
+  assert.deepEqual(code(html)?.slice(1), ['#fdecb8', '220,354', 'grew +120,354 since 2027-01-01; fewer is better']);
+  assert.doesNotMatch(/Not known:[^<]*/.exec(html)?.[0] ?? '', /lines of code/);
+});
+
+test('a repository skipped today counts at its last size in both the total and the change', () => {
+  const lines = [
+    { day: '2027-01-08', repo: 'a', code: 100 },
+    { day: '2027-01-08', repo: 'b', code: 100 },
+    { day: '2027-01-09', repo: 'a', code: 50 },
+    { day: '2027-01-09', repo: 'b', code: 100 },
+    { day: '2027-01-10', repo: 'b', code: 110 },
+  ];
+  assert.deepEqual(code(page({ plan, lines }, now))?.slice(2), ['160', '-40 since 2027-01-08; fewer is better']);
 });
