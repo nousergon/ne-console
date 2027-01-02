@@ -37,6 +37,7 @@ import { page as resources } from './resources.ts';
 import { page as router, read as routes } from './router.ts';
 import { bucket, type S3 } from './s3.ts';
 import { SHARE, SHIPRU_MAX_MS, shareDays, page as shipru } from './shipru.ts';
+import { LEVELS } from './sizes.ts';
 import { page as sprints } from './sprints.ts';
 import { changes, choose, SWITCHES_PATH, save } from './switches.ts';
 import { text, tiles } from './text.ts';
@@ -215,10 +216,11 @@ export const OWN: Record<
     return media(found, at, ticks, action);
   },
   shipru: async (records, at, log, _query, base) => {
-    const [parts, flight, ledgerShare] = await Promise.all([
+    const [parts, flight, ledgerShare, levels] = await Promise.all([
       recent(records, 'components', at, () => record(records.s3, records.components, 'table of components')),
       sharedWork(records, at),
       recent(records, 'share', at, () => json(records.s3, SHARE)),
+      recent(records, 'levels', at, () => json(records.s3, LEVELS)),
     ]);
     const found = flight.shipru;
     const share = shareDays(ledgerShare, at);
@@ -228,7 +230,7 @@ export const OWN: Record<
       base !== undefined && source
         ? { action: base + SWITCHES_PATH, changes: await changes(source.folder) }
         : undefined;
-    return shipru(found, slice(flight, 'Shipru', at), components(parts, ['Shipru'], at), at, share, form);
+    return shipru(found, slice(flight, 'Shipru', at), components(parts, ['Shipru'], at), at, share, form, levels);
   },
   platform: async (records, at, log) => {
     const [found, parts] = await Promise.all([
