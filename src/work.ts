@@ -88,10 +88,9 @@ export type Work = {
 
 export type Read = { ledger: Json; shipru: Json; gen: Json };
 
-export async function read(s3: S3 | undefined, shipru: string | undefined): Promise<Read> {
-  if (s3 === undefined) return { ledger: {}, shipru: {}, gen: {} };
-  const [ledger, other, gen] = await Promise.all([json(s3, LEDGER_ROWS), json(s3, shipru), json(s3, GEN_LEADS)]);
-  return { ledger, shipru: other, gen };
+export async function read(s3: S3 | undefined, shipru: Json): Promise<Read> {
+  const [ledger, gen] = await Promise.all([json(s3, LEDGER_ROWS), json(s3, GEN_LEADS)]);
+  return { ledger, shipru, gen };
 }
 
 /** An issue's short name and address from `owner/repo#N`, `repo#N` or Shipru's `owner/repo#N:target`. */

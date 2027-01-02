@@ -5,7 +5,6 @@
  */
 import { html } from './page.ts';
 import { clock, instant, span, time } from './record.ts';
-import type { S3 } from './s3.ts';
 
 export type State = 'Working' | 'Waiting to start' | 'Stuck' | 'Waits for you' | 'Idle' | 'Not responding' | 'Unknown';
 export type Line = {
@@ -17,7 +16,6 @@ export type Line = {
   since?: Date | undefined;
   note?: string | undefined;
 };
-export type Sources = { shipru?: string };
 
 /**
  * A Shipru issue that has not left its step for this long is stuck, not working: the lease the earlier runner gave a
@@ -34,21 +32,8 @@ const text = (value: unknown): string | undefined => (typeof value === 'string' 
 /** What was read, before it is judged: a read can be shared, a judgement is made at the moment it is shown. */
 export type Read = {
   configured: boolean;
-  shipru?: { report?: Report };
+  shipru?: { report: Report } | undefined;
 };
-
-/** Read every configured runner's records. */
-export async function read(s3: S3 | undefined, sources: Sources): Promise<Read> {
-  if (s3 === undefined) return { configured: false };
-  const result: Read = { configured: true };
-  if (sources.shipru === undefined) return result;
-  try {
-    result.shipru = { report: JSON.parse(await s3.get(sources.shipru)) as Report };
-  } catch {
-    result.shipru = {};
-  }
-  return result;
-}
 
 type Report = { ran_at?: unknown; rows?: unknown };
 type Row = {
@@ -68,7 +53,7 @@ type Row = {
 /** Shipru: its 5-minute report. A worker warning can coexist with active or recently finished work. */
 export function shipru(found: NonNullable<Read['shipru']>, now: Date, merges?: ReadonlySet<string>): Line[] {
   const report = found.report;
-  if (report === undefined || typeof report !== 'object' || report === null)
+  if (typeof report !== 'object' || report === null || Object.keys(report).length === 0)
     return [{ runner: 'Shipru', state: 'Unknown', note: 'Its report could not be read.' }];
   const ran = time(report.ran_at);
   if (ran === undefined || now.getTime() - ran.getTime() > SHIPRU_LATE_MS)
@@ -140,10 +125,6 @@ export function judge(found: Read, now: Date, merges?: ReadonlySet<string>): Lin
   return found.shipru ? shipru(found.shipru, now, merges) : [];
 }
 
-/** Read and judge at once. */
-export async function lines(s3: S3 | undefined, sources: Sources, now: Date): Promise<Line[]> {
-  return judge(await read(s3, sources), now);
-}
 const CALM = '#e3ebff';
 const COLOR: Record<State, string> = {
   Working: '#d7f5dd',

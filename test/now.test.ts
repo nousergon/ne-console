@@ -2,52 +2,29 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 import { serve } from '../src/main.ts';
-import { judge, lines, shipru, table } from '../src/now.ts';
-import type { S3 } from '../src/s3.ts';
+import { judge, shipru, table } from '../src/now.ts';
 
 const now = new Date('2026-12-24T18:00:00Z');
 const ago = (ms: number) => new Date(now.getTime() - ms).toISOString();
-const FAILS = Symbol('fails');
-const store = (objects: Record<string, unknown>): S3 => ({
-  list: async (prefix) =>
-    Object.keys(objects)
-      .filter((key) => key.startsWith(prefix))
-      .map((key) => ({ key, modified: now })),
-  get: async (key) => {
-    if (!(key in objects) || objects[key] === FAILS) throw new Error('missing');
-    return JSON.stringify(objects[key]);
-  },
-});
 
-test('an unreadable or stale source reads Unknown or Not responding, never Idle', async () => {
-  const failing: S3 = {
-    list: async () => {
-      throw new Error('denied');
-    },
-    get: async () => {
-      throw new Error('denied');
-    },
-  };
-  const unreadable = await lines(failing, { shipru: 's.json' }, now);
-  assert.deepEqual(
-    unreadable.map((line) => line.state),
-    ['Unknown'],
-  );
-  const stale = store({
-    's.json': { ran_at: ago(16 * 60_000), rows: [{ table: 'feed', worker: 'ok' }] },
-  });
-  assert.deepEqual(
-    (await lines(stale, { shipru: 's.json' }, now)).map((line) => line.state),
-    ['Not responding'],
-  );
-  assert.deepEqual(
-    (await lines(undefined, {}, now)).map((line) => line.state),
-    ['Unknown'],
-  );
+test('an unreadable or stale source reads Unknown or Not responding, never Idle', () => {
+  const stale = { ran_at: ago(16 * 60_000), rows: [{ table: 'feed', worker: 'ok' }] };
+  assert.equal(judge({ configured: true, shipru: { report: {} } }, now)[0]?.state, 'Unknown');
+  assert.equal(judge({ configured: true, shipru: { report: stale } }, now)[0]?.state, 'Not responding');
+  assert.equal(judge({ configured: false }, now)[0]?.state, 'Unknown');
+  assert.deepEqual(judge({ configured: true }, now), []);
 });
 
 test('an own page refresh answers from the records, and an inherited name is no page', async () => {
-  const server = serve(() => {}, '', { s3: store({}), sources: { shipru: 's.json' } });
+  const server = serve(() => {}, '', {
+    s3: {
+      list: async () => [],
+      get: async () => {
+        throw new Error('missing');
+      },
+    },
+    sources: { shipru: 's.json' },
+  });
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   const { port } = server.address() as AddressInfo;
   const answer = await fetch(`http://127.0.0.1:${port}/own/home`);
@@ -55,7 +32,7 @@ test('an own page refresh answers from the records, and an inherited name is no 
   server.close();
   assert.equal(inherited.status, 404);
   assert.equal(answer.status, 200);
-  assert.match(await answer.text(), /Unknown/);
+  assert.match(await answer.text(), /Its report could not be read/);
 });
 
 test('a Shipru issue whose tries keep failing, or that has not left its step within the lease, is stuck, not working', () => {

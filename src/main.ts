@@ -23,7 +23,7 @@ import {
   config as podcast,
   SETTING,
 } from './morningsignal.ts';
-import { judge, read, type Sources } from './now.ts';
+import { judge } from './now.ts';
 import { read as nightly } from './overnight.ts';
 import { render } from './page.ts';
 import { itemKey, read as moves, page as path } from './path.ts';
@@ -54,7 +54,7 @@ export type Records = {
   podcast?: Podcast;
   /** The folder Shipru reads its chosen settings from. */
   switches?: string;
-  sources: Sources;
+  sources: { shipru?: string };
   asks?: string;
   components?: string;
   /** What the keys of the daily drills start with. */
@@ -80,23 +80,39 @@ function recent<T>(records: Records, name: string, at: Date, read: () => Promise
   mine.set(name, { at: at.getTime(), found });
   return found;
 }
+const sharedShipru = (records: Records, at: Date) =>
+  recent(records, 'shipru', at, () => json(records.s3, records.sources.shipru));
+
+async function sharedWork(records: Records, at: Date) {
+  const runner = sharedShipru(records, at);
+  const found = await recent(records, 'work', at, async () => inFlight(records.s3, await runner));
+  // The board may have been cached later than the runner's report.
+  return { ...found, shipru: await runner };
+}
+
 /** The pages: each reads its records in S3, never the database. */
 export const OWN: Record<
   string,
   (records: Records, at: Date, log: Log, query: URLSearchParams, base?: string) => Promise<string>
 > = {
   home: async (records, at, log) => {
-    const [running, waiting, parts, trades, spend, runner, usage, overnight] = await Promise.all([
-      recent(records, 'now', at, () => read(records.s3, records.sources)),
+    const [waiting, parts, trades, spend, runner, usage, overnight] = await Promise.all([
       recent(records, 'asks', at, () => record(records.s3, records.asks, 'list of asks')),
       recent(records, 'components', at, () => record(records.s3, records.components, 'table of components')),
       recent(records, 'crucible', at, () => trading(records.s3, records.trading)),
       recent(records, 'costs', at, () => ledger(records.s3)),
-      recent(records, 'shipru', at, () => json(records.s3, records.sources.shipru)),
+      sharedShipru(records, at),
       recent(records, 'usage', at, () => meters(records.s3)),
       recent(records, 'overnight', at, () => nightly(records.s3)),
     ]);
-    const lines = judge(running, at, merges(waiting, at));
+    const lines = judge(
+      {
+        configured: records.s3 !== undefined,
+        shipru: records.sources.shipru === undefined ? undefined : { report: runner },
+      },
+      at,
+      merges(waiting, at),
+    );
     log('home', {
       asks: waiting.rows.length,
       components: parts.rows.length,
@@ -136,7 +152,7 @@ export const OWN: Record<
     return plan(found, at);
   },
   work: async (records, at, log, query) => {
-    const found = await recent(records, 'work', at, () => inFlight(records.s3, records.sources.shipru));
+    const found = await sharedWork(records, at);
     // One card's path, opened from the board.
     const item = itemKey(query.get('item'));
     if (item !== undefined) {
@@ -152,7 +168,7 @@ export const OWN: Record<
   delivery: async (records, at, log) => {
     const [found, shipru] = await Promise.all([
       recent(records, 'delivery', at, () => work(records.s3)),
-      recent(records, 'shipru', at, () => json(records.s3, records.sources.shipru)),
+      sharedShipru(records, at),
     ]);
     log('delivery', { repos: found.lines.length });
     return delivery({ ...found, shipru }, at);
@@ -199,12 +215,12 @@ export const OWN: Record<
     return media(found, at, ticks, action);
   },
   shipru: async (records, at, log, _query, base) => {
-    const [found, parts, flight, ledgerShare] = await Promise.all([
-      recent(records, 'shipru', at, () => json(records.s3, records.sources.shipru)),
+    const [parts, flight, ledgerShare] = await Promise.all([
       recent(records, 'components', at, () => record(records.s3, records.components, 'table of components')),
-      recent(records, 'work', at, () => inFlight(records.s3, records.sources.shipru)),
+      sharedWork(records, at),
       recent(records, 'share', at, () => json(records.s3, SHARE)),
     ]);
+    const found = flight.shipru;
     const share = shareDays(ledgerShare, at);
     log('shipru', { read: Object.keys(found).length > 0, share: !share.problem });
     const source = switcher(records);
@@ -237,7 +253,7 @@ export const OWN: Record<
   models: async (records, at, log) => {
     const [found, runner, pages] = await Promise.all([
       recent(records, 'router', at, () => routes(records.s3)),
-      recent(records, 'shipru', at, () => json(records.s3, records.sources.shipru)),
+      sharedShipru(records, at),
       recent(records, 'wiki', at, () => snapshot(records.s3)),
     ]);
     log('models', {
@@ -255,7 +271,7 @@ export const OWN: Record<
       ),
       recent(records, 'usage', at, () => meters(records.s3)),
       recent(records, 'costs', at, () => ledger(records.s3)),
-      recent(records, 'shipru', at, () => json(records.s3, records.sources.shipru)),
+      sharedShipru(records, at),
       recent(records, 'router', at, () => routes(records.s3)),
     ]);
     log('resources', { units: found.units.length, meters: usage.length });
@@ -295,9 +311,7 @@ for (const agent of AGENTS) {
       recent(records, 'components', at, () => record(records.s3, records.components, 'table of components')),
     ]);
     const who = holder(slug);
-    const work = who
-      ? slice(await recent(records, 'work', at, () => inFlight(records.s3, records.sources.shipru)), who, at)
-      : '';
+    const work = who ? slice(await sharedWork(records, at), who, at) : '';
     log(slug, { checks: found.checks.length, calls: found.usage.length });
     return agentPage(agent, found, components(parts, [title], at), at, work);
   };
@@ -607,7 +621,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
     process.exitCode = 1;
   } else {
     const { CONSOLE_RECORDS_BUCKET: name, CONSOLE_RECORDS_REGION: region } = process.env;
-    const sources: Sources = {};
+    const sources: Records['sources'] = {};
     if (process.env.CONSOLE_NOW_SHIPRU) sources.shipru = process.env.CONSOLE_NOW_SHIPRU;
     const records: Records = name && region ? { s3: bucket(name, region), sources } : { sources };
     records.podcast = podcast(process.env);
