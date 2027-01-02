@@ -7,8 +7,9 @@ import { heading, type Signal, type Tile, type Tone, table, top } from './blocks
 import { actionsToday } from './costs.ts';
 import { html } from './page.ts';
 import { type Read as Box, disk, scan } from './platform.ts';
-import { clock, instant, type Json, list, num, object, text } from './record.ts';
-import { isDetail, usageDays } from './router.ts';
+import { clock, DAILY_MAX_MS, fresh, instant, type Json, list, num, object, stale, text } from './record.ts';
+import { isDetail, isTotal, usageDays } from './router.ts';
+import { SHIPRU_MAX_MS } from './shipru.ts';
 import { type Meters, weekly } from './usage.ts';
 
 /** From this share used a resource is near its limit; from the second it is at it. */
@@ -24,7 +25,7 @@ export type Read = {
   minutes: Json;
   shipru: Json;
   /** The router's daily usage rows, and why they can't be used if they can't. */
-  usage?: { rows: Json[]; problem?: string | undefined } | undefined;
+  usage?: { rows: Json[]; written?: string | undefined; problem?: string | undefined } | undefined;
   /** `Name=token;…` (CONSOLE_RESOURCE_OWNERS): who owns which services and which router app. */
   owners?: string | undefined;
 };
@@ -155,22 +156,37 @@ export function owners(setting: string | undefined): Owner[] {
 
 export type Held = { unit: string; memory?: number | undefined; cpuPct?: number | undefined };
 
-/** The router's calls and spend for one app on a day; spend with an unpriced call is a floor. */
-function modelUse(rows: Json[], day: string | undefined, token: string) {
-  if (day === undefined) return { calls: 'not known', spend: 'not known' };
-  const mine = rows.filter((row) => isDetail(row) && text(row.day) === day && text(row.app).toLowerCase() === token);
-  const calls = mine.reduce((sum, row) => sum + (num(row.calls) ?? 0), 0);
-  const priced = mine.map((row) => num(row.spend_usd));
-  const spend = priced.reduce<number>((sum, one) => sum + (one ?? 0), 0);
-  return {
-    calls: calls.toLocaleString('en-US'),
-    spend: `${priced.some((one) => one === undefined) ? 'at least ' : ''}$${spend.toFixed(2)}`,
-  };
+const UNKNOWN = { calls: 'not known', spend: 'not known' };
+const count = (value: unknown): number | undefined => {
+  const n = num(value);
+  return n !== undefined && Number.isInteger(n) && n >= 0 ? n : undefined;
+};
+
+/**
+ * The router's calls and spend for one app on a day. Exact only when every detail row has a valid count and the detail
+ * rows add up to the day's total; spend is a floor when any call is unpriced.
+ */
+function modelUse(rows: Json[], day: string, token: string) {
+  const total = rows.find((row) => isTotal(row) && text(row.day) === day);
+  const details = rows.filter((row) => isDetail(row) && text(row.day) === day);
+  const counts = details.map((row) => count(row.calls));
+  const dayCalls = count(total?.calls);
+  if (dayCalls === undefined || counts.some((one) => one === undefined)) return UNKNOWN;
+  if (counts.reduce<number>((sum, one) => sum + (one ?? 0), 0) !== dayCalls) return UNKNOWN;
+  const mine = details.filter((row) => text(row.app).toLowerCase() === token);
+  const spends = mine.map((row) => num(row.spend_usd));
+  if (spends.some((one) => one !== undefined && one < 0)) return UNKNOWN;
+  const calls = mine.reduce((sum, row) => sum + (count(row.calls) ?? 0), 0);
+  const spend = spends.reduce<number>((sum, one) => sum + (one ?? 0), 0);
+  const floor = spends.some((one) => one === undefined) || mine.some((row) => (num(row.calls_unpriced) ?? 0) !== 0);
+  return { calls: calls.toLocaleString('en-US'), spend: `${floor ? 'at least ' : ''}$${spend.toFixed(2)}` };
 }
 
 /** Shipru's places: items it holds that have neither ended nor only been listed, of its parallel setting in force. */
-function places(report: Json): string {
-  const rows = list(report.rows);
+function places(report: Json, now: Date): string {
+  const read = fresh(report, now, SHIPRU_MAX_MS, 'Shipru record', { rows: 'list' });
+  if (read.problem) return 'not known';
+  const rows = list(read.value.rows);
   const parallel = num(object(object(rows.find((row) => row.table === 'switches')).now).parallel);
   if (parallel === undefined) return 'not known';
   const busy = rows.filter((row) => row.table === 'issue' && row.ended === null && row.stage !== 'ready').length;
@@ -180,13 +196,20 @@ function places(report: Json): string {
 /**
  * Who uses what: each owner's running services (a service belongs to the first owner whose token is a whole word of its
  * name, so it counts once), their memory and CPU, and the router's calls and spend for the app named by the token.
+ * `held` is undefined when the units scan cannot be used: then no owner's services are known, which is not "none".
  */
-export function whoUses(found: Read, held: Held[], memTotal: number | undefined, cpuSaid: string): string {
+export function whoUses(
+  found: Read,
+  held: Held[] | undefined,
+  memTotal: number | undefined,
+  cpuSaid: string,
+  now: Date,
+): string {
   const named = owners(found.owners);
   if (named.length === 0)
     return `${heading('Who uses what')}<p>Not known: the console has no owners setting (CONSOLE_RESOURCE_OWNERS).</p>`;
   const groups = new Map<string, Held[]>([...named.map((one): [string, Held[]] => [one.name, []]), ['Other', []]]);
-  for (const unit of held) {
+  for (const unit of held ?? []) {
     // A token matches whole words of the unit's name (split at - _ . @), so `gen` is not inside `agent`.
     const words = `-${unit.unit
       .toLowerCase()
@@ -196,7 +219,10 @@ export function whoUses(found: Read, held: Held[], memTotal: number | undefined,
     groups.get(owner)?.push(unit);
   }
   const usage = found.usage;
-  const day = usage && !usage.problem ? usageDays(usage.rows).days.at(-1) : undefined;
+  // The Router page's own freshness rule: an old usage table says nothing about the newest day.
+  const usable =
+    usage && !usage.problem && !stale({ generated_utc: usage.written }, now, DAILY_MAX_MS, 'model usage table');
+  const day = usable ? usageDays(usage.rows).days.at(-1) : undefined;
   const rows = [...groups].map(([name, units]) => {
     const token = named.find((one) => one.name === name)?.token;
     const memories = units.map((one) => one.memory);
@@ -204,19 +230,28 @@ export function whoUses(found: Read, held: Held[], memTotal: number | undefined,
     const memory = memories.reduce<number>((sum, one) => sum + (one ?? 0), 0);
     const pct = memTotal && missing < units.length ? (100 * memory) / memTotal : undefined;
     const cpus = units.map((one) => one.cpuPct);
-    const cpu = !units.length
-      ? '–'
-      : cpus.every((one) => one !== undefined)
-        ? share(cpus.reduce<number>((sum, one) => sum + (one ?? 0), 0))
-        : 'not known';
-    const used = token === undefined ? { calls: '–', spend: '–' } : modelUse(usage?.rows ?? [], day, token);
-    const memoryCell = !units.length
-      ? 'no service'
-      : missing === units.length
-        ? 'not known'
-        : `${missing ? 'at least ' : ''}${mib(memory)}${pct === undefined ? '' : ` (${share(pct)})`}`;
+    const cpu = !held
+      ? 'not known'
+      : !units.length
+        ? '–'
+        : cpus.every((one) => one !== undefined)
+          ? share(cpus.reduce<number>((sum, one) => sum + (one ?? 0), 0))
+          : 'not known';
+    const used =
+      token === undefined
+        ? { calls: '–', spend: '–' }
+        : day === undefined
+          ? UNKNOWN
+          : modelUse(usage?.rows ?? [], day, token);
+    const memoryCell = !held
+      ? 'not known'
+      : !units.length
+        ? 'no service'
+        : missing === units.length
+          ? 'not known'
+          : `${missing ? 'at least ' : ''}${mib(memory)}${pct === undefined ? '' : ` (${share(pct)})`}`;
     return {
-      cells: [name, memoryCell, cpu, used.calls, used.spend, token === 'shipru' ? places(found.shipru) : ''],
+      cells: [name, memoryCell, cpu, used.calls, used.spend, token === 'shipru' ? places(found.shipru, now) : ''],
       tone: (pct !== undefined && pct > OWNER_MEMORY_PCT ? 'unknown' : 'plain') as Tone,
     };
   });
@@ -356,14 +391,17 @@ export function page(found: Read, now: Date): string {
     ),
     whoUses(
       found,
-      units.services.map((row) => ({
-        unit: text(row.unit) ?? '',
-        memory: num(row.memory_current_bytes),
-        // Only a per-interval figure is CPU now; the since-start average says nothing about now.
-        cpuPct: num(row.cpu_pct_interval),
-      })),
+      units.known
+        ? units.services.map((row) => ({
+            unit: text(row.unit) ?? '',
+            memory: num(row.memory_current_bytes),
+            // Only a per-interval figure is CPU now; the since-start average says nothing about now.
+            cpuPct: num(row.cpu_pct_interval),
+          }))
+        : undefined,
       num(host.mem_total_bytes),
       `from the units record, read ${scanned}`,
+      now,
     ),
   ].join('');
 }
