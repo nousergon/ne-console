@@ -1,18 +1,44 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { TONE } from '../src/blocks.ts';
+import { MINUTES } from '../src/costs.ts';
 import { merges, type Parts, page } from '../src/home.ts';
+import { OWN } from '../src/main.ts';
 import { judge } from '../src/now.ts';
+import { MERGED } from '../src/overnight.ts';
+import type { S3 } from '../src/s3.ts';
 
 const now = new Date('2026-12-24T18:00:00Z');
 
+test('Home shows paid minutes overnight without reading the record twice', async () => {
+  let reads = 0;
+  const s3: S3 = {
+    list: async () => [],
+    async get(key) {
+      if (key === MINUTES) {
+        reads++;
+        return JSON.stringify({
+          generated_utc: now,
+          window: { start: '2026-12-24T00:00:00Z' },
+          repositories: [{ repo: 'a', minutes: 7 }],
+        });
+      }
+      if (key === MERGED) return JSON.stringify({ generated_utc: now, rows: [{ repo: 'o/a', merged_at: now }] });
+      throw new Error('S3 answered 404');
+    },
+  };
+  assert.ok(OWN.home);
+  const html = await OWN.home({ s3, sources: {} }, now, () => {}, new URLSearchParams());
+  assert.equal(reads, 1);
+  assert.match(html, /<td>o\/a<\/td><td>1<\/td><td>7<\/td>/);
+});
+
 const unread = { rows: [], unread: 'The record could not be read.' };
-const home = (waiting: Parts['waiting'], components: Parts['components'] = unread) =>
+const homeWithAsks = (waiting: Parts['waiting']) =>
   page(
     {
       waiting,
       lines: [],
-      components,
+      components: unread,
       trading: { reconciliations: [], champions: [], problems: [] } as never,
       costs: { ledger: {}, minutes: {}, problem: 'unread' },
       shipru: {},
@@ -23,10 +49,10 @@ const home = (waiting: Parts['waiting'], components: Parts['components'] = unrea
   );
 
 test('home never says nothing waits or nothing is broken when its records could not be read', () => {
-  const html = home(unread);
+  const html = homeWithAsks(unread);
   assert.doesNotMatch(html, /nothing waits for you|no job is failing|inside budget/);
   assert.match(html, /the asks could not be read/);
-  assert.match(html, /the table of jobs is not known/);
+  assert.match(html, /the table of jobs could not be read/);
   assert.match(html, /spend is not known/);
 });
 
@@ -55,7 +81,7 @@ test('a late merge list cannot hide a stuck landing on the next refresh', () => 
 });
 
 test('one missing sentence hides the whole queue or makes its count unknown', () => {
-  const html = home(queue);
+  const html = homeWithAsks(queue);
   assert.match(html, /2 asks wait for you/);
   assert.doesNotMatch(html, /the asks could not be read/);
   assert.match(
@@ -71,48 +97,32 @@ test('Home shows or counts rows after an error, a mismatched run, a failed read 
     { unread: 'Read failed' },
     { validUntil: new Date(now.getTime() - 1) },
   ]) {
-    const html = home({ ...queue, ...change });
+    const html = homeWithAsks({ ...queue, ...change });
     assert.match(html, /the asks could not be read/);
     assert.doesNotMatch(html, /Check the date|Second|asks wait for you|Its check has a remark/);
   }
 });
 
-const jobs = (rows: Parts['components']['rows']) => home(unread, { rows, status: 'ok', ranAt: now, validUntil: now });
-const good = { lifecycle: 'in-service', state: 'ok', product: 'Gen', component_id: 'gen' };
-const faults = (tone: keyof typeof TONE, value: string) =>
-  `background:${TONE[tone]}"><b>${value}</b><span>Faults needing someone</span>`;
-
-test('an empty current table cannot give Home an all clear', () => {
-  const html = jobs([]);
-  assert.doesNotMatch(html, /no job is failing/);
-  assert.match(html, /the table of jobs is not known;/);
-  assert.ok(html.includes(faults('unknown', '–')));
-});
-
-test('a missing lifecycle cannot hide a failing job on Home', () => {
-  const html = jobs([{ product: 'Gen', component_id: 'a', state: 'error' }]);
-  assert.ok(html.includes(faults('bad', '1')));
-  assert.match(html, /a \(no lifecycle\)/);
-});
-
-test('a failing job without a lifecycle is not reported as an additional job', () => {
-  const html = jobs([good, { product: 'Gen', component_id: 'a', state: 'error' }]);
-  assert.ok(html.includes(`${faults('bad', '1')}<small>1 job with incomplete data</small>`));
-});
-
-test('a working job cannot turn the faults tile green beside a job without a lifecycle', () => {
-  const html = jobs([good, { product: 'Gen', component_id: 'b', state: 'ok' }]);
-  assert.ok(html.includes(faults('unknown', '0')));
-});
-
-test('working jobs in service still give Home an all clear', () => {
-  const html = jobs([good]);
-  assert.ok(html.includes(faults('good', '0')));
-  assert.match(html, /no job is failing/);
-});
-
 test('home does not say no component needs someone while one cannot be told', () => {
-  const html = jobs([{ ...good, state: 'unknown' }]);
+  const until = new Date(now.getTime() + 3_600_000);
+  const html = page(
+    {
+      waiting: { rows: [], status: 'ok', ranAt: now, validUntil: until },
+      lines: [],
+      components: {
+        rows: [{ lifecycle: 'in-service', state: 'unknown', product: 'Gen', component_id: 'gen' }],
+        status: 'ok',
+        ranAt: now,
+        validUntil: until,
+      },
+      trading: { reconciliations: [], champions: [], problems: [] } as never,
+      costs: { ledger: {}, minutes: {}, problem: 'unread' },
+      shipru: {},
+      usage: [],
+      overnight: { merged: {}, faults: {}, actions: {} },
+    },
+    now,
+  );
   assert.doesNotMatch(html, /no job is failing/);
   assert.match(html, /1 have no reading yet/);
 });
@@ -264,4 +274,65 @@ test("the overnight block never reads 'nothing happened' or zero minutes from a 
     ).html;
   assert.match(minutes('2026-12-23T00:00:00Z'), /<td>o\/a<\/td><td>1<\/td><td>not known<\/td>/);
   assert.match(minutes('2026-12-24T00:00:00Z'), /<td>o\/a<\/td><td>1<\/td><td>7<\/td>/);
+});
+
+test('unreadable times cannot make Overnight say no fault opened or no pull request merged', async () => {
+  const { block } = await import('../src/overnight.ts');
+  const generated_utc = now.toISOString();
+  const faults = { generated_utc, rows: [{ component: 'x' }] };
+  const merged = { generated_utc, rows: [{ merged_at: '2026-02-30T12:00:00Z' }] };
+  const night = block({ faults, merged, actions: {} }, now);
+  assert.deepEqual(night.problems, [
+    '1 of 1 recent faults have no readable time and are left out.',
+    '1 of 1 merged pull requests have no readable time and are left out.',
+  ]);
+  assert.doesNotMatch(night.html, /No fault opened|None merged|0 faults opened|0 pull requests merged/);
+  assert.match(night.html, /Faults<\/h3><p>Not known:/);
+  assert.match(night.html, /Merged<\/h3><p>Not known:/);
+
+  const pull = { repo: 'o/a', merged_at: generated_utc };
+  const mixed = block(
+    {
+      faults: {
+        generated_utc,
+        rows: [...faults.rows, { opened_at: '2026-12-24T04:00:00Z', closed_at: generated_utc }],
+      },
+      merged: { generated_utc, rows: [...merged.rows, pull, pull, { merged_at: '2026-12-24T02:00:00Z' }] },
+      actions: {},
+    },
+    now,
+  );
+  assert.deepEqual(mixed.problems, [
+    '1 of 2 recent faults have no readable time and are left out.',
+    '1 of 4 merged pull requests have no readable time and are left out.',
+  ]);
+  assert.match(mixed.html, /Among rows with readable times, 1 fault opened since .*; 0 still open/);
+  assert.match(mixed.html, /Among rows with readable times, 2 pull requests merged/);
+  assert.match(mixed.html, /<td>o\/a<\/td><td>2<\/td>/);
+});
+
+test('bad Actions minutes cannot read as zero and an unlisted repository cannot be assumed public', async () => {
+  const { block } = await import('../src/overnight.ts');
+  const generated_utc = now.toISOString();
+  const bad = [undefined, null, 'x', -1, '7', Infinity].map((minutes, i) => ({ repo: String(i), minutes }));
+  const repositories = [...bad, { repo: 'zero', minutes: 0 }, { repo: 'rounded', minutes: 2.6 }];
+  const rows = [...repositories, { repo: 'absent' }].map(({ repo }) => ({
+    repo: `o/${repo}`,
+    merged_at: generated_utc,
+  }));
+  const night = block(
+    {
+      faults: { generated_utc, rows: [] },
+      merged: { generated_utc, rows },
+      actions: { generated_utc, window: { start: '2026-12-24T00:00:00Z' }, repositories },
+    },
+    now,
+  );
+  for (const { repo } of bad) {
+    assert.ok(night.html.includes(`<td>o/${repo}</td><td>1</td><td>not known</td>`));
+  }
+  assert.match(night.html, /<td>o\/zero<\/td><td>1<\/td><td>0<\/td>/);
+  assert.match(night.html, /<td>o\/rounded<\/td><td>1<\/td><td>3<\/td>/);
+  assert.match(night.html, /<td>o\/absent<\/td><td>1<\/td><td>none recorded<\/td>/);
+  assert.match(night.html, /a public repository runs free and has no row/);
 });

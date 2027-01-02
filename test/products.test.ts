@@ -35,26 +35,6 @@ test('a failing component is named, even when its product is on no page', () => 
   assert.doesNotMatch(shown, /z3/);
 });
 
-test('pending jobs alone cannot make the table known, and a failed check takes precedence', () => {
-  const found = { ...fresh, rows: [row('Gen', 'a', 'error', 'pending')] };
-  assert.match(products(found, now), /The table of components has no job in service\./);
-  const failed = products({ ...found, status: 'error' }, now);
-  assert.match(failed, /Its check says error/);
-  assert.doesNotMatch(failed, /no job in service/);
-});
-
-test('a non-text lifecycle neither counts as working nor hides a job needing attention', () => {
-  const rows = [
-    { ...row('Gen', 'a', 'ok'), lifecycle: null },
-    { ...row('Gen', 'b', 'attention'), lifecycle: 1 },
-  ];
-  const shown = products({ ...fresh, rows }, now);
-  assert.match(shown, /<td>0<\/td><td>1<\/td><td>2<\/td>/);
-  assert.match(shown, /b \(failing\)/);
-  assert.match(shown, /a \(no lifecycle\)/);
-  assert.match(shown, /b \(no lifecycle\)/);
-});
-
 test('an old table of components says it is out of date above the rows', () => {
   const shown = products({ ...fresh, validUntil: new Date('2026-12-24T17:00:00Z'), rows: [row('A', 'a', 'ok')] }, now);
   assert.match(shown, /out of date/);

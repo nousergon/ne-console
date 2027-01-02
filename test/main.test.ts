@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
+import { runInNewContext } from 'node:vm';
 import { OWN, serve } from '../src/main.ts';
 import { MENU } from '../src/menu.ts';
 import { render } from '../src/page.ts';
@@ -147,4 +148,106 @@ test('the tile route under the base serves uncached JSON and distinguishes a til
   } finally {
     server.close();
   }
+});
+
+test('a failed refresh warns once since the last good read and a late answer cannot undo recovery', async () => {
+  const server = serve(() => {});
+  const html = await new Promise<string>((end) => {
+    server.emit('request', { url: '/p/home' }, { writeHead: () => ({ end }) });
+  });
+  const script = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1];
+  assert.ok(script);
+
+  type Line = { className: string; textContent: string; remove(): void };
+  const above = new Set<Line>();
+  const opened: string[] = [];
+  const own = {
+    innerHTML: 'green',
+    before: (line: Line) => above.add(line),
+    querySelectorAll: (selector: string) => (selector === 'details[id][open]' ? [{ id: 'more' }] : []),
+  };
+  let refresh: () => Promise<void> = async () => assert.fail('No refresh scheduled');
+  let minute = 3;
+  let answer = async () => new Response('error', { status: 502 });
+  let timeout = 0;
+  let expired = false;
+  runInNewContext(script, {
+    Date: class extends Date {
+      constructor() {
+        super(2026, 0, 1, 9, minute);
+      }
+    },
+    document: {
+      getElementById: (id: string) =>
+        id === 'own' ? own : { setAttribute: (name: string) => opened.push(`${own.innerHTML} ${id} ${name}`) },
+      createElement: (tag: string) => {
+        assert.equal(tag, 'p');
+        return {
+          className: '',
+          textContent: '',
+          remove() {
+            above.delete(this);
+          },
+        };
+      },
+    },
+    AbortSignal: {
+      timeout: (ms: number) => {
+        timeout = ms;
+        return expired ? AbortSignal.abort(new DOMException('', 'TimeoutError')) : AbortSignal.timeout(ms);
+      },
+    },
+    fetch: (_url: string, options: RequestInit) => {
+      options.signal?.throwIfAborted();
+      return answer();
+    },
+    setInterval: (tick: typeof refresh) => {
+      refresh = tick;
+    },
+  });
+  function warned(time: string, content: string) {
+    assert.equal(own.innerHTML, content);
+    assert.equal(above.size, 1);
+    const [line] = above;
+    assert.equal(line?.className, 'problem');
+    assert.equal(line?.textContent, `This page could not refresh since ${time}. What it shows may be old.`);
+  }
+  for (minute = 4; minute < 14; minute++) {
+    await refresh();
+    warned('09:03', 'green');
+  }
+  assert.equal(timeout, 60_000);
+
+  const delayed = Promise.withResolvers<Response>();
+  answer = () => delayed.promise;
+  const older = refresh();
+  minute++;
+  answer = async () => new Response('fresh');
+  await refresh();
+  delayed.resolve(new Response('old'));
+  await older;
+  assert.equal(own.innerHTML, 'fresh');
+  assert.equal(above.size, 0);
+  assert.deepEqual(opened, ['fresh more open']);
+
+  for (const failure of [
+    async () => {
+      throw new TypeError('offline');
+    },
+    async () => Object.defineProperty(new Response('sign in'), 'redirected', { value: true }),
+    async () => new Response(''),
+  ]) {
+    answer = failure;
+    minute++;
+    await refresh();
+    warned(`09:${minute - 1}`, 'fresh');
+    answer = async () => new Response('fresh');
+    minute++;
+    await refresh();
+    assert.equal(above.size, 0);
+  }
+  expired = true;
+  minute++;
+  await refresh();
+  warned(`09:${minute - 1}`, 'fresh');
 });

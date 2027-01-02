@@ -95,7 +95,7 @@ test('an empty or failed listing leaves closed months unknown without hiding cur
 function january(day: string, lines: object[] = []) {
   const at = new Date(`2027-01-${day}T12:00:00Z`);
   const rows = [{ line_id: 'total', billing_period: '2027-01', mtd_usd: null }, ...lines];
-  return text(page({ ledger: { generated_utc: at.toISOString(), rows }, minutes: {} }, at)).split('\n')[0] ?? '';
+  return text(page({ ledger: { generated_utc: at.toISOString(), rows }, minutes: {} }, at));
 }
 
 const unavailable = { line_id: 'aws-subtotal', service: 'AWS (subtotal)', verdict: 'Spend unavailable' };
@@ -104,15 +104,18 @@ const subscription = { line_id: 'plan', verdict: 'Too early to tell' };
 test('the first two days explain missing AWS figures without listing individual lines', () => {
   const headline =
     "[AMBER, not known] January's first AWS figures arrive on the 2nd or 3rd; until then this month's spend is not known.";
-  assert.equal(january('01', [subscription]), headline);
-  assert.equal(
+  for (const out of [
+    january('01', [subscription]),
     january('02', [unavailable, subscription, { provider: 'aws', billing_period: '2026-12', mtd_usd: 7 }]),
-    headline,
-  );
+  ]) {
+    assert.equal(out.split('\n')[0], headline);
+    assert.doesNotMatch(out, /Spend not known:/);
+  }
 });
 
 test('late AWS figures give a reason and line states in words after day two', () => {
-  for (const headline of [january('03', [unavailable, subscription]), january('10', [subscription])]) {
+  for (const out of [january('03', [unavailable, subscription]), january('10', [subscription])]) {
+    const headline = out.split('\n')[0] ?? '';
     assert.match(headline, /spend is not known because the AWS export has no figures for January/);
     assert.match(headline, /plan \(too early to tell\)/);
     assert.doesNotMatch(headline, /verdict|first AWS figures|"/);
@@ -128,4 +131,52 @@ test('a reported zero or a broken AWS row cannot be explained away as a late exp
     { ...unavailable, verdict: 'Stale data' },
   ])
     assert.doesNotMatch(january('01', [unavailable, row]), /first AWS figures/);
+});
+
+test('missing spend without a budget cannot pass as nothing spent or leave the month green', () => {
+  const generated_utc = now.toISOString();
+  const total = { line_id: 'total', mtd_usd: 7, budget_usd: 20, forecast_usd: 10 };
+  const plan = { line_id: 'plan', service: 'Plan', verdict: 'No budget' };
+  const view = (mtd_usd: number | null) =>
+    text(
+      page(
+        {
+          ledger: { generated_utc, rows: [total, { ...plan, mtd_usd }] },
+          health: { generated_utc, reconciliation: 'pass', aws_ledger_usd: 7, aws_reference_usd: 7, aws_gap_usd: 0 },
+          minutesCheck: { generated_utc, status: 'ok', findings: [] },
+          minutes: {
+            generated_utc,
+            window: { start: generated_utc },
+            total_minutes: 1,
+            projected_minutes: 2,
+            daily_cap: 10,
+            repositories: [],
+            complete: true,
+          },
+        },
+        now,
+      ),
+    );
+  const absent = view(null);
+  assert.match(absent, /^\[AMBER, not known\]/);
+  assert.match(absent, /## Lines this month/);
+  assert.match(absent, /Spend not known: Plan\./);
+  assert.match(absent, /\| Plan \| – \| – \| – \| No budget \|/);
+  assert.doesNotMatch(absent, /nothing spent|spends with no budget/);
+  const zero = view(0);
+  assert.match(zero, /^\[GREEN\]/);
+  assert.match(zero, /nothing spent this month: Plan\./);
+  assert.doesNotMatch(zero, /Spend not known|\| Plan \|/);
+});
+
+test('even an over-budget line with malformed spend follows measured lines', () => {
+  const rows = [
+    { line_id: 'total', mtd_usd: null },
+    { line_id: 'extra', verdict: 'Going over', mtd_usd: '0' },
+    { service: 'Plan', verdict: 'On track' },
+    { service: 'Meter', verdict: 'On track', mtd_usd: 2 },
+  ];
+  const out = text(page({ ledger: { generated_utc: now.toISOString(), rows }, minutes: {} }, now));
+  assert.match(out, /Spend not known: extra, Plan\./);
+  assert.match(out, /\| Meter \| \$2 .*\n\| extra .*\| – .*\n\| Plan \| – /);
 });
