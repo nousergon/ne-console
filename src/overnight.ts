@@ -11,8 +11,6 @@ import type { S3 } from './s3.ts';
 
 export const MERGED = 'ops/checks/issue-ledger/merged.json';
 export const FAULTS = 'ops/checks/alerts-catalog-load/recent.json';
-/** Paid GitHub Actions minutes so far today (UTC), by private repository; public repositories run free. */
-export const ACTIONS = 'ops/checks/actions-workflows/today.json';
 /** Both files are written hourly; past this they say nothing about the night. */
 const MAX_MS = 3 * 3_600_000;
 /** Faults shown by name, still open first and newest first; the rest are counted. */
@@ -20,9 +18,9 @@ const SHOWN = 12;
 
 export type Read = { merged: Json; faults: Json; actions: Json };
 
-export async function read(s3: S3 | undefined): Promise<Read> {
-  const [merged, faults, actions] = await Promise.all([json(s3, MERGED), json(s3, FAULTS), json(s3, ACTIONS)]);
-  return { merged, faults, actions };
+export async function read(s3: S3 | undefined): Promise<Omit<Read, 'actions'>> {
+  const [merged, faults] = await Promise.all([json(s3, MERGED), json(s3, FAULTS)]);
+  return { merged, faults };
 }
 
 /**
