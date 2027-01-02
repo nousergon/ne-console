@@ -1,14 +1,15 @@
 /**
  * Resources: for each thing the fleet can run out of, its capacity, its use, what is left and whether it is near the
- * limit. It reads only records other pages already read (the units scan and size check, the plan meters, the Actions
- * meter, Shipru's report), so each figure says the time of its reading rather than pretending to be live.
+ * limit. Its rows read the records other pages already read (the units scan and size check, the plan meters, the
+ * Actions meter, Shipru's report); a second table reads the server itself (live.ts). Each figure gives its read time.
  */
 import { heading, type Signal, type Tile, type Tone, table, top } from './blocks.ts';
 import { actionsToday } from './costs.ts';
+import { FRESH_MS, type Live } from './live.ts';
 import { appDay } from './models.ts';
 import { html } from './page.ts';
 import { type Read as Box, disk, scan } from './platform.ts';
-import { clock, fresh, instant, type Json, list, num, object, text } from './record.ts';
+import { clock, clockSecond, fresh, instant, type Json, list, num, object, text } from './record.ts';
 import type { Read as Usage } from './router.ts';
 import { inHand, latestTries, SHIPRU_MAX_MS } from './shipru.ts';
 import { read as switchesIn } from './switches.ts';
@@ -21,11 +22,13 @@ const WEEK_MS = 7 * 86_400_000;
 /** Shipru reads its GitHub limit from every answer; a reading older than this says nothing about now. */
 const LIMIT_MAX_MS = 30 * 60_000;
 
+/** `live` is the server's own reading (live.ts): shown beside the record's rows, never in place of them. */
 export type Read = {
   box: Box;
   meters: Meters;
   minutes: Json;
   shipru: Json;
+  live?: Live | undefined;
   /** The router's usage table, judged by the Models page's rules (models.ts appDay). */
   usage?: Usage | undefined;
   /** `Name=token;…` (CONSOLE_RESOURCE_OWNERS): who owns which services and which router app. */
@@ -143,6 +146,61 @@ export function githubLimit(report: Json, now: Date): Row {
     pct: limit > 0 ? (100 * (limit - remaining)) / limit : undefined,
     ...(resets === undefined ? {} : { note: `resets ${clock(new Date(resets))}` }),
   };
+}
+
+/**
+ * The server now, from its own kernel files: memory in use and CPU busy, each with the second it was read. A reading
+ * 10 s old or older when the page is written is not shown, so the figure beside it is never older than its time says.
+ */
+export function serverNow(live: Live | undefined, now: Date): string {
+  const young = live && now.getTime() - live.at < FRESH_MS ? live : undefined;
+  const title = heading('The server now');
+  if (!young)
+    return `${title}<p>Not known: the server has not been read in the last ${FRESH_MS / 1000} s. The rows above are the record's.</p>`;
+  const at = clockSecond(new Date(young.at));
+  const { memTotal, memAvailable, cpus, cpuPct, span } = young;
+  const memory: Row =
+    memTotal !== undefined && memAvailable !== undefined && memTotal > 0
+      ? {
+          name: 'Memory in use',
+          capacity: gib(memTotal),
+          used: gib(memTotal - memAvailable),
+          left: gib(memAvailable),
+          at,
+          pct: (100 * (memTotal - memAvailable)) / memTotal,
+        }
+      : { name: 'Memory in use', capacity: 'not known', used: '–', left: '–', at, note: 'the kernel gave no total' };
+  const cpu: Row =
+    cpus !== undefined && cpuPct !== undefined && span !== undefined
+      ? {
+          name: 'CPU busy',
+          capacity: `${cpus} vCPUs`,
+          used: share(cpuPct),
+          left: `${Math.max(0, cpus * (1 - cpuPct / 100)).toFixed(2)} vCPUs`,
+          at,
+          pct: cpuPct,
+          note: `over the ${(span / 1000).toFixed(0)} s before`,
+        }
+      : {
+          name: 'CPU busy',
+          capacity: cpus === undefined ? 'not known' : `${cpus} vCPUs`,
+          used: '–',
+          left: '–',
+          at,
+          note: 'needs two readings under a minute apart',
+        };
+  return [
+    title,
+    `<p class="note">Read from the server's own kernel files, at most every ${FRESH_MS / 2000} s, each to the second it was read. These do not replace the rows above, which are the records'.</p>`,
+    table(
+      ['Resource', 'Capacity', 'Used', 'Left', 'Read', 'Sign', 'Note'],
+      [memory, cpu].map((row) => ({
+        cells: [row.name, row.capacity, row.used, row.left, row.at, words(row), row.note ?? ''],
+        tone: ROW[sign(row)],
+      })),
+      'No figure.',
+    ),
+  ].join('');
 }
 
 type Owner = { name: string; token: string };
@@ -349,7 +407,7 @@ export function page(found: Read, now: Date): string {
   ];
   return [
     top(`${said}.`, 'plain', numbers, { signals }),
-    `<p class="note">What the fleet can run out of: each resource's capacity, its use, what is left, and a sign from ${NEAR}% used (near the limit) and ${AT}% (at it). A plan counts as near when its pace would reach the limit before it resets, and Actions minutes by today's projection. Every figure gives the time it was read; none is live.</p>`,
+    `<p class="note">What the fleet can run out of: each resource's capacity, its use, what is left, and a sign from ${NEAR}% used (near the limit) and ${AT}% (at it). A plan counts as near when its pace would reach the limit before it resets, and Actions minutes by today's projection. Every figure gives the time it was read.</p>`,
     table(
       ['Resource', 'Capacity', 'Used', 'Left', 'Read', 'Sign', 'Note'],
       rows.map((row) => ({
@@ -372,5 +430,6 @@ export function page(found: Read, now: Date): string {
       `from the units record, read ${scanned}`,
       now,
     ),
+    serverNow(found.live, now),
   ].join('');
 }
