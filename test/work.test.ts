@@ -1,12 +1,47 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { serve } from '../src/main.ts';
+import { OWN, serve } from '../src/main.ts';
 import { text } from '../src/text.ts';
 import { gather, LEDGER_ROWS, limits, MIN_SAMPLES, page, slice } from '../src/work.ts';
 
 const now = new Date('2026-12-26T20:00:00Z');
 const SHIPRU = 'sample/shipru.json';
 const at = '2026-12-26T19:55:00Z';
+
+test('Home, Work and Shipru share one read even when the board was opened later', async () => {
+  let gets = 0;
+  const records = {
+    sources: { shipru: SHIPRU },
+    s3: {
+      list: async () => [],
+      get: async (key: string) => {
+        if (key !== SHIPRU) throw new Error('NoSuchKey');
+        return JSON.stringify({
+          ran_at: at,
+          generated_utc: at,
+          rows: [
+            { table: 'feed', worker: 'ok' },
+            { table: 'issue', item: `o/run#${++gets}`, stage: 'drafting', ended: null },
+          ],
+        });
+      },
+    },
+  };
+  const render = async (slug: string, seconds: number) => {
+    const page = OWN[slug];
+    assert.ok(page);
+    return page(records, new Date(now.getTime() + seconds * 1000), () => {}, new URLSearchParams());
+  };
+  assert.match(await render('home', 0), /run#1/);
+  assert.equal(gets, 1);
+  assert.match(await render('work', 10), /run#1/);
+  assert.equal(gets, 1);
+  assert.match(await render('shipru', 31), /run#2/);
+  assert.match(await render('work', 31), /run#2/);
+  assert.equal(gets, 2);
+  assert.match(await render('work', 62), /run#3/);
+  assert.equal(gets, 3);
+});
 
 test('time colours stay off until a step has enough measured times, so a guess never turns a card red', () => {
   const few = Array.from({ length: MIN_SAMPLES - 1 }, () => 10);
