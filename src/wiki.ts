@@ -10,7 +10,7 @@ const INDEX = 'index.md';
 const EXPERTS = 'experts/';
 
 type Page = { path: string; name: string; description: string; updated: string; body: string };
-type Read = { commit: string; made: number; pages: Map<string, Page> } | { problem: string };
+export type Read = { commit: string; made: number; pages: Map<string, Page> } | { problem: string };
 
 export async function read(s3: S3 | undefined): Promise<Read> {
   const found = await json(s3, SNAPSHOT);
@@ -54,8 +54,16 @@ const links = (pages: Page[]): string =>
         `${link('page', path, name)} (${html(path)})${description ? ` — ${html(description)}` : ''}${updated ? ` — Updated ${html(updated)}` : ''}`,
     ),
   );
-// HTML strips the first newline after <pre>; supply one so the body's own first newline survives.
-const body = (page: Page): string => `${heading(page.name)}<pre>\n${html(page.body).replace(/\r/g, '&#13;')}</pre>`;
+/** A page's text as it was written. HTML strips the first newline after <pre>, so supply one for the body's own. */
+export const literal = (page: Page): string => `<pre>\n${html(page.body).replace(/\r/g, '&#13;')}</pre>`;
+const body = (page: Page): string => heading(page.name) + literal(page);
+
+/** Why a snapshot made at this time can't be trusted now, if it can't. */
+export function late(made: number, now: Date): string | undefined {
+  const age = now.getTime() - made;
+  if (age < 0) return 'the snapshot time is in the future';
+  return age > MAX_AGE_HOURS * 3_600_000 ? `the snapshot is older than ${MAX_AGE_HOURS} hours` : undefined;
+}
 
 export function page(found: Read, now: Date, query: URLSearchParams): string {
   const askedPage = query.get('page');
@@ -69,16 +77,11 @@ export function page(found: Read, now: Date, query: URLSearchParams): string {
 
   const made = new Date(found.made);
   const age = now.getTime() - found.made;
-  const late =
-    age < 0
-      ? 'the snapshot time is in the future'
-      : age > MAX_AGE_HOURS * 3_600_000
-        ? `the snapshot is older than ${MAX_AGE_HOURS} hours`
-        : undefined;
+  const old = late(found.made, now);
   const when = age < 0 ? 'in the future' : ago(made.toISOString(), now);
   const top = verdict(
-    `Snapshot of ${found.commit.slice(0, 7)} made ${clock(made)}, ${when}.${late ? ` Out of date: ${late}.` : ''}`,
-    late ? 'unknown' : 'plain',
+    `Snapshot of ${found.commit.slice(0, 7)} made ${clock(made)}, ${when}.${old ? ` Out of date: ${old}.` : ''}`,
+    old ? 'unknown' : 'plain',
   );
 
   if (askedPage !== null) {

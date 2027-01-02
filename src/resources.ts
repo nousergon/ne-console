@@ -205,10 +205,10 @@ export function page(found: Read, now: Date): string {
         : `${exact ? '' : 'at most '}${Math.max(0, actions.cap - actions.used)}`,
     at: actions.problem || generated === undefined ? 'not known' : clock(new Date(generated)),
     ...(floor !== undefined && (exact || floor >= AT) ? { pct: floor } : {}),
-    heading: actions.cap !== undefined && actions.projected !== undefined && actions.projected > actions.cap,
+    heading: actions.cap !== undefined && actions.judged !== undefined && actions.judged > actions.cap,
     note:
       actions.problem ??
-      `heading for ${actions.projected ?? '–'} by the end of the UTC day${exact ? '' : '; the count is incomplete, so the sign is not known below the limit'}`,
+      `${actions.headingFor}${actions.projected === undefined ? '' : ' by the end of the UTC day'}${exact ? '' : '; the count is incomplete, so the sign is not known below the limit'}`,
   };
   const rows = [memory, cpu, diskRow, ...plans, minutes, githubLimit(found.shipru, now)];
   const signals: Signal[] = rows.map((row) => [row.name, TONE[sign(row)]]);

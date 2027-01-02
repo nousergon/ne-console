@@ -153,7 +153,6 @@ function history(months: Closed[]): string {
 export function actionsToday(found: Json, now: Date) {
   const minutesRead = fresh(found, now, MINUTES_MAX_MS, 'GitHub Actions minutes record', {
     total_minutes: 'number',
-    projected_minutes: 'number',
     daily_cap: 'number',
     repositories: 'list',
   });
@@ -169,12 +168,26 @@ export function actionsToday(found: Json, now: Date) {
       : undefined);
   const cap = num(minutes.daily_cap);
   const projected = num(minutes.projected_minutes);
+  // In the first hour of a UTC day the meter counts but projects nothing yet, and says so with null. The count itself
+  // is then what is held against the cap. An incomplete count has no projection either and stays unknown.
+  const early = minutes.complete === true && minutes.projected_minutes === null;
+  const judged = projected ?? (early ? num(minutes.total_minutes) : undefined);
+  const headingFor = early ? 'too early in the day to project' : `heading for ${projected ?? '–'}`;
   // An incomplete count is a floor: said as "at least", never as the figure.
   const soFar =
     num(minutes.total_minutes) === undefined
       ? '–'
       : `${minutes.complete === true ? '' : 'at least '}${num(minutes.total_minutes)}`;
-  return { minutes, problem: minutesProblem, cap, projected, soFar, used: num(minutes.total_minutes) };
+  return {
+    minutes,
+    problem: minutesProblem,
+    cap,
+    projected,
+    judged,
+    headingFor,
+    soFar,
+    used: num(minutes.total_minutes),
+  };
 }
 
 const verdictWords = (row: Json) => text(row.verdict).replace(/[_-]+/g, ' ').trim().toLowerCase();
@@ -256,17 +269,17 @@ export function page(found: Read, now: Date): string {
   );
   // A line verdict the page does not know is not read as fine.
   const strange = rows.filter((row) => row.line_id !== 'total' && !KNOWN_VERDICTS.has(text(row.verdict)));
-  const { minutes, problem: minutesProblem, cap, projected, soFar } = actionsToday(found.minutes, now);
+  const { minutes, problem: minutesProblem, cap, soFar, judged, headingFor } = actionsToday(found.minutes, now);
   const heading = forecast !== undefined && budget !== undefined && forecast > budget;
   // The month is known only from a current ledger that gives spend, budget and forecast.
   const known = spent !== undefined && budget !== undefined && forecast !== undefined;
-  const minutesOver = projected !== undefined && cap !== undefined && projected > cap;
+  const minutesOver = judged !== undefined && cap !== undefined && judged > cap;
   // A line over budget now is bad; a line on stale data leaves the month not known (blocks.ts worst).
   const overNow = rows.some((row) => row.line_id !== 'total' && text(row.verdict) === 'Over budget now');
   const tone: Tone = worst(
     heading || overNow ? 'bad' : !known ? 'unknown' : 'good',
     over.length || staleLines.length || strange.length || unbudgeted.length ? 'unknown' : 'good',
-    projected === undefined || cap === undefined ? 'unknown' : minutesOver ? 'bad' : 'good',
+    judged === undefined || cap === undefined ? 'unknown' : minutesOver ? 'bad' : 'good',
   );
   const aws = missingAws(rows, total, now);
   const month = known
@@ -274,7 +287,7 @@ export function page(found: Read, now: Date): string {
     : (aws?.reason ?? `This month's spend is not known`);
   const said = aws?.early
     ? `${month}.`
-    : `${month}; ${soFar} paid GitHub Actions minutes today across the whole organisation, heading for ${projected ?? '–'} of ${cap ?? '–'}.`;
+    : `${month}; ${soFar} paid GitHub Actions minutes today across the whole organisation, ${headingFor}; the cap is ${cap ?? '–'}.`;
   const usage = list(ledger.value.usage).map((row) => {
     const points = Object.entries(object(row.used_pct)).filter(([, value]) => typeof value === 'number');
     return { label: text(row.label) || text(row.model), used: num(points.at(-1)?.[1]), resets: text(row.week_resets) };
@@ -302,8 +315,8 @@ export function page(found: Read, now: Date): string {
     {
       label: 'Paid GitHub Actions minutes today, whole organisation',
       value: soFar,
-      note: `heading for ${projected ?? '–'}; cap ${cap ?? '–'}; their dollars are the GitHub (org) line`,
-      tone: projected === undefined || cap === undefined ? 'unknown' : minutesOver ? 'bad' : 'good',
+      note: `${headingFor}; cap ${cap ?? '–'}; their dollars are the GitHub (org) line`,
+      tone: judged === undefined || cap === undefined ? 'unknown' : minutesOver ? 'bad' : 'good',
     },
     ...usage.map(
       (row): Tile => ({

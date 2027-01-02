@@ -45,19 +45,62 @@ function certificates(t: TestContext) {
 test('Access keys expire after one hour and a failed refresh cannot authorize with old keys', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   const calls = certificates(t);
-  const check = access(env);
+  const check = access(env).authorize;
   assert.ok(check);
   await Promise.all([check(origin, token()), check(origin, token())]);
   assert.equal(calls(), 1);
   t.mock.timers.tick(3_600_000);
   const fail = t.mock.method(globalThis, 'fetch', async () => new Response('', { status: 503 }));
-  assert.ok((await check(origin, token())).reason);
+  assert.deepEqual(await check(origin, token()), { reason: 'keys_unavailable' });
   fail.mock.restore();
   assert.deepEqual(await check(origin, token({ aud: 'console' })), { email });
   assert.equal(calls(), 2);
 });
 
-function start(t: TestContext, base = '') {
+test('a key service that is down or answers nonsense reads as a bad token', async (t) => {
+  for (const answer of [
+    () => new Response('', { status: 500 }),
+    () => new Response('<html>'),
+    () => Response.json({ keys: [] }),
+    () => Promise.reject(new Error('private')),
+  ]) {
+    const mock = t.mock.method(globalThis, 'fetch', async () => answer());
+    assert.deepEqual(await access(env).authorize?.(origin, token()), { reason: 'keys_unavailable' });
+    assert.deepEqual(await access(env).authorize?.(origin, 'a.b'), { reason: 'invalid_token' });
+    mock.mock.restore();
+  }
+});
+
+test('a writer is refused because an email is written in another case', async (t) => {
+  certificates(t);
+  const named = { ...env, CONSOLE_WRITERS: 'A.Person@Example.invalid' };
+  for (const email of ['a.person@example.invalid', 'A.PERSON@example.invalid']) {
+    assert.deepEqual(await access(named).authorize?.(origin, token({ email })), { email });
+  }
+  assert.deepEqual(await access(named).authorize?.(origin, token()), { reason: 'not_allowed' });
+});
+
+test('a wrong setting turns the forms off and nobody is told which one', async (t) => {
+  const wrong = {
+    CONSOLE_ACCESS_TEAM: ['https://team.invalid', 'team.invalid/'],
+    CONSOLE_ORIGIN: [`${origin}/`, `${origin}/next`, 'console.invalid', 'null'],
+    CONSOLE_WRITERS: [' , '],
+  };
+  for (const [setting, values] of Object.entries(wrong)) {
+    for (const value of values) {
+      const found = config({ ...env, [setting]: value });
+      assert.deepEqual([found.invalid, found.authorize], [[setting], undefined], value);
+    }
+  }
+  const { page, events, post } = start(t, '', { CONSOLE_ORIGIN: `${origin}/` });
+  assert.deepEqual(events, [{ event: 'setting_invalid', setting: 'CONSOLE_ORIGIN' }]);
+  const html = await page();
+  assert.match(html, /CONSOLE_ORIGIN is not valid/);
+  assert.doesNotMatch(html, /<form|console\.invalid/);
+  assert.equal((await post()).text, 'config');
+});
+
+function start(t: TestContext, base = '', settings: NodeJS.ProcessEnv = {}) {
   certificates(t);
   const events: unknown[] = [];
   const puts: string[] = [];
@@ -68,7 +111,7 @@ function start(t: TestContext, base = '') {
   ];
   const state = { read_at: new Date().toISOString(), models };
   const s3: S3 = { list: async () => [], get: async () => JSON.stringify(state) };
-  const podcast = config(env);
+  const podcast = config({ ...env, ...settings });
   podcast.store = {
     list: async () => [],
     async get(key) {
@@ -110,7 +153,8 @@ test('missing write configuration leaves the model list readable and disables PO
   const { page, post, podcast, puts, send } = start(t);
   assert.match((await send('/text/morning-signal')).text, /Model list\nOther, another\nGPT Sol, subscription/);
   for (const key of ['CONSOLE_ACCESS_TEAM', 'CONSOLE_ACCESS_AUD', 'CONSOLE_WRITERS', 'CONSOLE_ORIGIN']) {
-    assert.equal(config({ ...env, [key]: ' ' }).authorize, undefined);
+    const { authorize, invalid } = config({ ...env, [key]: ' ' });
+    assert.deepEqual([authorize, invalid], [undefined, []]);
   }
   delete podcast.authorize;
   assert.doesNotMatch(await page(), /<form/);

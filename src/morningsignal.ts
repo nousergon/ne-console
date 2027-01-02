@@ -23,9 +23,8 @@ export function config(env: NodeJS.ProcessEnv) {
   }
   const name = configured('CONSOLE_PODCAST_BUCKET');
   const region = configured('CONSOLE_PODCAST_REGION');
-  const authorize = access(env);
   return {
-    ...(authorize && { authorize }),
+    ...access(env),
     store: name && region ? bucket(name, region) : undefined,
     feed: configured(FEED),
     models: configured('CONSOLE_MODEL_LIST'),
@@ -151,7 +150,7 @@ export async function read(records: S3 | undefined, source: Config, now: Date) {
       })),
     ),
   ]);
-  return { pick, models, feed: published, decisions, missing: source.missing };
+  return { pick, models, feed: published, decisions, missing: source.missing, invalid: source.invalid };
 }
 
 const zone = { timeZone: 'America/Los_Angeles' };
@@ -239,7 +238,10 @@ export function page(found: Awaited<ReturnType<typeof read>>, now: Date, action?
       : '';
   return [
     verdict(INTRO, !available?.length || !found.feed || model.startsWith(UNKNOWN) ? 'unknown' : 'plain'),
-    problems(found.missing.map((key) => `${key} is missing.`)),
+    problems([
+      ...found.missing.map((key) => `${key} is missing.`),
+      ...found.invalid.map((key) => `${key} is not valid, so no model can be picked here.`),
+    ]),
     heading('Model now'),
     `<p>${html(model)}</p>`,
     heading('Model list'),
