@@ -1,24 +1,29 @@
 /**
- * The new Crucible beside today's engine: whether its evening run builds the same book, and how its own book does.
+ * The new Crucible beside today's engine: whether its evening run builds the same book, how its own book does, and its last live day.
  * A section of the Crucible page. The engine trades nothing, so nothing here sets the page's verdict.
  */
-import { heading, type Tile, table, tiles, usd } from './blocks.ts';
+import { heading, problems, type Tile, table, tiles, usd } from './blocks.ts';
 import { html } from './page.ts';
-import { DAILY_MAX_MS, fresh, type Json, json, list, num, text } from './record.ts';
+import { DAILY_MAX_MS, fresh, type Json, json, list, missing, num, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 export const KEYS = {
   evening: 'ops/checks/ne-crucible-evening/rows.json',
   scores: 'ops/checks/ne-crucible-scores/latest.json',
+  live: 'ops/checks/ne-crucible-live/latest.json',
 };
 /** The newest trading days the evening comparison is judged over. */
 export const DAYS = 20;
 
-export type Read = { evening: Json; scores: Json };
+export type Read = { evening: Json; scores: Json; live: Json };
 
 export async function read(s3: S3 | undefined): Promise<Read> {
-  const [evening, scores] = await Promise.all([json(s3, KEYS.evening), json(s3, KEYS.scores)]);
-  return { evening, scores };
+  const [evening, scores, live] = await Promise.all([
+    json(s3, KEYS.evening),
+    json(s3, KEYS.scores),
+    json(s3, KEYS.live),
+  ]);
+  return { evening, scores, live };
 }
 
 const NOT_KNOWN = 'not known';
@@ -137,7 +142,28 @@ function book(found: Json, now: Date): string {
   ].join('');
 }
 
-/** The section, each record judged on its own: one that is missing or old shows its reason, and the other still shows. */
+function live(found: Json, now: Date): string {
+  const { value, problem } = fresh(found, now, DAILY_MAX_MS, 'last live day', {
+    rows: 'list',
+    summary: 'string',
+    findings: 'list',
+  });
+  if (problem) return problems([problem]);
+  const lines = list(value.findings).map(
+    (finding) =>
+      missing(finding, { key: 'string', detail: 'string' }, 'live finding') ??
+      `${text(finding.key)}: ${text(finding.detail)}`,
+  );
+  return `<p>${html(text(value.summary))}</p>${problems(lines)}`;
+}
+
+/** Each record is judged on its own so the others still show when one is missing or old. */
 export function section(found: Read, now: Date): string {
-  return [heading("The new Crucible, beside today's"), evening(found.evening, now), book(found.scores, now)].join('');
+  return [
+    heading("The new Crucible, beside today's"),
+    evening(found.evening, now),
+    book(found.scores, now),
+    heading('The last live day'),
+    live(found.live, now),
+  ].join('');
 }
