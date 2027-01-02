@@ -11,8 +11,8 @@ import type { Line } from './now.ts';
 import { table as running } from './now.ts';
 import { type Read as Overnight, block as overnightBlock, since } from './overnight.ts';
 import { html } from './page.ts';
-import { count, products } from './products.ts';
-import { clock, fresh, type Json, list, num, problem, pullRequest, type Record_, text } from './record.ts';
+import { jobTable, products } from './products.ts';
+import { clock, fresh, type Json, list, num, pullRequest, type Record_, text } from './record.ts';
 import { SHIPRU_MAX_MS, night as shipruNightOf } from './shipru.ts';
 import { type Meters, tile as usageTile } from './usage.ts';
 
@@ -46,15 +46,20 @@ export function page(parts: Parts, now: Date): string {
   // A record that can't be read or is out of date says so: an empty list never reads as nothing to do, and an old
   // list's rows are not counted as current.
   const asksUnknown = !usable(parts.waiting, now);
-  const partsUnknown = problem(parts.components, now, 'table of components') !== undefined;
+  const { reason, counted } = jobTable(parts.components, now);
+  const partsUnknown = reason && 'the table of jobs is not known';
   const unmet = asksUnknown ? 0 : waiting(parts.waiting.rows, now);
-  const counted = partsUnknown ? [] : count(parts.components);
   const broken = counted.reduce((sum, line) => sum + line.bad.length, 0);
   // Components judged by one check share one fault: the number counts the failing checks, so one fault is not counted
   // once per component it touches.
   const faults = new Set(counted.flatMap((line) => line.checks)).size;
   const shared = broken > faults ? ` across ${broken} jobs` : '';
   const unknown = counted.reduce((sum, line) => sum + line.unknown.length, 0);
+  // A failing job can itself lack a lifecycle, so these need not be additional jobs.
+  const incomplete =
+    broken && unknown
+      ? `${unknown} job${unknown === 1 ? '' : 's'} with incomplete data`
+      : `${unknown} more jobs with no reading yet`;
   // The same records and the same rules as the Crucible and Costs pages.
   const { day, sent, filled, checked, clean, trouble: tradingTrouble, tone: tradingTone } = lastDay(parts.trading, now);
   const tradedWell = tradingTone === 'good';
@@ -81,13 +86,10 @@ export function page(parts: Parts, now: Date): string {
         : unmet
           ? `${unmet} asks wait for you`
           : 'nothing waits for you',
-    partsUnknown
-      ? 'the table of jobs could not be read'
-      : broken
-        ? `${faults} fault${faults === 1 ? '' : 's'} need someone${shared}`
-        : unknown
-          ? `no job is known to be failing, but ${unknown} have no reading yet`
-          : 'no job is failing',
+    broken
+      ? `${faults} fault${faults === 1 ? '' : 's'} need someone${shared}`
+      : partsUnknown ||
+        (unknown ? `no job is known to be failing, but ${unknown} have no reading yet` : 'no job is failing'),
     tradedWell
       ? 'trading ran and the books agree'
       : checked && !clean
@@ -151,11 +153,9 @@ export function page(parts: Parts, now: Date): string {
     },
     {
       label: 'Faults needing someone',
-      value: partsUnknown ? '–' : String(faults),
-      note: partsUnknown
-        ? 'the table of jobs could not be read'
-        : `${broken > faults ? `${broken} jobs; ` : ''}${unknown} more jobs with no reading yet`,
-      tone: partsUnknown || (!broken && unknown) ? 'unknown' : broken ? 'bad' : 'good',
+      value: partsUnknown && !broken ? '–' : String(faults),
+      note: partsUnknown || `${broken > faults ? `${broken} jobs; ` : ''}${incomplete}`,
+      tone: broken ? 'bad' : partsUnknown || unknown ? 'unknown' : 'good',
     },
     { label: "Today's order book", ...todayBook(parts.trading, now) },
     usage,

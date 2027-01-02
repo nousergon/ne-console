@@ -3,7 +3,7 @@
  * console-metrics check's `rows.json`, where the hourly copy writes each component's judged state. The judgement
  * has one home, that copy; this only counts it. Nothing here touches the database.
  */
-import { type Cell, cell } from './blocks.ts';
+import { type Cell, cell, problems } from './blocks.ts';
 import { MENU } from './menu.ts';
 import { html } from './page.ts';
 import { clock, head, type Json, problem, type Record_, text } from './record.ts';
@@ -35,21 +35,33 @@ function judged(row: Json, now: Date): string {
 export function count(found: Record_, now?: Date): Count[] {
   const by = new Map<string, Count>();
   for (const row of found.rows) {
-    if (text(row.lifecycle) !== 'in-service') continue;
+    const lifecycle = text(row.lifecycle);
+    if (lifecycle && lifecycle !== 'in-service') continue;
     const product = text(row.product) || 'Unnamed';
     const mine = by.get(product) ?? { product, ok: 0, bad: [], unknown: [], checks: [] };
     by.set(product, mine);
     const state = text(row.state);
     const name = text(row.component_id);
-    if (state === 'ok') mine.ok += 1;
-    else if (state === 'attention' || state === 'error') {
+    if (!lifecycle) mine.unknown.push(`${name} (no lifecycle)`);
+    if (state === 'attention' || state === 'error') {
       mine.bad.push(`${name} (failing${now ? judged(row, now) : ''})`);
       mine.checks.push(text(row.check_id) || name);
-    } else mine.unknown.push(`${name} (${state === 'stale' ? 'stopped reporting' : 'no reading'})`);
+    } else if (lifecycle && state === 'ok') mine.ok += 1;
+    else if (lifecycle) mine.unknown.push(`${name} (${state === 'stale' ? 'stopped reporting' : 'no reading'})`);
   }
   return [...by.values()].sort(
     (a, b) => b.bad.length - a.bad.length || b.unknown.length - a.unknown.length || a.product.localeCompare(b.product),
   );
+}
+
+// A current table can still name failures even if no job is known to be in service.
+export function jobTable(found: Record_, now: Date) {
+  const wrong = problem(found, now, WHAT);
+  if (wrong) return { reason: wrong, counted: [] };
+  const reason = found.rows.some((row) => row.lifecycle === 'in-service')
+    ? undefined
+    : `The ${WHAT} has no job in service.`;
+  return { reason, counted: count(found, now) };
 }
 
 /**
@@ -57,9 +69,10 @@ export function count(found: Record_, now?: Date): Count[] {
  * unread, old or failed shows only why: its last counts are not shown as current.
  */
 export function products(found: Record_, now: Date): string {
-  if (problem(found, now, WHAT)) return head(found, now, WHAT);
+  const { reason, counted } = jobTable(found, now);
+  const heading = reason ? problems([reason]) : head(found, now, WHAT);
+  if (!counted.length) return heading;
   // One row per page, in menu order; components whose product is no page's are gathered in one last row by product.
-  const counted = count(found, now);
   const pages = MENU.items.filter((item) => item.slug !== 'home');
   const stray = counted.filter((line) => !pages.some((item) => item.title === line.product));
   // Until the product map names pages, no page has a row of its own: then only the gathered row is shown.
@@ -97,7 +110,7 @@ export function products(found: Record_, now: Date): string {
       return `<tr><td style="background:${colour}">${name}</td><td>${line.ok}</td><td>${line.bad.length}</td><td>${line.unknown.length}</td><td>${html(named.join(', ') + rest)}</td></tr>`;
     })
     .join('');
-  return `${head(found, now, WHAT)}<table><thead><tr><th>Page</th><th>Jobs working</th><th>Failing</th><th>No reading</th><th>Which</th></tr></thead><tbody>${rows}</tbody></table>`;
+  return `${heading}<table><thead><tr><th>Page</th><th>Jobs working</th><th>Failing</th><th>No reading</th><th>Which</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
 /** A long result's first failing line, after any "N of M ok." count, with the whole result one click away. */
