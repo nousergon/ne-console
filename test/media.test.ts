@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { serve } from '../src/main.ts';
@@ -177,4 +180,61 @@ test('an open drill closes while it is read, because the page refreshes', async 
   });
   await refresh();
   assert.deepEqual(opened, ['drill-1 open']);
+});
+
+/** A shell with the drills, a ticks file and a sign-in check that lets one writer in. */
+async function ticking(t: { after: (fn: () => void) => void }, ticks?: string) {
+  const folder = mkdtempSync(join(tmpdir(), 'ticks-'));
+  const path = join(folder, 'drill-ticks.json');
+  if (ticks !== undefined) writeFileSync(path, ticks);
+  const authorize = async (_from: string | undefined, token: string | undefined) =>
+    token === 'ok' ? { email: 'writer@example.com' } : { reason: token ? 'signature' : 'no_token' };
+  const server = serve(() => {}, '', {
+    sources: {},
+    s3: store({ 53: drill(53), 12: drill(12, { imported: true }) }).s3,
+    drills: PREFIX,
+    ticks: path,
+    podcast: { authorize } as never,
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const post = (body: string, token?: string) =>
+    fetch(`${url}/own/media/drill`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: {
+        'content-type': 'application/x-www-form-urlencoded',
+        ...(token ? { 'cf-access-jwt-assertion': token } : {}),
+      },
+      body,
+    });
+  const saved = () => (existsSync(path) ? readFileSync(path, 'utf8') : undefined);
+  return { url, post, saved };
+}
+
+test('a writer ticks a drill reviewed, and can take an imported drill back to the open list', async (t) => {
+  const shell = await ticking(t);
+  const ticked = await shell.post('number=53&reviewed=yes', 'ok');
+  assert.equal(ticked.status, 303);
+  assert.equal(JSON.parse(shell.saved() ?? '{}')['53']?.by, 'writer@example.com');
+  const back = await shell.post('number=12&reviewed=no', 'ok');
+  assert.equal(back.status, 303);
+  const shown = text(await (await fetch(`${shell.url}/p/media`)).text());
+  assert.match(shown, /^## Daily drills\n12\. Drill number 12\n/m);
+  assert.match(shown, /Reviewed: 1\n/);
+});
+
+test('a tick without a sign-in, for no drill, or over a ticks file that cannot be read changes nothing', async (t) => {
+  const shell = await ticking(t);
+  const unsigned = await shell.post('number=53&reviewed=yes');
+  assert.deepEqual([unsigned.status, await unsigned.text(), shell.saved()], [403, 'no_token', undefined]);
+  const nothing = await shell.post('number=7&reviewed=yes', 'ok');
+  assert.deepEqual([nothing.status, shell.saved()], [400, undefined]);
+  const broken = await ticking(t, '{not json');
+  const refused = await broken.post('number=53&reviewed=yes', 'ok');
+  assert.deepEqual([refused.status, broken.saved()], [409, '{not json']);
+  const shown = await (await fetch(`${broken.url}/p/media`)).text();
+  assert.match(shown, /The ticks could not be read/);
+  assert.doesNotMatch(shown, /<button>/);
 });

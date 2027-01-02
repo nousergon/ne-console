@@ -1,7 +1,7 @@
-import { randomUUID } from 'node:crypto';
-import { readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { table } from './blocks.ts';
+import { replace } from './file.ts';
 import { html } from './page.ts';
 import { clock, instant, type Json, object, text } from './record.ts';
 
@@ -87,21 +87,6 @@ export function choose(
   return { choice: { write, review, parallel, until: new Date(until).toISOString().replace('.000Z', 'Z') } };
 }
 
-/**
- * Shipru may read the file at any moment, so it is written in full under another name, then renamed.
- * It holds an email, so only its owner and its group can read it: Shipru may run as another user in that group.
- */
-async function write(folder: string, file: string, value: unknown): Promise<void> {
-  const draft = join(folder, `.${file}.${randomUUID()}`);
-  try {
-    await writeFile(draft, JSON.stringify(value), { flag: 'wx', flush: true, mode: 0o640 });
-    await rename(draft, join(folder, file));
-  } catch (error) {
-    await rm(draft, { force: true }).catch(() => undefined);
-    throw error;
-  }
-}
-
 const CURRENT = 'shipru.json';
 const CHANGES = 'shipru-changes.json';
 const LIMIT = 10;
@@ -139,10 +124,11 @@ let pending: Promise<unknown> = Promise.resolve();
 /** Serialize overlapping saves so the history starts with the choice Shipru reads. */
 export function save(folder: string, choice: Change): Promise<boolean> {
   const result = pending.then(async () => {
-    await write(folder, CURRENT, choice);
+    // Shipru may read the file at any moment, so it is written whole.
+    await replace(join(folder, CURRENT), choice);
     try {
       const earlier = await changes(folder);
-      await write(folder, CHANGES, [choice, ...(earlier ?? [])].slice(0, LIMIT));
+      await replace(join(folder, CHANGES), [choice, ...(earlier ?? [])].slice(0, LIMIT));
       return true;
     } catch {
       return false;
