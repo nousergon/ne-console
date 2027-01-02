@@ -2,7 +2,11 @@
  * Models: what each language model used and cost over the last complete usage days, from the router's daily usage
  * table. A figure is the sum of every row of its model, or it is not known: never a sum of a part. Below it, who
  * uses which model, and from Shipru's record what each writer's finished work cost, how often it passes its first
+<<<<<<< HEAD
  * review and how strict each reviewer is. Above them stands what the data science agent makes of these figures.
+=======
+ * review and how strict each reviewer is.
+>>>>>>> origin/main
  */
 import { heading, pct, problems, table, usageDay, usageEnd, verdict } from './blocks.ts';
 import { callers, modelKey, modelName, splitProbes } from './callers.ts';
