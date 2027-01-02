@@ -2,11 +2,7 @@
  * Models: what each language model used and cost over the last complete usage days, from the router's daily usage
  * table. A figure is the sum of every row of its model, or it is not known: never a sum of a part. Below it, who
  * uses which model, and from Shipru's record what each writer's finished work cost, how often it passes its first
-<<<<<<< HEAD
  * review and how strict each reviewer is. Above them stands what the data science agent makes of these figures.
-=======
- * review and how strict each reviewer is.
->>>>>>> origin/main
  */
 import { heading, pct, problems, table, usageDay, usageEnd, verdict } from './blocks.ts';
 import { callers, modelKey, modelName, splitProbes } from './callers.ts';
@@ -99,6 +95,29 @@ function pick(rows: Json[], now: Date) {
     .sort(([a], [b]) => b.localeCompare(a))
     .map(([day, found]) => `${named(day, found)} (${found.length ? unusable(day, found) : 'no rows'})`);
   return { used, left: [...new Set(left)] };
+}
+
+export type AppDay = { day: string; calls: string; spend: string };
+
+/**
+ * One app's calls and spend on the newest day this page can use, by this page's own rules (a fresh table, a complete
+ * day whose rows add up to every total, spend only where every call is priced), so the two pages never disagree.
+ */
+export function appDay(found: Read, app: string, now: Date): AppDay | undefined {
+  if (found.problem || stale({ generated_utc: found.written }, now, DAILY_MAX_MS, 'model usage table'))
+    return undefined;
+  const day = pick(found.rows, now).used[0];
+  if (day === undefined) return undefined;
+  const mine = found.rows.filter(
+    (row) => isDetail(row) && text(row.day) === day && text(row.app).toLowerCase() === app.toLowerCase(),
+  );
+  const spend = sum(mine, spent);
+  const plan = spend === 0 && sum(mine, unpriced) === 0 && mine.length > 0;
+  return {
+    day,
+    calls: sum(mine, calls)?.toLocaleString('en-US') ?? UNKNOWN,
+    spend: plan ? PLAN : spend === undefined ? UNKNOWN : dollars(spend),
+  };
 }
 
 function cells(model: string, rows: Json[]): string[] {
