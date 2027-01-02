@@ -4,6 +4,7 @@
  */
 import { heading, problems, type Tile, table, tiles, usd } from './blocks.ts';
 import { html } from './page.ts';
+import { dollars as price } from './price.ts';
 import { DAILY_MAX_MS, fresh, type Json, json, list, missing, num, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
@@ -142,6 +143,12 @@ function book(found: Json, now: Date): string {
   ].join('');
 }
 
+function order(shares: unknown, amount: unknown) {
+  if (shares === undefined && amount === undefined) return { shares: 'none', price: 'none' };
+  const value = num(amount);
+  return { shares: count(shares), price: value === undefined ? NOT_KNOWN : price(value) };
+}
+
 function live(found: Json, now: Date): string {
   const { value, problem } = fresh(found, now, DAILY_MAX_MS, 'last live day', {
     rows: 'list',
@@ -154,7 +161,24 @@ function live(found: Json, now: Date): string {
       missing(finding, { key: 'string', detail: 'string' }, 'live finding') ??
       `${text(finding.key)}: ${text(finding.detail)}`,
   );
-  return `<p>${html(text(value.summary))}</p>${problems(lines)}`;
+  const summary = `<p>${html(text(value.summary))}</p>${problems(lines)}`;
+  const orders = list(value.rows)
+    .filter((row) => text(row.stock))
+    .sort((a, b) => text(a.stock).localeCompare(text(b.stock)) || text(a.side).localeCompare(text(b.side)));
+  if (!orders.length) return summary;
+  return (
+    summary +
+    table(
+      ['Stock', 'Direction', 'Shares (new)', "Shares (today's trader)", 'Price (new)', "Price (today's trader)"],
+      orders.map((row) => {
+        const next = order(row.new_shares, row.new_price);
+        const today = order(row.today_shares, row.today_price);
+        const side = row.side === 'buy' || row.side === 'sell' ? row.side : NOT_KNOWN;
+        return { cells: [text(row.stock), side, next.shares, today.shares, next.price, today.price] };
+      }),
+      NOT_KNOWN,
+    )
+  );
 }
 
 /** Each record is judged on its own so the others still show when one is missing or old. */

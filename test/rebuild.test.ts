@@ -87,6 +87,7 @@ test('an empty live day still shows its summary when the other records cannot be
 test('each live finding has its own escaped problem line after the summary', () => {
   const live = {
     ...quiet,
+    rows: [{ day: '2026-03-04' }],
     summary: 'differences <today>',
     findings: [{ key: 'orders', detail: 'differ in 2 stocks' }, { key: 'A&B', detail: '<different>' }, {}],
   };
@@ -97,6 +98,30 @@ test('each live finding has its own escaped problem line after the summary', () 
         '<p class="problem">A&#38;B: &#60;different&#62;</p><p class="problem">The live finding lacks key, detail.</p>',
     ),
   );
+});
+
+test('buying and selling the same stock keeps both orders in stock and side order, with none for an absent order', () => {
+  const day = '2026-03-04';
+  const rows = [
+    { day, stock: 'BBB', side: 'buy', new_shares: 5, new_price: 12, today_shares: 6, today_price: 12.25 },
+    { day },
+    { day, stock: 'AAA', side: 'sell', new_shares: 10, new_price: 21 },
+    { day, stock: 'AAA', side: 'buy', today_shares: 60, today_price: 20.5 },
+  ];
+  const page = section({ evening: none, scores: none, live: { ...quiet, rows } }, now);
+  assert.ok(
+    page.endsWith(
+      '<tbody><tr><td>AAA</td><td>buy</td><td>none</td><td>60</td><td>none</td><td>$20.50</td></tr>' +
+        '<tr><td>AAA</td><td>sell</td><td>10</td><td>none</td><td>$21.00</td><td>none</td></tr>' +
+        '<tr><td>BBB</td><td>buy</td><td>5</td><td>6</td><td>$12.00</td><td>$12.25</td></tr></tbody></table>',
+    ),
+  );
+});
+
+test('a partial live order or a bad price does not read as no order', () => {
+  const rows = [{ stock: 'AAA', side: 'buy', new_price: 10, today_shares: 5, today_price: 'bad' }];
+  const page = section({ evening: none, scores: none, live: { ...quiet, rows } }, now);
+  assert.ok(page.includes('<td>not known</td><td>5</td><td>$10.00</td><td>not known</td>'));
 });
 
 test('an unreadable, partial or old live day shows only its reason and leaves the evening and book visible', () => {
