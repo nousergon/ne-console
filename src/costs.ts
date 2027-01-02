@@ -105,7 +105,7 @@ function credits(live: Json[], shadow: Json, now: Date): string {
   const said = paid
     .map(
       (row) =>
-        `${text(row.service) || text(row.line_id)}: ${usd(num(row.gross_mtd_usd))} is use before credit; ${usd(num(row.credit_usd))} of it was paid by a prepaid credit, so the cash spent is ${usd(num(row.mtd_usd))}`,
+        `${lineName(row)}: ${usd(num(row.gross_mtd_usd))} is use before credit; ${usd(num(row.credit_usd))} of it was paid by a prepaid credit, so the cash spent is ${usd(num(row.mtd_usd))}`,
     )
     .join('. ');
   const until = liveSplit
@@ -190,6 +190,8 @@ export function actionsToday(found: Json, now: Date) {
   };
 }
 
+const hasSpend = (row: Json): row is Json & { mtd_usd: number } => num(row.mtd_usd) !== undefined;
+const lineName = (row: Json) => text(row.service) || text(row.line_id);
 const verdictWords = (row: Json) => text(row.verdict).replace(/[_-]+/g, ' ').trim().toLowerCase();
 
 /** A current ledger can have a subtotal marked unavailable or no AWS rows yet. */
@@ -257,28 +259,28 @@ export function page(found: Read, now: Date): string {
   const budget = num(total.budget_usd);
   const forecast = num(total.forecast_usd);
   const period = text(total.billing_period);
-  const over = rows.filter((row) => row.line_id !== 'total' && OVER.has(text(row.verdict)));
+  const items = rows.filter((row) => row.line_id !== 'total');
+  const measured = items.filter(hasSpend);
+  const unknownSpend = items.filter((row) => !hasSpend(row));
+  const over = items.filter((row) => OVER.has(text(row.verdict)));
   const staleLines = rows.filter((row) => text(row.verdict) === 'Stale data');
   // A line that spends with no budget cannot be judged, so it leaves the month not known; at $0 there is nothing to judge.
   // Lines with no budget that have spent nothing are named, so a reader sees why they are not judged.
-  const idle = rows
-    .filter((row) => row.line_id !== 'total' && text(row.verdict) === 'No budget' && num(row.mtd_usd) === 0)
-    .map((row) => text(row.service) || text(row.line_id));
-  const unbudgeted = rows.filter(
-    (row) => row.line_id !== 'total' && text(row.verdict) === 'No budget' && (num(row.mtd_usd) ?? 0) > 0,
-  );
+  const noBudget = measured.filter((row) => text(row.verdict) === 'No budget');
+  const idle = noBudget.filter((row) => row.mtd_usd === 0).map(lineName);
+  const unbudgeted = noBudget.filter((row) => row.mtd_usd > 0);
   // A line verdict the page does not know is not read as fine.
-  const strange = rows.filter((row) => row.line_id !== 'total' && !KNOWN_VERDICTS.has(text(row.verdict)));
+  const strange = items.filter((row) => !KNOWN_VERDICTS.has(text(row.verdict)));
   const { minutes, problem: minutesProblem, cap, soFar, judged, headingFor } = actionsToday(found.minutes, now);
   const heading = forecast !== undefined && budget !== undefined && forecast > budget;
   // The month is known only from a current ledger that gives spend, budget and forecast.
   const known = spent !== undefined && budget !== undefined && forecast !== undefined;
   const minutesOver = judged !== undefined && cap !== undefined && judged > cap;
   // A line over budget now is bad; a line on stale data leaves the month not known (blocks.ts worst).
-  const overNow = rows.some((row) => row.line_id !== 'total' && text(row.verdict) === 'Over budget now');
+  const overNow = items.some((row) => text(row.verdict) === 'Over budget now');
   const tone: Tone = worst(
     heading || overNow ? 'bad' : !known ? 'unknown' : 'good',
-    over.length || staleLines.length || strange.length || unbudgeted.length ? 'unknown' : 'good',
+    over.length || staleLines.length || strange.length || unbudgeted.length || unknownSpend.length ? 'unknown' : 'good',
     judged === undefined || cap === undefined ? 'unknown' : minutesOver ? 'bad' : 'good',
   );
   const aws = missingAws(rows, total, now);
@@ -338,25 +340,21 @@ export function page(found: Read, now: Date): string {
       colour: '#9ca3af',
     },
   ]);
+  const ranked = measured
+    .filter((row) => row.mtd_usd >= 1 || OVER.has(text(row.verdict)))
+    .sort((a, b) => Number(OVER.has(text(b.verdict))) - Number(OVER.has(text(a.verdict))) || b.mtd_usd - a.mtd_usd);
   const lines = table(
     ['Line', 'Spent', 'Budget', 'Heading for', 'State'],
-    rows
-      .filter((row) => row.line_id !== 'total' && ((num(row.mtd_usd) ?? 0) >= 1 || OVER.has(text(row.verdict))))
-      .sort(
-        (a, b) =>
-          Number(OVER.has(text(b.verdict))) - Number(OVER.has(text(a.verdict))) ||
-          (num(b.mtd_usd) ?? 0) - (num(a.mtd_usd) ?? 0),
-      )
-      .map((row) => ({
-        cells: [
-          plain(text(row.service)),
-          usd(num(row.mtd_usd)),
-          usd(num(row.budget_usd)),
-          usd(num(row.forecast_usd)),
-          text(row.verdict),
-        ],
-        ...(OVER.has(text(row.verdict)) ? { tone: 'bad' as const } : {}),
-      })),
+    [...ranked, ...unknownSpend].map((row) => ({
+      cells: [
+        plain(hasSpend(row) ? text(row.service) : lineName(row)),
+        usd(num(row.mtd_usd)),
+        usd(num(row.budget_usd)),
+        usd(num(row.forecast_usd)),
+        text(row.verdict),
+      ],
+      ...(OVER.has(text(row.verdict)) ? { tone: 'bad' as const } : {}),
+    })),
     ledger.problem ? 'Not known: the cost ledger is not current.' : 'No line has spent a dollar this month.',
   );
   return [
@@ -364,25 +362,19 @@ export function page(found: Read, now: Date): string {
       problems: [ledger.problem, minutesProblem, minutesCheck.problem ?? checkSilent, ...capped],
       summarizeUnknown: aws?.early === true,
       signals: [
-        ...staleLines.map((row): Signal => [`${text(row.service) || text(row.line_id)} (stale data)`, 'unknown']),
-        ...unbudgeted.map(
-          (row): Signal => [`${text(row.service) || text(row.line_id)} (spends with no budget)`, 'unknown'],
-        ),
-        ...strange.map(
-          (row): Signal => [
-            `${text(row.service) || text(row.line_id)} (${verdictWords(row) || 'state not known'})`,
-            'unknown',
-          ],
-        ),
+        ...staleLines.map((row): Signal => [`${lineName(row)} (stale data)`, 'unknown']),
+        ...unbudgeted.map((row): Signal => [`${lineName(row)} (spends with no budget)`, 'unknown']),
+        ...strange.map((row): Signal => [`${lineName(row)} (${verdictWords(row) || 'state not known'})`, 'unknown']),
       ],
     }),
     '<p class="note">What the month costs against its budget, line by line, and how many paid GitHub Actions minutes today will take. A red line is over or heading over its budget; the owner of that line cuts it or asks for a bigger budget.</p>',
     `<div class="charts">${chart}</div>`,
-    `<h2>Lines with a dollar or more this month</h2>${lines}`,
+    `<h2>Lines${unknownSpend.length ? '' : ' with a dollar or more'} this month</h2>${lines}`,
     credits(rows, found.shadow ?? {}, now),
     idle.length
       ? `<p>Not judged, with no budget and nothing spent this month: ${html(idle.join(', '))}. A line that spends with no budget makes the month not known.</p>`
       : '',
+    unknownSpend.length && !aws?.early ? `<p>Spend not known: ${html(unknownSpend.map(lineName).join(', '))}.</p>` : '',
     closed,
     `<h2>Paid GitHub Actions minutes today, by repository</h2><p class="note">Private repositories only: public ones run free. Minutes past the month's free allowance are billed in the GitHub (org) line above.</p>${table(
       ['Repository', 'Minutes', 'Runs', 'Jobs not finished'],
