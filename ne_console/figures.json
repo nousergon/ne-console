@@ -199,6 +199,20 @@
       "why": "the new Crucible's own book in ops/checks/ne-crucible-scores/latest.json, newest day row with a worth; shown as written, parts of 1 as percent"
     },
     {
+      "page": "crucible",
+      "label": "Shares off from today's trader",
+      "unit": "count",
+      "check": "judged",
+      "why": "shares_off from the newest day row without stock in the live comparison"
+    },
+    {
+      "page": "crucible",
+      "label": "Prices against today's trader",
+      "unit": "pct",
+      "check": "judged",
+      "why": "better_bps from the newest day row without stock in the live comparison, shown as a percent with positive meaning better"
+    },
+    {
       "page": "data",
       "label": "Feeds that ran when due",
       "unit": "fraction",
