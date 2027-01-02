@@ -518,6 +518,40 @@ test('an unreadable ledger puts all runner cards in one unknown box even with an
   );
 });
 
+test('a lasting track stands among those of the sprint, or one that only lacks a milestone with the lasting', () => {
+  const week = { milestone: 'Week', due: '2028-01-03' };
+  const tracks = {
+    A: { focus: true, rank: 9, ...week },
+    B: { rank: 2, milestone: 'Lasting', due: null, focus: true },
+    C: { rank: 7, ...week },
+    D: { rank: 3 },
+    E: { rank: 1, milestone: 'Lasting', due: 'week 3' },
+    F: { rank: 8, milestone: ' ', due: null },
+    G: { rank: 1, ...week, due: '2028-01-03T08:00:00Z' },
+  };
+  const rows = Object.entries(tracks).flatMap(([title, more], i) => [
+    { table: 'track', track: `plans#${i}`, title, ...more },
+    { table: 'item', item: `todo#${i}`, track: `plans#${i}`, state: 'waiting', title: `${title}'s` },
+  ]);
+  const other = { table: 'item', item: 'todo#99', track: '', state: 'waiting', title: "Other's" };
+  const ledger = { generated_utc: at, rows: [other, ...rows] };
+  const shown = page({ ledger, gen: {}, shipru: {} }, now, undefined, new URLSearchParams());
+  const lines = [...shown.matchAll(/<p class="leads">(.*?)<\/p>/gs)].map(([, line = '']) =>
+    [...line.matchAll(/<small>(Lasting[^<]*)|>([^<]+)<small>/g)].map(([, label, box]) => label ?? box),
+  );
+  assert.deepEqual(lines, [
+    ['A', 'G', 'D', 'C', 'F', 'Other fixes and improvements'],
+    ['Lasting tracks, no end date', 'E', 'B'],
+  ]);
+  const board = shown.split('<h2>Board')[1] ?? '';
+  assert.deepEqual(
+    [...board.matchAll(/>(\w+)&#39;s</g)].map(([, title]) => title),
+    ['A', 'G', 'D', 'C', 'F', 'E', 'B', 'Other'],
+  );
+  const colours = [...shown.matchAll(/class="lead tinted" style="([^"]+)"/g)].map(([, colour]) => colour);
+  assert.equal(new Set(colours).size, 8);
+});
+
 test('one board keeps focus order, counts every open card and limits To do per track', () => {
   const tracks = ['A', 'B', 'C'].map((title, i) => ({
     table: 'track',

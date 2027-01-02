@@ -137,7 +137,8 @@ const SHIPRU_STEPS: Record<string, Step> = {
 const FOUND = new Set(['already_done']);
 
 type Source = { work: Work[]; written?: number | undefined; problem?: string; samples?: Record<Timed, number[]> };
-type Track = { title: string; rank: number | undefined; focus: boolean };
+/** A lasting track has a milestone without an end date. It is never one of the sprint's. */
+type Track = { title: string; rank: number | undefined; focus: boolean; lasting: boolean };
 const ENDED: Step[] = ['proof', 'landed', 'stopped'];
 
 const namedItem = (row: Json): boolean => Boolean(text(row.title) || text(row.item));
@@ -165,14 +166,16 @@ function ledger(
     titles: new Map(
       rows
         .filter((row) => row.table === 'track' && text(row.track))
-        .map((row) => [
-          issue(text(row.track)).key,
-          {
-            title: text(row.title) || text(row.track),
-            rank: num(row.rank),
-            focus: row.focus === true,
-          },
-        ]),
+        .map((row) => {
+          const due = text(row.due);
+          const dated = instant(due) !== undefined || instant(`${due}T00:00:00Z`) !== undefined;
+          const lasting = text(row.milestone).trim() !== '' && !dated;
+          const title = text(row.title) || text(row.track);
+          return [
+            issue(text(row.track)).key,
+            { title, rank: num(row.rank), focus: row.focus === true && !lasting, lasting },
+          ];
+        }),
     ),
     work: items.flatMap((item): Work[] => {
       const row = standing(item);
@@ -526,7 +529,7 @@ function boxes(groups: Group[], states: ReturnType<typeof genLeads>['states'], v
   if (only) switchView.delete('only');
   else switchView.set('only', '1');
   const toggle = `<a role="switch" aria-checked="${only}" href="?${html(switchView.toString())}">Show only selected</a>`;
-  const body = groups.map((group, index) => {
+  const box = (group: Group, index: number) => {
     const { track, name, cards } = group;
     const pair = PALETTE[index];
     const colour = pair && `--day:${pair[0]};--night:${pair[1]}`;
@@ -547,8 +550,15 @@ function boxes(groups: Group[], states: ReturnType<typeof genLeads>['states'], v
       .join(' · ');
     const facts = [counts, lead?.state, !colour && 'no color'].filter(Boolean).join(' · ');
     return `<a class="lead${colour ? ' tinted' : ''}"${colour ? ` style="${colour}"` : ''} role="switch" aria-checked="${on}" href="?${html(next.toString())}"${title}>${html(name || OTHER_NAME)}<small>${facts}</small></a>`;
-  });
-  return { selected, body: body.length ? `${toggle}<p class="leads">${body.join('')}</p>` : '' };
+  };
+  const lines = [[], []] as [string[], string[]];
+  for (const [index, group] of groups.entries()) lines[group.lasting ? 1 : 0].push(box(group, index));
+  const [sprint, lasting] = lines;
+  const body = [
+    sprint.length ? `<p class="leads">${sprint.join('')}</p>` : '',
+    lasting.length ? `<p class="leads"><small>Lasting tracks, no end date</small> ${lasting.join('')}</p>` : '',
+  ].join('');
+  return { selected, body: body && toggle + body };
 }
 
 type Late = 'slow' | 'very slow' | undefined;
@@ -598,9 +608,9 @@ function card(one: Work, now: Date, limit: Limit | undefined, track: string, col
   return `<div class="card${slow ? ' late' : ''}${colour ? ' tinted' : ''}${one.blocked ? ' blocked' : ''}"${style}>${link}<small>${html(facts.join(' · '))}</small></div>`;
 }
 
-type Group = { colour?: string; track: string; name: string; cards: Work[]; stops: Stop[] };
+type Group = { colour?: string; track: string; lasting: boolean; name: string; cards: Work[]; stops: Stop[] };
 
-/** Focus first, then other tracks, each by rank with unranked tracks by name. Unlisted work comes last. */
+/** Focus first, then other tracks, then lasting ones, each by rank with unranked tracks by name. Unlisted work comes last. */
 function boardGroups(all: Work[], plan: ReturnType<typeof ledger>, now: Date): Group[] {
   const { titles } = plan;
   const recent = all.filter(
@@ -634,6 +644,7 @@ function boardGroups(all: Work[], plan: ReturnType<typeof ledger>, now: Date): G
       });
       return {
         track,
+        lasting: titles.get(track)?.lasting === true,
         cards,
         stops,
         name: plan.problem ? 'Tracks not known' : (titles.get(track)?.title ?? ''),
@@ -642,6 +653,7 @@ function boardGroups(all: Work[], plan: ReturnType<typeof ledger>, now: Date): G
     .sort(
       (a, b) =>
         Number(!a.track) - Number(!b.track) ||
+        Number(a.lasting) - Number(b.lasting) ||
         focus(b.track) - focus(a.track) ||
         place(a.track) - place(b.track) ||
         a.name.localeCompare(b.name),
@@ -788,7 +800,7 @@ export function page(found: Read, now: Date, who?: Who, query = new URLSearchPar
   return [
     top(said, 'plain', numbers, { problems }),
     heading('Tracks'),
-    '<p class="note">Select tracks to color their cards. This week’s focus tracks come first, then the other tracks in priority order.</p>',
+    '<p class="note">Select tracks to color their cards. This week’s focus tracks come first, then the other tracks in priority order, then the lasting tracks.</p>',
     tracks.body,
     section.body,
     heading('Board'),
