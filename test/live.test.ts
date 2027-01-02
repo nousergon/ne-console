@@ -94,3 +94,20 @@ test('the page shows a live reading only while it is young, and says which it sh
   assert.doesNotMatch(old, /, live</);
   assert.match(old, /the live reading is not available now/);
 });
+
+test('CPU after a gap longer than a minute is an old average, so it is not shown as now', async () => {
+  const root = server(1_000_000, 100);
+  let at = 0;
+  const read = reader(
+    () => {},
+    root,
+    () => at,
+    () => 0,
+  );
+  await read();
+  write(root, 3_500_000, 600);
+  at = 120_000;
+  const late = await read();
+  assert.equal(late?.cpuPct, undefined);
+  assert.equal(late?.units[0]?.cpuPct, undefined);
+});

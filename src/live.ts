@@ -14,6 +14,8 @@ export const SLOW_MS = 50;
 export const PAUSE_MS = 3_600_000;
 /** A page uses a reading only this young; an older one is no longer "live". */
 export const FRESH_MS = 10_000;
+/** CPU over a longer gap than this is an old average, not now: the reading only sets a new start for the next one. */
+export const SPAN_MAX_MS = 60_000;
 
 type Log = (event: string, fields?: Record<string, unknown>) => void;
 
@@ -104,12 +106,14 @@ async function sample(root: string, at: number): Promise<Sample> {
 
 /** What two samples say: memory from the newer, CPU from the difference. A unit absent from either has no CPU figure. */
 export function difference(before: Sample | undefined, after: Sample): Live {
-  const span = before ? after.at - before.at : undefined;
-  const ticks = before?.total !== undefined && after.total !== undefined ? after.total - before.total : undefined;
-  const busy = before?.busy !== undefined && after.busy !== undefined ? after.busy - before.busy : undefined;
+  const gap = before ? after.at - before.at : undefined;
+  const span = gap !== undefined && gap <= SPAN_MAX_MS ? gap : undefined;
+  const start = span === undefined ? undefined : before;
+  const ticks = start?.total !== undefined && after.total !== undefined ? after.total - start.total : undefined;
+  const busy = start?.busy !== undefined && after.busy !== undefined ? after.busy - start.busy : undefined;
   const cpuPct = ticks && busy !== undefined && ticks > 0 ? (100 * busy) / ticks : undefined;
   const units = [...after.units].map(([unit, now]): Unit => {
-    const then = before?.units.get(unit);
+    const then = start?.units.get(unit);
     const used =
       span && span > 0 && after.cpus && then?.usage !== undefined && now.usage !== undefined
         ? (100 * (now.usage - then.usage)) / (span * 1000) / after.cpus
