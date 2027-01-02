@@ -30,6 +30,7 @@ The shell runs with `node src/main.ts` in development, behind a sign-in proxy. E
 | `CONSOLE_NOW_SHIPRU`                                 | Shipru's record, for Home, Shipru, Work and Delivery                      |
 | `CONSOLE_SHIPRU_SWITCHES` (optional)                 | folder for Shipru's chosen settings, readable by owner and group only     |
 | `CONSOLE_ACTIONS_CHECK`, `CONSOLE_COMPONENTS_CHECK`  | the asks and component checks                                             |
+| `CONSOLE_DRILLS` (optional)                          | what the keys of the daily drills start with, in the records bucket       |
 | `CONSOLE_NAME_LIMIT_PCT` (optional)                  | the deployment's single-name limit, shown on Crucible                     |
 
 Run `npm run check` before pushing.

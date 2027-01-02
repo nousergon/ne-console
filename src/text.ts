@@ -1,8 +1,8 @@
 /**
  * A page as plain text, for a reader who cannot open the console: its verdict and tiles with their colour in words,
- * headings, tables as Markdown rows, and notes. Charts are left out. It reads only the HTML this shell writes, so a
- * small tag walk is enough; record text is decoded back from the entities `html()` wrote. The tiles also serve the
- * daily figures check directly.
+ * headings, tables as Markdown rows, and notes. Charts, and long texts in an article or aside, are left out. It reads
+ * only the HTML this shell writes, so a small tag walk is enough; record text is decoded back from the entities
+ * `html()` wrote. The tiles also serve the daily figures check directly.
  */
 
 const COLOUR: Record<string, string> = {
@@ -26,7 +26,7 @@ const marked = (words: string, attributes: string): string => {
 };
 
 function* blocks(page: string) {
-  const body = page.replace(/<(script|style|svg)\b[\s\S]*?<\/\1>/g, '');
+  const body = page.replace(/<(script|style|svg|article|aside)\b[\s\S]*?<\/\1>/g, '');
   const block =
     /<(p|h2|h3|li|summary|pre)\b([^>]*)>([\s\S]*?)<\/\1>|<div class="tile"([^>]*)>([\s\S]*?)<\/div>|<table>([\s\S]*?)<\/table>/g;
   for (const [, tag, attributes = '', inner = '', tileAttributes = '', markup, rows] of body.matchAll(block)) {

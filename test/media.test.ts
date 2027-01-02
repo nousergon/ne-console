@@ -1,0 +1,154 @@
+import assert from 'node:assert/strict';
+import type { AddressInfo } from 'node:net';
+import { test } from 'node:test';
+import { runInNewContext } from 'node:vm';
+import { serve } from '../src/main.ts';
+import { page, read } from '../src/media.ts';
+import type { S3 } from '../src/s3.ts';
+import { text } from '../src/text.ts';
+
+const PREFIX = 'example/drills/';
+const now = new Date('2028-02-01T12:00:00Z');
+const drill = (number: number, more: object = {}) => ({
+  number,
+  title: `Drill number ${number}`,
+  day: new Date(Date.UTC(2028, 0, number)).toISOString().slice(0, 10),
+  markdown: `The text of ${number}.`,
+  references: [],
+  imported: false,
+  ...more,
+});
+
+/** A bucket that holds these drills, and how often each key was read. */
+function store(drills: Record<string, unknown>) {
+  const reads: string[] = [];
+  const files = new Map(
+    Object.entries(drills).map(([name, one]) => [
+      `${PREFIX}${name}.json`,
+      typeof one === 'string' ? one : JSON.stringify(one),
+    ]),
+  );
+  const s3: S3 = {
+    list: async (prefix) =>
+      [...files.keys()].filter((key) => key.startsWith(prefix)).map((key) => ({ key, modified: now })),
+    get: async (key) => {
+      reads.push(key);
+      const body = files.get(key);
+      if (body === undefined) throw new Error('missing');
+      return body;
+    },
+  };
+  return { s3, files, reads: () => reads.filter((key) => key.startsWith(PREFIX)).length };
+}
+const shown = async (s3: S3, prefix?: string) => page(await read(s3, prefix), now);
+const numbers = (html: string) => [...html.matchAll(/<summary>(\d+)\. /g)].map((one) => Number(one[1]));
+
+test('a reviewed drill stays in the list, or the page reads every drill again', async () => {
+  const { s3, files, reads } = store(
+    Object.fromEntries(
+      Array.from({ length: 53 }, (_, i) => [String(i + 1).padStart(3, '0'), drill(i + 1, { imported: i < 52 })]),
+    ),
+  );
+  const [open = '', reviewed = ''] = (await shown(s3, PREFIX)).split('Reviewed: 52');
+  assert.deepEqual(numbers(open), [53]);
+  assert.deepEqual(
+    numbers(reviewed),
+    Array.from({ length: 52 }, (_, i) => 52 - i),
+  );
+  files.set(`${PREFIX}054.json`, JSON.stringify(drill(54)));
+  assert.deepEqual(numbers((await shown(s3, PREFIX)).split('Reviewed: 52')[0] ?? ''), [54, 53]);
+  assert.equal(reads(), 54);
+});
+
+test('the text of a drill runs as HTML, or its headings, links and code are shown as Markdown', async () => {
+  const markdown = [
+    'Design <script>alert(1)</script> now.',
+    '',
+    '## Trade-offs',
+    '- one',
+    '  - below [a book](https://example.com/book_(2))',
+    '- [bad](javascript:alert(1))',
+    '',
+    '```',
+    '## a comment',
+    '```',
+  ].join('\n');
+  const references = [{ title: 'A paper', url: 'https://example.com/paper', note: 'ch. 2 & 3' }];
+  const html = await shown(store({ '054': drill(54, { markdown, references }) }).s3, PREFIX);
+  const article = /<article>(.*?)<\/article>(.*?)<\/div>/s.exec(html);
+  const away = 'target="_blank" rel="noopener noreferrer"';
+  assert.equal(
+    article?.[1],
+    '<p>Design &#60;script&#62;alert(1)&#60;/script&#62; now.</p><h4>Trade-offs</h4>' +
+      `<ul><li>one<ul><li>below <a href="https://example.com/book_(2)" ${away}>a book</a></li></ul></li>` +
+      '<li>[bad](javascript:alert(1))</li></ul><pre>\n## a comment</pre>',
+  );
+  assert.ok(
+    article?.[2]?.includes(`2028-02-23 · <a href="https://example.com/paper" ${away}>A paper</a> (ch. 2 &#38; 3)`),
+  );
+});
+
+test('a drill that cannot be read is dropped without a word, or an older record hides a newer one', async () => {
+  const { s3 } = store({
+    '007': '{',
+    '008': drill(8, { day: 'soon' }),
+    '009': drill(9, { title: 'New', day: '2028-01-20' }),
+    '9': drill(9, { title: 'Old', day: '2028-01-09' }),
+    notes: 'no drill',
+  });
+  const html = await shown(s3, PREFIX);
+  assert.deepEqual(
+    [...html.matchAll(/drill (\w+) could not be read/g)].map((one) => one[1]),
+    ['8', '7'],
+  );
+  assert.match(html, /9\. New/);
+  assert.doesNotMatch(html, /9\. Old/);
+});
+
+test('without a setting, a drill or an answer the section says nothing, or the rest of the page goes', async () => {
+  const { s3 } = store({});
+  const broken = { ...s3, list: () => Promise.reject(new Error('down')) };
+  for (const [html, says] of [
+    [await shown(s3), /setting CONSOLE_DRILLS is missing/],
+    [await shown(s3, PREFIX), /No drill has been written yet\./],
+    [await shown(broken, PREFIX), /The drills could not be read\./],
+  ] as const) {
+    assert.match(html, says);
+    assert.match(html, /The reading list could not be read\..*This week's five to watch/);
+  }
+});
+
+test('the plain-text view holds the text of the drills', async () => {
+  const references = [{ title: 'A paper', url: 'https://example.com/paper' }];
+  const { s3 } = store({ 1: drill(1, { imported: true }), 2: drill(2, { references }) });
+  assert.match(
+    text(await shown(s3, PREFIX)),
+    /^## Daily drills\n2\. Drill number 2\nReviewed: 1\n\[AMBER, not known\] The reading/,
+  );
+});
+
+test('an open drill closes while it is read, because the page refreshes', async (t) => {
+  const server = serve(() => {}, '', { sources: {}, s3: store({ 1: drill(1) }).s3, drills: PREFIX });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address() as AddressInfo;
+  const html = await (await fetch(`http://127.0.0.1:${port}/p/media`)).text();
+  assert.match(html, /<details id="drill-1">/);
+  const opened: string[] = [];
+  const own = { innerHTML: '', querySelectorAll: () => [{ id: 'drill-1' }] };
+  let refresh = async () => {};
+  runInNewContext(/<script>(.*)<\/script>/s.exec(html)?.[1] ?? '', {
+    document: {
+      getElementById: (id: string) =>
+        id === 'own'
+          ? own
+          : { setAttribute: (name: string) => own.innerHTML === 'new' && opened.push(`${id} ${name}`) },
+    },
+    fetch: async () => new Response('new'),
+    setInterval: (tick: typeof refresh) => {
+      refresh = tick;
+    },
+  });
+  await refresh();
+  assert.deepEqual(opened, ['drill-1 open']);
+});
