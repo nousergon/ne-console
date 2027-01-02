@@ -81,10 +81,11 @@ export function plan(name: string, found: Json, now: Date): Row {
       at: 'not known',
       note: ended ? `the week reset ${clock(week.resets as Date)}, after the last reading` : week.problem,
     };
-  const gone = Math.min(1, Math.max(0, 1 - (week.resets.getTime() - now.getTime()) / WEEK_MS));
-  // The pace is used ÷ share of the week gone: at that rate, what the week reaches by its reset.
-  const pace = gone > 0 ? week.used / gone : undefined;
   const at = instant(object(found.meter).observed_at);
+  // The pace is used ÷ share of the week gone when it was read: at that rate, what the week reaches by its reset. It
+  // is measured at the reading, so the same reading gives the same pace however late the page is viewed.
+  const gone = at === undefined ? 0 : Math.min(1, Math.max(0, 1 - (week.resets.getTime() - at) / WEEK_MS));
+  const pace = gone > 0 ? week.used / gone : undefined;
   return {
     name: `${name} plan, this week`,
     capacity: '100%',
