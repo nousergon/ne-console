@@ -540,8 +540,9 @@ test('a lasting track stands among those of the sprint, or one that only lacks a
     [...line.matchAll(/<small>(Lasting[^<]*)|>([^<]+)<small>/g)].map(([, label, box]) => label ?? box),
   );
   assert.deepEqual(lines, [
-    ['A', 'G', 'D', 'C', 'F', 'Other fixes and improvements'],
+    ['A', 'G', 'D', 'C', 'F'],
     ['Lasting tracks, no end date', 'E', 'B'],
+    ['Other fixes and improvements'],
   ]);
   const board = shown.split('<h2>Board')[1] ?? '';
   assert.deepEqual(

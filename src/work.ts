@@ -551,13 +551,19 @@ function boxes(groups: Group[], states: ReturnType<typeof genLeads>['states'], v
     const facts = [counts, lead?.state, !colour && 'no color'].filter(Boolean).join(' · ');
     return `<a class="lead${colour ? ' tinted' : ''}"${colour ? ` style="${colour}"` : ''} role="switch" aria-checked="${on}" href="?${html(next.toString())}"${title}>${html(name || OTHER_NAME)}<small>${facts}</small></a>`;
   };
-  const lines = [[], []] as [string[], string[]];
-  for (const [index, group] of groups.entries()) lines[group.lasting ? 1 : 0].push(box(group, index));
-  const [sprint, lasting] = lines;
-  const body = [
-    sprint.length ? `<p class="leads">${sprint.join('')}</p>` : '',
-    lasting.length ? `<p class="leads"><small>Lasting tracks, no end date</small> ${lasting.join('')}</p>` : '',
-  ].join('');
+  // Lasting tracks get a line of their own, so what comes after them starts another.
+  const lines: { lasting: boolean; boxes: string[] }[] = [];
+  for (const [index, group] of groups.entries()) {
+    const line = lines.at(-1);
+    if (line?.lasting === group.lasting) line.boxes.push(box(group, index));
+    else lines.push({ lasting: group.lasting, boxes: [box(group, index)] });
+  }
+  const body = lines
+    .map(({ lasting, boxes }) => {
+      const label = lasting ? '<small>Lasting tracks, no end date</small> ' : '';
+      return `<p class="leads">${label}${boxes.join('')}</p>`;
+    })
+    .join('');
   return { selected, body: body && toggle + body };
 }
 
