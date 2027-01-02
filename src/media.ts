@@ -3,7 +3,9 @@
  * one record a drill and the reading-list job one index a week for each list; this page only reads them. It is the
  * one page about the reader's own learning, not a running system.
  */
+import { readFile } from 'node:fs/promises';
 import { type Cell, cell, type Tile, type Tone, top, verdict } from './blocks.ts';
+import { replace } from './file.ts';
 import { markdown } from './markdown.ts';
 import { away, html } from './page.ts';
 import { instant, type Json, list, missing, num, object, text } from './record.ts';
@@ -46,7 +48,7 @@ type Drill = {
   imported: boolean;
 };
 /** The drills that could be read, the newest first, and the numbers of those that could not. */
-type Drills = { drills: Drill[]; unread: number[] } | { problem: string };
+export type Drills = { drills: Drill[]; unread: number[] } | { problem: string };
 type Lists = { index?: Json; watch?: Json; problem?: string };
 export type Read = Lists & { drills: Drills };
 
@@ -92,6 +94,66 @@ async function readDrills(s3: S3 | undefined, prefix: string | undefined): Promi
   };
 }
 
+/** The form that ticks a drill reviewed or takes the tick back. */
+export const DRILL_PATH = '/own/media/drill';
+
+/** The reader's ticks, by drill number: reviewed or not, by whom and when. A tick overrides a drill's `imported`. */
+type Tick = { reviewed: boolean; by: string; at: string };
+export type Ticks = { ticks: Map<number, Tick> } | { problem: string };
+
+/** The ticks file; a missing file is no ticks yet, a file that can't be parsed is a problem, never an empty list. */
+export async function readTicks(path: string): Promise<Ticks> {
+  let body: string;
+  try {
+    body = await readFile(path, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { ticks: new Map() };
+    return { problem: 'The ticks could not be read.' };
+  }
+  try {
+    const found = JSON.parse(body);
+    const ticks = new Map<number, Tick>();
+    if (typeof found !== 'object' || found === null || Array.isArray(found)) throw new Error('not an object');
+    for (const [key, value] of Object.entries(found)) {
+      const one = object(value);
+      const number = Number(key);
+      if (!Number.isSafeInteger(number) || typeof one.reviewed !== 'boolean' || !filled(one.by) || !filled(one.at))
+        throw new Error('not a tick');
+      ticks.set(number, { reviewed: one.reviewed, by: text(one.by), at: text(one.at) });
+    }
+    return { ticks };
+  } catch {
+    return { problem: 'The ticks could not be read.' };
+  }
+}
+
+/** One tick at a time in this process, so two ticks never read the same old file and lose one another. */
+let queue: Promise<unknown> = Promise.resolve();
+
+/**
+ * Tick drill `number` reviewed or not. It refuses to write over a file it can't read (the ticks in it would be lost)
+ * and a number that is no drill.
+ */
+export function tick(
+  path: string,
+  drills: Drills,
+  number: number,
+  reviewed: boolean,
+  by: string,
+  now: Date,
+): Promise<'saved' | 'unreadable' | 'unknown_drill'> {
+  const run = queue.then(async () => {
+    if ('problem' in drills || !drills.drills.some((one) => one.number === number)) return 'unknown_drill' as const;
+    const found = await readTicks(path);
+    if ('problem' in found) return 'unreadable' as const;
+    found.ticks.set(number, { reviewed, by, at: now.toISOString() });
+    await replace(path, Object.fromEntries([...found.ticks].sort(([a], [b]) => a - b)));
+    return 'saved' as const;
+  });
+  queue = run.catch(() => undefined);
+  return run;
+}
+
 export async function read(s3: S3 | undefined, prefix?: string): Promise<Read> {
   const [lists, drills] = await Promise.all([readLists(s3), readDrills(s3, prefix)]);
   return { ...lists, drills };
@@ -132,32 +194,45 @@ const firstSentence = (value: string): string => {
   return value;
 };
 
+/** A drill's button: Reviewed on an open one, Not yet on a reviewed one. */
+function button(action: string | undefined, number: number, reviewed: boolean): string {
+  if (!action) return '';
+  return `<form method="post" action="${html(action)}" class="tick"><input type="hidden" name="number" value="${number}"><input type="hidden" name="reviewed" value="${reviewed ? 'no' : 'yes'}"><button>${reviewed ? 'Not yet' : 'Reviewed'}</button></form>`;
+}
+
 /** One row: the plain-text view keeps the summary, which is the number and the title, and leaves the rest out. */
-function row(one: Drill): string {
+function row(one: Drill, form = ''): string {
   const references = (one.references ?? []).map(
     ({ title: name, url, note }) => `${away(url, name)}${note ? ` (${html(note)})` : ''}`,
   );
-  return `<div class="drill"><details id="drill-${one.number}"><summary>${one.number}. ${html(one.title)}</summary><article>${markdown(one.markdown)}</article></details><small>${[html(one.day), ...references].join(' · ')}</small></div>`;
+  return `<div class="drill"><details id="drill-${one.number}"><summary>${one.number}. ${html(one.title)}</summary><article>${markdown(one.markdown)}</article></details><small>${[html(one.day), ...references].join(' · ')}</small>${form}</div>`;
 }
 
-/** Every drill that is not reviewed. One that was imported was reviewed before it came here. */
-function drilled(found: Drills): string {
+/**
+ * Every drill that is not reviewed. One that was imported was reviewed before it came here, unless a tick says it is
+ * not; a tick says so for any drill. With ticks that can't be read, no drill counts as ticked and no button is shown.
+ */
+function drilled(found: Drills, ticks: Ticks, action?: string): string {
   const heading = '<h2>Daily drills</h2>';
   if ('problem' in found) return `${heading}<p>${html(found.problem)}</p>`;
-  const reviewed = found.drills.filter((one) => one.imported);
-  const open = found.drills.filter((one) => !one.imported);
+  const marks = 'ticks' in ticks ? ticks.ticks : new Map<number, Tick>();
+  const form = 'ticks' in ticks ? action : undefined;
+  const done = (one: Drill) => marks.get(one.number)?.reviewed ?? one.imported;
+  const reviewed = found.drills.filter(done);
+  const open = found.drills.filter((one) => !done(one));
   if (!found.drills.length && !found.unread.length) return `${heading}<p>No drill has been written yet.</p>`;
   return [
     heading,
     ...found.unread.map((number) => `<p>drill ${number} could not be read</p>`),
-    ...open.map(row),
+    'problem' in ticks ? `<p>${html(ticks.problem)} Every drill that was not imported is shown as open.</p>` : '',
+    ...open.map((one) => row(one, button(form, one.number, false))),
     open.length || found.unread.length ? '' : '<p>Every drill is reviewed.</p>',
-    `<details class="drill" id="drills-reviewed"><summary>Reviewed: ${reviewed.length}</summary><aside>${reviewed.map(row).join('')}</aside></details>`,
+    `<details class="drill" id="drills-reviewed"><summary>Reviewed: ${reviewed.length}</summary><aside>${reviewed.map((one) => row(one, button(form, one.number, true))).join('')}</aside></details>`,
   ].join('');
 }
 
-export function page(found: Read, now: Date): string {
-  return drilled(found.drills) + lists(found, now);
+export function page(found: Read, now: Date, ticks: Ticks = { ticks: new Map() }, action?: string): string {
+  return drilled(found.drills, ticks, action) + lists(found, now);
 }
 
 function lists(found: Lists, now: Date): string {
