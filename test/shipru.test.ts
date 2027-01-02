@@ -6,43 +6,6 @@ const now = new Date('2026-12-28T18:00:00Z');
 const at = new Date(now.getTime() - 600_000).toISOString();
 const record = (rows: Record<string, unknown>[]) => ({ generated_utc: at, cadence_minutes: 30, rows });
 
-const writer = { table: 'model', model: 'alpha', role: 'writer', sessions: 20, landed: 3, ended: 4, minutes: 56 };
-
-test('a writer entirely on a plan never looks free', () => {
-  const html = page(record([{ ...writer, sessions: 8, unknown_cost: 8, usd: 0 }]), '', '', now);
-  assert.match(html, /<td>on a plan<\/td>/);
-  assert.doesNotMatch(html, /\$0\.00/);
-});
-
-test('a partial cost keeps the cents and says how many sessions are missing', () => {
-  const html = page(record([{ ...writer, unknown_cost: 2, usd: 1.5 }]), '', '', now);
-  assert.ok(html.includes('<td>3 of 4 finished</td><td>3</td><td>$1.50, 2 of 20 sessions not known</td>'));
-});
-
-test('a zero subtotal does not hide partially known costs as a plan', () => {
-  const html = page(record([{ ...writer, unknown_cost: 2, usd: 0 }]), '', '', now);
-  assert.ok(html.includes('<td>$0.00, 2 of 20 sessions not known</td>'));
-});
-
-test('a reviewer has no landed count and missing dollars stay unknown', () => {
-  const html = page(record([{ ...writer, role: 'reviewer', unknown_cost: 0 }]), '', '', now);
-  assert.ok(html.includes('<td>reviewer</td><td>20</td><td>–</td><td>3</td><td>not known</td>'));
-});
-
-test('missing model fields stay unknown and zero sessions have no average', () => {
-  const html = page(
-    record([
-      { table: 'model', role: 'writer', sessions: 1, landed: 0, usd: 0 },
-      { ...writer, sessions: 0, landed: 0, ended: 0, minutes: 0, unknown_cost: 0, usd: 0 },
-    ]),
-    '',
-    '',
-    now,
-  );
-  assert.ok(html.includes('<td>1</td><td>not known</td><td>not known</td><td>not known</td>'));
-  assert.ok(html.includes('<td>0 of 0 finished</td><td>–</td><td>$0.00</td>'));
-});
-
 test('compared models are ordered by solved then fewest minutes, with dollars and on a plan', () => {
   const html = page(
     record([
@@ -98,7 +61,6 @@ test('compared models are ordered by solved then fewest minutes, with dollars an
 
 test('a record without comparison rows reads No comparison yet.', () => {
   const html = page(record([{ table: 'issue', item: 'a#1', stage: 'landed', ended: at }]), '', '', now);
-  assert.match(html, /<p>No model has run yet\.<\/p>/);
   assert.match(html, /<h2>Which model solves most<\/h2>.*<p>No comparison yet\.<\/p>/s);
 });
 
@@ -119,7 +81,7 @@ test('after UTC midnight the first Pacific day still supplies the tile and ledge
   assert.match(html, /<b>40%<\/b><span>Share of merged changes today<\/span><small>30 of 75<\/small>/);
   assert.match(
     html,
-    /current work.*<h2>Share of merged changes, day by day<\/h2>.*2026-12-28.*40%.*2026-12-26.*67%.*<h2>Models/s,
+    /current work.*<h2>Share of merged changes, day by day<\/h2>.*2026-12-28.*40%.*2026-12-26.*67%.*<h2>Which model solves/s,
   );
 });
 
@@ -149,7 +111,10 @@ test('missing, stale or malformed shares hide both figures without hiding Shipru
   ]) {
     const html = shown(share);
     assert.match(html, /<b>Not known<\/b><span>Share of merged changes today/);
-    assert.match(html, /Shipru landed 0.*current work.*day by day<\/h2>.*<p>Not known: .+?<\/p>.*<h2>Models/s);
+    assert.match(
+      html,
+      /Shipru landed 0.*current work.*day by day<\/h2>.*<p>Not known: .+?<\/p>.*<h2>Which model solves/s,
+    );
     assert.doesNotMatch(html, /30 of 75|40%|bad&gt;/);
   }
 });

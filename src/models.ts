@@ -1,10 +1,12 @@
 /**
  * Models: what each language model used and cost over the last complete usage days, from the router's daily usage
  * table. A figure is the sum of every row of its model, or it is not known: never a sum of a part. Below it, who
- * uses which model, and how often each writer's work passes its first review, from Shipru's record.
+ * uses which model, and from Shipru's record what each writer's finished work cost and how often it passes its first
+ * review.
  */
 import { heading, pct, problems, table, usageDay, usageEnd, verdict } from './blocks.ts';
 import { callers, modelKey, modelName, splitProbes } from './callers.ts';
+import { finished } from './finished.ts';
 import { html } from './page.ts';
 import { dollars, isCount } from './price.ts';
 import { DAILY_MAX_MS, fresh, instant, type Json, list, num, stale, text, time } from './record.ts';
@@ -139,8 +141,11 @@ function usage(found: Read, old: string | undefined, now: Date): string {
 /** The two records are judged apart, so one that can't be used never hides the other. */
 export function page(found: Read, record: Json, now: Date): string {
   const { value, problem } = fresh(record, now, SHIPRU_MAX_MS, 'Shipru record', { rows: 'list' });
-  const reviews = problem ? problems([`First reviews are not known. ${problem}`]) : writers(list(value.rows), now);
+  const rows = list(value.rows);
+  const work = problem
+    ? problems([`Finished work and first reviews are not known. ${problem}`])
+    : finished(rows, now) + writers(rows, now);
   const old = stale({ generated_utc: found.written }, now, DAILY_MAX_MS, 'model usage table');
   const who = found.problem ? '' : callers(old ? [] : found.rows);
-  return usage(found, old, now) + who + reviews;
+  return usage(found, old, now) + who + work;
 }

@@ -136,24 +136,37 @@ test('an old, undated or unusable record gives its reason and no table', () => {
 
 const review = { table: 'review', whose: 'own', first: true, writer: 'a', level: 2, refused: false };
 
-test('first reviews show without a usage table, and an old Shipru record says so instead', () => {
-  const rows = [{ ...review, at: now.toISOString() }];
+test('finished work and first reviews show without a usage table, and an old Shipru record says so instead', () => {
+  const ended = now.toISOString();
+  const rows = [
+    { ...review, at: ended },
+    { table: 'issue', item: 'a#1', stage: 'landed', ended, writer: 'a', usd: 2, unknown_cost: 0 },
+  ];
   const view = (generated_utc: string) => text(page({ rows: [], daily: {}, models: {} }, { generated_utc, rows }, now));
-  assert.match(view(now.toISOString()), /model usage table does not say.*\| a \| – \| 1 of 1 \|/s);
+  assert.match(
+    view(now.toISOString()),
+    /model usage table does not say.*\| a \| 1 \| 1 \(100%\) \| \$2\.00 \| \$2\.00 \|.*\| a \| – \| 1 of 1 \|/s,
+  );
   const old = view('2026-12-20T10:00:00Z');
-  assert.match(old, /First reviews are not known\. The Shipru record is out of date/);
+  assert.match(old, /Finished work and first reviews are not known\. The Shipru record is out of date/);
   assert.doesNotMatch(old, /\|/);
 });
 
-test('first reviews are read for the Models page and are gone from the Shipru page', async () => {
+test('first reviews and models are on the Models page and are gone from the Shipru page', async () => {
   const at = new Date();
-  const stored = JSON.stringify({ generated_utc: at, rows: [{ ...review, at }] });
+  const stored = JSON.stringify({
+    generated_utc: at,
+    rows: [
+      { ...review, at },
+      { table: 'model', model: 'alpha' },
+    ],
+  });
   const s3 = { list: async () => [], get: async (key: string) => (key === 'shipru.json' ? stored : '{}') };
   const view = async (slug: string) =>
     text((await OWN[slug]?.({ s3, sources: { shipru: 'shipru.json' } }, at, () => {}, new URLSearchParams())) ?? '');
   assert.match(await view('models'), /How often each writer's work passes.*\| a \| – \| 1 of 1 \|/s);
   const shipru = await view('shipru');
-  assert.doesNotMatch(shipru, /How often each writer/);
+  assert.doesNotMatch(shipru, /How often each writer|## Models|alpha/);
   assert.match(shipru, /Which writer and reviewer pairs/);
 });
 

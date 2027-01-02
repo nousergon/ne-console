@@ -1,5 +1,5 @@
 /**
- * Shipru, the runner: what it landed, what it holds now, what stopped and why, and which models did the work. Reads
+ * Shipru, the runner: what it landed, what it holds now, what stopped and why, and which model solves most. Reads
  * Shipru's own record; its work in flight is its slice of the Work board.
  */
 import { type Tile, table, top, usd } from './blocks.ts';
@@ -171,15 +171,7 @@ export function shareDays(found: Json, now: Date): Share {
 
 function modelCost(row: Json): string {
   const cost = num(row.usd);
-  const unknown = num(row.unknown_cost);
-  const { sessions } = row;
-  const comparison = row.table === 'compare';
-  const allUnknown = count(sessions) && unknown === sessions;
-  if (cost === 0 && unknown !== undefined && unknown > 0 && (comparison || allUnknown)) return 'on a plan';
-  if (comparison) return usd(cost);
-  if (cost === undefined || cost < 0 || !count(unknown) || !count(sessions) || unknown > sessions) return 'not known';
-  const amount = `$${cost.toFixed(2)}`;
-  return unknown > 0 && unknown < sessions ? `${amount}, ${unknown} of ${sessions} sessions not known` : amount;
+  return cost === 0 && (num(row.unknown_cost) ?? 0) > 0 ? 'on a plan' : usd(cost);
 }
 
 export function page(
@@ -263,32 +255,6 @@ export function page(
     }),
     read.problem ? 'Not known: see the reason above.' : 'None needs anyone.',
   );
-  const models = table(
-    ['Model', 'Role', 'Sessions', 'Landed', 'Minutes per session', 'Cost'],
-    rows
-      .filter((row) => row.table === 'model')
-      .map((row) => {
-        const { sessions, landed, ended } = row;
-        const minutes = num(row.minutes);
-        const finished =
-          count(landed) && count(ended) && landed <= ended ? `${landed} of ${ended} finished` : 'not known';
-        const average =
-          count(sessions) && sessions > 0 && minutes !== undefined && minutes >= 0
-            ? String(Math.round(minutes / sessions))
-            : 'not known';
-        return {
-          cells: [
-            text(row.model),
-            text(row.role),
-            count(sessions) ? String(sessions) : 'not known',
-            row.role === 'reviewer' ? '–' : finished,
-            sessions === 0 ? '–' : average,
-            modelCost(row),
-          ],
-        };
-      }),
-    read.problem ? 'Not known: see the reason above.' : 'No model has run yet.',
-  );
   const comparison = table(
     ['Model', 'Solved', 'Minutes', 'Cost'],
     rows
@@ -320,7 +286,6 @@ export function page(
       share.rows.map(({ day, author, merged, percent }) => ({ cells: [day, String(author), String(merged), percent] })),
       `Not known: ${share.problem}`,
     ),
-    `<h2>Models</h2><p class="note">${html("These totals go back as far as Shipru's record, beyond a single day.")}</p>${models}`,
     `<h2>Which model solves most</h2><p class="note">${html('Every night each model tries issues that were solved before. A task counts as solved when the tests of the real change pass.')}</p>${comparison}`,
     read.problem ? '' : pairs(rows),
     read.problem ? '' : notes(rows),
