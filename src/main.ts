@@ -32,6 +32,7 @@ import { read as box, page as platform, readShared } from './platform.ts';
 import { read as goals, page as priorities } from './priorities.ts';
 import { components } from './products.ts';
 import { fresh, json, list, record } from './record.ts';
+import { page as resources } from './resources.ts';
 import { page as router, read as routes } from './router.ts';
 import { bucket, type S3 } from './s3.ts';
 import { SHARE, SHIPRU_MAX_MS, shareDays, page as shipru } from './shipru.ts';
@@ -244,6 +245,19 @@ export const OWN: Record<
       wiki: !('problem' in pages),
     });
     return models(found, runner, pages, at);
+  },
+  resources: async (records, at, log) => {
+    const [found, usage, spend, runner] = await Promise.all([
+      box(
+        records.s3,
+        recent(records, 'platform', at, () => readShared(records.s3)),
+      ),
+      recent(records, 'usage', at, () => meters(records.s3)),
+      recent(records, 'costs', at, () => ledger(records.s3)),
+      recent(records, 'shipru', at, () => json(records.s3, records.sources.shipru)),
+    ]);
+    log('resources', { units: found.units.length, meters: usage.length });
+    return resources({ box: found, meters: usage, minutes: spend.minutes, shipru: runner }, at);
   },
   costs: async (records, at, log) => {
     const found = await recent(records, 'costs', at, () => ledger(records.s3));
