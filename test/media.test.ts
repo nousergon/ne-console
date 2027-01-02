@@ -40,7 +40,7 @@ function store(drills: Record<string, unknown>) {
   };
   return { s3, files, reads: () => reads.filter((key) => key.startsWith(PREFIX)).length };
 }
-const shown = async (s3: S3, prefix?: string) => page(await read(s3, prefix), now);
+const shown = async (s3: S3 | undefined, prefix?: string) => page(await read(s3, prefix), now);
 const numbers = (html: string) => [...html.matchAll(/<summary>(\d+)\. /g)].map((one) => Number(one[1]));
 
 test('a reviewed drill stays in the list, or the page reads every drill again', async () => {
@@ -88,19 +88,40 @@ test('the text of a drill runs as HTML, or its headings, links and code are show
   );
 });
 
-test('a drill that cannot be read is dropped without a word, or an older record hides a newer one', async () => {
+test('a drill that is not as the job writes it is shown in part, in the wrong list or not at all', async () => {
+  const reference = { title: 'A paper', url: 'https://example.com', note: '' };
+  const wrong = [
+    { number: 99 },
+    { title: ' ' },
+    { day: '2027-02-29' },
+    { markdown: null },
+    { imported: 'true' },
+    { imported: undefined },
+    { references: {} },
+    { references: [null] },
+    { references: [{ ...reference, url: 7 }] },
+    { references: [{ ...reference, note: 7 }] },
+  ];
   const { s3 } = store({
+    ...Object.fromEntries(wrong.map((more, i) => [`0${10 + i}`, drill(10 + i, more)])),
     '007': '{',
-    '008': drill(8, { day: 'soon' }),
-    '009': drill(9, { title: 'New', day: '2028-01-20' }),
-    '9': drill(9, { title: 'Old', day: '2028-01-09' }),
+    '099': drill(99, { references: undefined }),
     notes: 'no drill',
   });
   const html = await shown(s3, PREFIX);
   assert.deepEqual(
-    [...html.matchAll(/drill (\w+) could not be read/g)].map((one) => one[1]),
-    ['8', '7'],
+    [...html.matchAll(/drill (\w+) could not be read/g)].map((one) => Number(one[1])),
+    [...wrong.map((_, i) => 10 + i).reverse(), 7],
   );
+  assert.deepEqual(numbers(html), [99]);
+});
+
+test('an older record of a drill hides the newer one', async () => {
+  const { s3 } = store({
+    '009': drill(9, { title: 'New', day: '2028-01-20' }),
+    '9': drill(9, { title: 'Old', day: '2028-01-09' }),
+  });
+  const html = await shown(s3, PREFIX);
   assert.match(html, /9\. New/);
   assert.doesNotMatch(html, /9\. Old/);
 });
@@ -110,11 +131,13 @@ test('without a setting, a drill or an answer the section says nothing, or the r
   const broken = { ...s3, list: () => Promise.reject(new Error('down')) };
   for (const [html, says] of [
     [await shown(s3), /setting CONSOLE_DRILLS is missing/],
+    [await shown(undefined), /setting CONSOLE_DRILLS is missing/],
+    [await shown(undefined, PREFIX), /No records bucket is set, so the drills/],
     [await shown(s3, PREFIX), /No drill has been written yet\./],
     [await shown(broken, PREFIX), /The drills could not be read\./],
   ] as const) {
     assert.match(html, says);
-    assert.match(html, /The reading list could not be read\..*This week's five to watch/);
+    assert.match(html, /reading list (could not|cannot) be read\..*This week's five to watch/);
   }
 });
 

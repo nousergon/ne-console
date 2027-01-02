@@ -272,6 +272,7 @@ test("a units scan that missed a unit never says no unit failed, even beside the
 test('media shows a whole note instead of its first sentence', () => {
   const html = media(
     {
+      drills: { drills: [], unread: [] },
       index: {
         week: '2026-12-20',
         generated_at: recent,

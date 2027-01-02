@@ -6,7 +6,7 @@
 import { type Cell, cell, type Tile, type Tone, top, verdict } from './blocks.ts';
 import { markdown } from './markdown.ts';
 import { away, html } from './page.ts';
-import { type Json, list, missing, num, object, text } from './record.ts';
+import { instant, type Json, list, missing, num, object, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 /** The reading list's weekly index. */
@@ -27,38 +27,35 @@ type Drill = {
   imported: boolean;
 };
 /** The drills that could be read, the newest first, and the numbers of those that could not. */
-type Drills = { drills: Drill[]; unread: string[] } | { problem: string };
-export type Read = { index?: Json; watch?: Json; problem?: string; drills?: Drills };
+type Drills = { drills: Drill[]; unread: number[] } | { problem: string };
+type Lists = { index?: Json; watch?: Json; problem?: string };
+export type Read = Lists & { drills: Drills };
 
 /** A drill never changes once it is written, so each is read once. */
 const kept = new WeakMap<S3, Map<string, Drill>>();
 
-function drill(body: string): Drill {
-  const { number, title: name, day, markdown: words, references, imported } = object(JSON.parse(body));
+/** Every field is as the job writes it, or the whole drill counts as not read. Only references may be missing. */
+function drill(body: string, key: number): Drill {
+  const { number, title: name, day, markdown: words, references = [], imported } = object(JSON.parse(body));
   if (
-    !Number.isSafeInteger(number) ||
-    typeof name !== 'string' ||
-    !name.trim() ||
-    typeof day !== 'string' ||
-    !/^\d{4}-\d{2}-\d{2}$/.test(day) ||
-    Number.isNaN(Date.parse(day)) ||
-    typeof words !== 'string' ||
-    !words.trim()
+    number !== key ||
+    !text(name).trim() ||
+    instant(`${text(day)}T00:00:00Z`) === undefined ||
+    !text(words).trim() ||
+    typeof imported !== 'boolean' ||
+    !Array.isArray(references)
   )
     throw new Error('not a drill');
-  const links = list(references).map((one) => ({ title: text(one.title), url: text(one.url), note: text(one.note) }));
-  return {
-    number: number as number,
-    title: name,
-    day,
-    markdown: words,
-    references: links.filter((one) => one.title || one.url),
-    imported: imported === true,
-  };
+  const links = list(references).map(({ title: words, url, note = '' }) => {
+    if (!text(words).trim() || !text(url).trim() || typeof note !== 'string') throw new Error('not a reference');
+    return { title: text(words), url: text(url), note };
+  });
+  return { number, title: text(name), day: text(day), markdown: text(words), references: links, imported };
 }
 
-async function readDrills(s3: S3, prefix: string | undefined): Promise<Drills> {
+async function readDrills(s3: S3 | undefined, prefix: string | undefined): Promise<Drills> {
   if (!prefix) return { problem: 'The drills are not shown: the setting CONSOLE_DRILLS is missing.' };
+  if (s3 === undefined) return { problem: 'No records bucket is set, so the drills cannot be read.' };
   const keys = await s3.list(prefix).then(
     (found) => found.map(({ key }) => key).filter((key) => /^\d+\.json$/.test(key.slice(prefix.length))),
     () => undefined,
@@ -66,14 +63,15 @@ async function readDrills(s3: S3, prefix: string | undefined): Promise<Drills> {
   if (keys === undefined) return { problem: 'The drills could not be read.' };
   const known = kept.get(s3) ?? new Map<string, Drill>();
   kept.set(s3, known);
-  const unread: string[] = [];
+  const unread: number[] = [];
   const newest = new Map<number, Drill>();
   await Promise.all(
     keys.map(async (key) => {
+      const number = Number.parseInt(key.slice(prefix.length), 10);
       try {
-        known.set(key, known.get(key) ?? drill(await s3.get(key)));
+        known.set(key, known.get(key) ?? drill(await s3.get(key), number));
       } catch {
-        unread.push(key.slice(prefix.length).replace(/^0*(\d+)\.json$/, '$1'));
+        unread.push(number);
       }
     }),
   );
@@ -84,17 +82,17 @@ async function readDrills(s3: S3, prefix: string | undefined): Promise<Drills> {
   }
   return {
     drills: [...newest.values()].sort((a, b) => b.day.localeCompare(a.day) || b.number - a.number),
-    unread: unread.sort((a, b) => Number(b) - Number(a)),
+    unread: unread.sort((a, b) => b - a),
   };
 }
 
 export async function read(s3: S3 | undefined, prefix?: string): Promise<Read> {
-  if (s3 === undefined) return { problem: 'No records bucket is set, so the reading list cannot be read.' };
   const [lists, drills] = await Promise.all([readLists(s3), readDrills(s3, prefix)]);
   return { ...lists, drills };
 }
 
-async function readLists(s3: S3): Promise<Read> {
+async function readLists(s3: S3 | undefined): Promise<Lists> {
+  if (s3 === undefined) return { problem: 'No records bucket is set, so the reading list cannot be read.' };
   const watch = await s3
     .get(WATCH)
     .then((body) => object(JSON.parse(body)))
@@ -131,22 +129,21 @@ const firstSentence = (value: string): string => {
 /** One row: the plain-text view keeps the summary, which is the number and the title, and leaves the rest out. */
 function row(one: Drill): string {
   const references = one.references.map(
-    ({ title: name, url, note }) => `${away(url, name || url)}${note ? ` (${html(note)})` : ''}`,
+    ({ title: name, url, note }) => `${away(url, name)}${note ? ` (${html(note)})` : ''}`,
   );
   return `<div class="drill"><details id="drill-${one.number}"><summary>${one.number}. ${html(one.title)}</summary><article>${markdown(one.markdown)}</article></details><small>${[html(one.day), ...references].join(' · ')}</small></div>`;
 }
 
 /** Every drill that is not reviewed. One that was imported was reviewed before it came here. */
-function drilled(found: Drills | undefined): string {
+function drilled(found: Drills): string {
   const heading = '<h2>Daily drills</h2>';
-  if (found === undefined || 'problem' in found)
-    return `${heading}<p>${html(found?.problem ?? 'The drills could not be read.')}</p>`;
+  if ('problem' in found) return `${heading}<p>${html(found.problem)}</p>`;
   const reviewed = found.drills.filter((one) => one.imported);
   const open = found.drills.filter((one) => !one.imported);
   if (!found.drills.length && !found.unread.length) return `${heading}<p>No drill has been written yet.</p>`;
   return [
     heading,
-    ...found.unread.map((number) => `<p>drill ${html(number)} could not be read</p>`),
+    ...found.unread.map((number) => `<p>drill ${number} could not be read</p>`),
     ...open.map(row),
     open.length || found.unread.length ? '' : '<p>Every drill is reviewed.</p>',
     `<details class="drill" id="drills-reviewed"><summary>Reviewed: ${reviewed.length}</summary><aside>${reviewed.map(row).join('')}</aside></details>`,
@@ -157,7 +154,7 @@ export function page(found: Read, now: Date): string {
   return drilled(found.drills) + lists(found, now);
 }
 
-function lists(found: Read, now: Date): string {
+function lists(found: Lists, now: Date): string {
   const watched = `<h2>This week's five to watch or listen to</h2>${watching(found.watch, now)}`;
   if (found.index === undefined)
     return verdict(found.problem ?? 'The reading list could not be read.', 'unknown') + watched;

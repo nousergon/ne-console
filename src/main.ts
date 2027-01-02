@@ -181,7 +181,7 @@ export const OWN: Record<
   },
   media: async (records, at, log) => {
     const found = await recent(records, 'media', at, () => readings(records.s3, records.drills), SLOW_MS);
-    const drills = found.drills && 'drills' in found.drills ? found.drills : undefined;
+    const drills = 'drills' in found.drills ? found.drills : undefined;
     log('media', { read: found.index !== undefined, drills: drills?.drills.length, unread: drills?.unread.length });
     return media(found, at);
   },
