@@ -1,0 +1,96 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { FRESH_MS, PAUSE_MS, reader } from '../src/live.ts';
+import { page } from '../src/resources.ts';
+
+/** A fixture server: 2 CPUs, 8 GiB with 2 GiB free, one service with a CPU counter. */
+function server(usage: number, busy: number) {
+  const root = mkdtempSync(join(tmpdir(), 'live-'));
+  write(root, usage, busy);
+  return root;
+}
+function write(root: string, usage: number, busy: number) {
+  mkdirSync(join(root, 'proc'), { recursive: true });
+  writeFileSync(join(root, 'proc/meminfo'), 'MemTotal:        8388608 kB\nMemAvailable:    2097152 kB\n');
+  writeFileSync(join(root, 'proc/stat'), `cpu  ${busy} 0 0 ${busy + 800} 0 0 0 0 0 0\ncpu0 1 0 0 1\ncpu1 1 0 0 1\n`);
+  const unit = join(root, 'sys/fs/cgroup/system.slice/a.service');
+  mkdirSync(unit, { recursive: true });
+  writeFileSync(join(unit, 'memory.current'), String(300 * 1_048_576));
+  writeFileSync(join(unit, 'cpu.stat'), `usage_usec ${usage}\nuser_usec 1\n`);
+}
+
+test('a service that used 2.5 s of CPU in 5 s on 2 CPUs reads 25%, from the difference of two readings', async () => {
+  const root = server(1_000_000, 100);
+  let at = 0;
+  const read = reader(
+    () => {},
+    root,
+    () => at,
+    () => 0,
+  );
+  const first = await read();
+  assert.equal(first?.units[0]?.cpuPct, undefined);
+  write(root, 3_500_000, 600);
+  at = 5_000;
+  const second = await read();
+  assert.equal(second?.units[0]?.cpuPct, 25);
+  assert.equal(second?.cpuPct, 50);
+  assert.equal(second?.memTotal, 8 * 1_073_741_824);
+});
+
+test('ten requests in 3 s share one reading, so the server is read once', async () => {
+  const lines: string[] = [];
+  let at = 0;
+  const read = reader(
+    (event) => lines.push(event),
+    server(1, 1),
+    () => at,
+    () => 0,
+  );
+  await Promise.all(Array.from({ length: 5 }, () => read()));
+  for (; at < 3_000; at += 600) await read();
+  assert.deepEqual(lines, ['live reading']);
+});
+
+test('a reading slower than 50 ms stops live reading for an hour, and the page falls back to the record', async () => {
+  const lines: string[] = [];
+  let at = 0;
+  let clock = 0;
+  const read = reader(
+    (event) => lines.push(event),
+    server(1, 1),
+    () => at,
+    () => (clock += 80),
+  );
+  assert.equal(await read(), undefined);
+  assert.deepEqual(lines, ['live reading', 'live reading paused']);
+  at = PAUSE_MS - 1;
+  assert.equal(await read(), undefined);
+  assert.equal(lines.length, 2);
+});
+
+test('the page shows a live reading only while it is young, and says which it shows', async () => {
+  const root = server(1_000_000, 100);
+  let at = Date.parse('2027-01-02T01:00:00Z');
+  const read = reader(
+    () => {},
+    root,
+    () => at,
+    () => 0,
+  );
+  await read();
+  write(root, 3_500_000, 600);
+  at += 5_000;
+  const live = await read();
+  const box = { units: [], checks: [], faults: { rows: {}, check: {} } };
+  const shown = page({ box, meters: [], minutes: {}, shipru: {}, live }, new Date(at));
+  assert.match(shown, />Server CPU<\/td><td>2 vCPUs<\/td><td>50%<\/td>/);
+  assert.match(shown, /at least|300 MiB by services/);
+  assert.match(shown, /, live</);
+  const old = page({ box, meters: [], minutes: {}, shipru: {}, live }, new Date(at + FRESH_MS));
+  assert.doesNotMatch(old, /, live</);
+  assert.match(old, /the live reading is not available now/);
+});

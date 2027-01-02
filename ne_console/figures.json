@@ -407,21 +407,15 @@
       "page": "resources",
       "label": "Server CPU now",
       "unit": "text",
-      "check": "script",
-      "sources": {
-        "units": "ops/checks/box-units/units.json"
-      },
-      "sql": "select cast(round(json_extract(j,'$.host.load_1m')*100.0/json_extract(j,'$.host.vcpus')) as integer)||'%' from units_doc where json_extract(j,'$.host.vcpus')>0"
+      "check": "judged",
+      "why": "read from the server's own kernel files every few seconds while live, else the units record; no stored record holds the live figure"
     },
     {
       "page": "resources",
       "label": "Memory held by services",
       "unit": "text",
-      "check": "script",
-      "sources": {
-        "units": "ops/checks/box-units/units.json"
-      },
-      "sql": "select case when coalesce(sum(coalesce(json_type(j,'$.memory_current_bytes') in ('integer','real'),0)),0)=0 then null else case when sum(not coalesce(json_type(j,'$.memory_current_bytes') in ('integer','real'),0))>0 then 'at least ' else '' end||cast(round(sum(case when json_type(j,'$.memory_current_bytes') in ('integer','real') then json_extract(j,'$.memory_current_bytes') else 0 end)/1048576.0) as integer)||' MiB' end from units where json_extract(j,'$.kind')='service' and json_extract(j,'$.active_state')='active'"
+      "check": "judged",
+      "why": "read from the server's own kernel files every few seconds while live, else the units record; no stored record holds the live figure"
     },
     {
       "page": "platform",
