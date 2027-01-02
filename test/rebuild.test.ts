@@ -59,3 +59,14 @@ test('an old record of the book shows its reason and no worth, and the evening s
   assert.doesNotMatch(page, /1,000,000/);
   assert.match(page, /1 of 20 days/);
 });
+
+test('stocks named without what they made so far read as not known, never as no stock', () => {
+  const rows = [
+    { day: '2026-03-04', worth: 1000000, holdings: 2 },
+    { day: '2026-03-04', stock: 'AAA', made: 5 },
+    { day: '2026-03-04', stock: 'BBB', made: 7 },
+  ];
+  const page = section({ evening: evening([]), scores: scores(rows) }, now);
+  assert.match(page, /What 2 of its 2 stocks made so far is not known/);
+  assert.doesNotMatch(page, /names no stock/);
+});

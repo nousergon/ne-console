@@ -101,19 +101,33 @@ function book(found: Json, now: Date): string {
     { label: 'Its deepest fall from a peak', value: part(newest.deepest_fall), note: 'since the start' },
     { label: 'Stocks it holds', value: count(newest.holdings), note: `after ${day}` },
   ];
-  const stocks = rows
-    .filter((row) => text(row.day) === day && text(row.stock) && num(row.made_so_far) !== undefined)
+  const named = rows.filter((row) => text(row.day) === day && text(row.stock));
+  const stocks = named
+    .filter((row) => num(row.made_so_far) !== undefined)
     .sort((a, b) => (num(b.made_so_far) ?? 0) - (num(a.made_so_far) ?? 0));
   const made = (some: Json[]) => some.map((row) => ({ cells: [text(row.stock), dollars(row.made_so_far)] }));
+  // A stock the record names without what it made so far is not known, never left out as if it were not held.
+  const unknown = named.length - stocks.length;
+  const stockTables =
+    named.length === 0
+      ? [`<p>${html('The record names no stock for that day.')}</p>`]
+      : [
+          ...(unknown
+            ? [
+                `<p class="problem">${html(`What ${unknown} of its ${named.length} stocks made so far is not known.`)}</p>`,
+              ]
+            : []),
+          heading(`Its five stocks that made the most so far (${day})`),
+          table(['Stock', 'Made so far'], made(stocks.slice(0, 5)), NOT_KNOWN),
+          heading(`Its five stocks that made the least so far (${day})`),
+          table(['Stock', 'Made so far'], made(stocks.slice(-5).reverse()), NOT_KNOWN),
+        ];
   const sectors = rows
     .filter((row) => text(row.day) === day && text(row.sector))
     .sort((a, b) => (num(b.weight) ?? 0) - (num(a.weight) ?? 0));
   return [
     tiles(numbers),
-    heading(`Its five stocks that made the most so far (${day})`),
-    table(['Stock', 'Made so far'], made(stocks.slice(0, 5)), 'The record names no stock for that day.'),
-    heading(`Its five stocks that made the least so far (${day})`),
-    table(['Stock', 'Made so far'], made(stocks.slice(-5).reverse()), 'The record names no stock for that day.'),
+    ...stockTables,
     heading(`Its weight by sector, largest first (${day})`),
     table(
       ['Sector', 'Weight'],
