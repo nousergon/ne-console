@@ -19,7 +19,7 @@ type Entry = {
 };
 
 /** The page each module's tiles show on, where it is not the module's own name. */
-const PAGE: Record<string, string> = { usage: 'home' };
+const PAGE: Record<string, string> = { usage: 'home', rebuild: 'crucible' };
 /**
  * A tile is an object whose `label` is followed by its `value`, written out or as shorthand (`{ label, value }`). Its
  * label must be literal text or a template: a shorthand or a variable can't be read here, so it fails.

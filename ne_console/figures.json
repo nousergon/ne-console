@@ -157,6 +157,48 @@
       "why": "uses the newest dated report folder's date and judges its attribution timestamp against the weekly deadline; SQL over a fixed record cannot select that folder"
     },
     {
+      "page": "crucible",
+      "label": "Its book is worth",
+      "unit": "usd",
+      "check": "judged",
+      "why": "the new Crucible's own book in ops/checks/ne-crucible-scores/latest.json, newest day row with a worth; shown as written, parts of 1 as percent"
+    },
+    {
+      "page": "crucible",
+      "label": "Its book since the start",
+      "unit": "pct",
+      "check": "judged",
+      "why": "the new Crucible's own book in ops/checks/ne-crucible-scores/latest.json, newest day row with a worth; shown as written, parts of 1 as percent"
+    },
+    {
+      "page": "crucible",
+      "label": "The market since the start",
+      "unit": "pct",
+      "check": "judged",
+      "why": "the new Crucible's own book in ops/checks/ne-crucible-scores/latest.json, newest day row with a worth; shown as written, parts of 1 as percent"
+    },
+    {
+      "page": "crucible",
+      "label": "Ahead of the market, per year",
+      "unit": "pct",
+      "check": "judged",
+      "why": "the new Crucible's own book in ops/checks/ne-crucible-scores/latest.json, newest day row with a worth; shown as written, parts of 1 as percent"
+    },
+    {
+      "page": "crucible",
+      "label": "Its deepest fall from a peak",
+      "unit": "pct",
+      "check": "judged",
+      "why": "the new Crucible's own book in ops/checks/ne-crucible-scores/latest.json, newest day row with a worth; shown as written, parts of 1 as percent"
+    },
+    {
+      "page": "crucible",
+      "label": "Stocks it holds",
+      "unit": "count",
+      "check": "judged",
+      "why": "the new Crucible's own book in ops/checks/ne-crucible-scores/latest.json, newest day row with a worth; shown as written, parts of 1 as percent"
+    },
+    {
       "page": "data",
       "label": "Feeds that ran when due",
       "unit": "fraction",
