@@ -346,6 +346,7 @@ test('calls recorded without a model name never read as a model called unknown',
       models: {},
     },
     {},
+    { problem: '' },
     now,
   );
   assert.match(html, /<td>no model name recorded<\/td>/);
