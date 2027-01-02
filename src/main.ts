@@ -11,6 +11,7 @@ import { page as data, read as feeds } from './data.ts';
 import { page as delivery, read as work } from './delivery.ts';
 import { AGENTS, page as agentPage, read as agentRead } from './gen.ts';
 import { page as home, merges } from './home.ts';
+import { reader } from './live.ts';
 import { page as media, read as readings } from './media.ts';
 import { MENU } from './menu.ts';
 import { page as models } from './models.ts';
@@ -76,6 +77,9 @@ function recent<T>(records: Records, name: string, at: Date, read: () => Promise
   return found;
 }
 /** The pages: each reads its records in S3, never the database. */
+/** One live reader for the process, so every request shares its readings; made with the first request's log. */
+let live: ReturnType<typeof reader> | undefined;
+
 export const OWN: Record<
   string,
   (records: Records, at: Date, log: Log, query: URLSearchParams, base?: string) => Promise<string>
@@ -228,7 +232,8 @@ export const OWN: Record<
     return models(found, runner, at);
   },
   resources: async (records, at, log) => {
-    const [found, usage, spend, runner] = await Promise.all([
+    live ??= reader(log);
+    const [found, usage, spend, runner, now] = await Promise.all([
       box(
         records.s3,
         recent(records, 'platform', at, () => readShared(records.s3)),
@@ -236,9 +241,10 @@ export const OWN: Record<
       recent(records, 'usage', at, () => meters(records.s3)),
       recent(records, 'costs', at, () => ledger(records.s3)),
       recent(records, 'shipru', at, () => json(records.s3, records.sources.shipru)),
+      live(),
     ]);
     log('resources', { units: found.units.length, meters: usage.length });
-    return resources({ box: found, meters: usage, minutes: spend.minutes, shipru: runner }, at);
+    return resources({ box: found, meters: usage, minutes: spend.minutes, shipru: runner, live: now }, at);
   },
   costs: async (records, at, log) => {
     const found = await recent(records, 'costs', at, () => ledger(records.s3));

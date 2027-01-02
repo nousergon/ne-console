@@ -119,20 +119,6 @@ test('a text figure cannot declare a numeric tolerance', () => {
 
 for (const { page, label, source, row, field, examples } of [
   {
-    page: 'resources',
-    label: 'Memory held by services',
-    source: 'units',
-    row: { kind: 'service', active_state: 'active' },
-    field: 'memory_current_bytes',
-    examples: [
-      [1_293_942_784, '1234 MiB'],
-      [1_294_467_071, '1234 MiB'],
-      [1_294_467_072, '1235 MiB'],
-      [null, null],
-      ['1234', null],
-    ],
-  },
-  {
     page: 'router',
     label: 'Slowest 5% take over',
     source: 'usage',

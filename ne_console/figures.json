@@ -407,21 +407,15 @@
       "page": "resources",
       "label": "Server CPU now",
       "unit": "text",
-      "check": "script",
-      "sources": {
-        "units": "ops/checks/box-units/units.json"
-      },
-      "sql": "select cast(round(json_extract(j,'$.host.load_1m')*100.0/json_extract(j,'$.host.vcpus')) as integer)||'%' from units_doc where json_extract(j,'$.host.vcpus')>0"
+      "check": "judged",
+      "why": "read from the server's own kernel files every few seconds while live, else the units record; no stored record holds the live figure"
     },
     {
       "page": "resources",
       "label": "Memory held by services",
       "unit": "text",
-      "check": "script",
-      "sources": {
-        "units": "ops/checks/box-units/units.json"
-      },
-      "sql": "select cast(round(sum(json_extract(j,'$.memory_current_bytes'))/1048576.0) as integer)||' MiB' from units where json_extract(j,'$.kind')='service' and json_extract(j,'$.active_state')='active' and json_type(j,'$.memory_current_bytes') in ('integer','real')"
+      "check": "judged",
+      "why": "read from the server's own kernel files every few seconds while live, else the units record; no stored record holds the live figure"
     },
     {
       "page": "platform",
