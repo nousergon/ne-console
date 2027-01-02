@@ -44,7 +44,8 @@ One row per module. A new module adds its row.
 | `src/changes.ts`          | The console's change log on Platform: the newest merges, written from git history by `npm run build`                                   |
 | `src/faults.ts`           | Open faults by treatment and age, from the alert catalog load and its verdict; shown on Platform                                       |
 | `src/wiki.ts`             | Shared and per-agent wiki views from one hourly S3 snapshot; freshness and literal Markdown                                            |
-| `src/media.ts`            | Media: the week's five readings and five videos or podcasts                                                                            |
+| `src/media.ts`            | Media: the daily drills until they are reviewed, and the week's five readings and five videos or podcasts                              |
+| `src/markdown.ts`         | Markdown as HTML: headings, paragraphs, lists, code blocks and links; everything else as it was written                                |
 | `src/record.ts`           | Read one check's record in S3 (verdict and rows), read a JSON file or record, say when it can't be trusted, and read JSON loosely      |
 | `src/s3.ts`               | Sign S3 list, folder list, get and put requests with the instance's credentials                                                        |
 | `grafana/`                | Grafana's settings, data source and dashboards over the Postgres console views; no page links to it any more                           |

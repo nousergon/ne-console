@@ -55,6 +55,8 @@ export type Records = {
   sources: Sources;
   asks?: string;
   components?: string;
+  /** What the keys of the daily drills start with. */
+  drills?: string;
   /** The deployment's single-name limit, shown beside the largest holding. */
   nameLimitPct?: number;
 };
@@ -178,8 +180,9 @@ export const OWN: Record<
     return wiki(found, at, query);
   },
   media: async (records, at, log) => {
-    const found = await recent(records, 'media', at, () => readings(records.s3), SLOW_MS);
-    log('media', { read: found.index !== undefined });
+    const found = await recent(records, 'media', at, () => readings(records.s3, records.drills), SLOW_MS);
+    const drills = 'drills' in found.drills ? found.drills : undefined;
+    log('media', { read: found.index !== undefined, drills: drills?.drills.length, unread: drills?.unread.length });
     return media(found, at);
   },
   shipru: async (records, at, log, _query, base) => {
@@ -478,7 +481,18 @@ setInterval(async()=>{
   } catch {}
   update(request,body);
 },${REFRESH_MS})}`
-      : `setInterval(async()=>{try{const a=await fetch(${url});if(a.ok)document.getElementById('own').innerHTML=await a.text()}catch{}},${REFRESH_MS})`;
+      : `{const own=document.getElementById('own');
+setInterval(async()=>{
+  try {
+    const answer=await fetch(${url});
+    if(!answer.ok) return;
+    const body=await answer.text();
+    // What the reader has open stays open.
+    const open=[...own.querySelectorAll('details[id][open]')].map(({id})=>id);
+    own.innerHTML=body;
+    for(const id of open) document.getElementById(id)?.setAttribute('open','');
+  } catch {}
+},${REFRESH_MS})}`;
     own = `<section id="own">${content}</section><script>${script}</script>`;
   }
   const status = current !== undefined ? 200 : 404;
@@ -522,6 +536,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
     if (tradingBucket && region) records.trading = bucket(tradingBucket, region);
     if (process.env.CONSOLE_ACTIONS_CHECK) records.asks = process.env.CONSOLE_ACTIONS_CHECK;
     if (process.env.CONSOLE_COMPONENTS_CHECK) records.components = process.env.CONSOLE_COMPONENTS_CHECK;
+    if (process.env.CONSOLE_DRILLS) records.drills = process.env.CONSOLE_DRILLS;
     const limit = Number(process.env.CONSOLE_NAME_LIMIT_PCT);
     if (process.env.CONSOLE_NAME_LIMIT_PCT && Number.isFinite(limit) && limit > 0) records.nameLimitPct = limit;
     serve(log, base, records).listen(port, '127.0.0.1', () => log('listening', { port, base }));
