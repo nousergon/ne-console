@@ -5,6 +5,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { table } from './blocks.ts';
+import { calendarDay } from './record.ts';
 
 /** Where the build writes the log: one `YYYY-MM-DD<TAB>title` line per change, newest first. */
 const FILE = new URL('changes.tsv', import.meta.url);
@@ -19,13 +20,6 @@ export function read(): string | undefined {
   }
 }
 
-/** One line's merge date, when it is a real calendar day. */
-function day(text: string): string | undefined {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return undefined;
-  const at = new Date(`${text}T00:00:00Z`);
-  return !Number.isNaN(at.getTime()) && at.toISOString().startsWith(text) ? text : undefined;
-}
-
 /** The log as a table: date and what changed, linked to the pull request that says why. A line that can't be read is
  * counted, never dropped in silence, and a log with no readable line is not known rather than empty. */
 export function block(log: string | undefined): string {
@@ -33,7 +27,7 @@ export function block(log: string | undefined): string {
   const lines = log.split('\n').filter((line) => line !== '');
   const rows = lines.flatMap((line) => {
     const tab = line.indexOf('\t');
-    const merged = tab > 0 ? day(line.slice(0, tab)) : undefined;
+    const merged = tab > 0 ? calendarDay(line.slice(0, tab)) : undefined;
     const title = line.slice(tab + 1);
     if (merged === undefined || !title) return [];
     const pull = / \(#(\d+)\)$/.exec(title);

@@ -1,6 +1,6 @@
 /** Home shows the operator's queue in record order. Only the old open-asks rows need a due-date check. */
 import { away, html } from './page.ts';
-import { clock, head, instant, type Json, type Record_, text } from './record.ts';
+import { calendarDay, clock, head, instant, type Json, type Record_, text } from './record.ts';
 
 const WHAT = 'list of asks';
 /** What each closing-condition outcome means to the person reading the list. */
@@ -23,7 +23,8 @@ export function split(rows: Json[], now: Date) {
   const completed: Timed[] = [];
   for (const row of rows) {
     if (!('kind' in row)) {
-      if (/^\d{4}-\d{2}-\d{2}$/.test(text(row.due)) && text(row.due) > today) later.push(row);
+      const date = calendarDay(row.due);
+      if (date !== undefined && date > today) later.push(row);
       else due.push(row);
       continue;
     }
