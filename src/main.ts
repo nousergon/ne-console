@@ -324,13 +324,10 @@ const REFRESH_MS = 60_000;
 
 /** Keep unsent edits on refresh while removing changed or stale forms. */
 const keepForms = (failure: string) => `
-let requested = 0, applied = 0;
 // Compare the server markup, not live markup, which changes when details open.
 const markup = new WeakMap();
 for (const child of own.children) markup.set(child, child.outerHTML);
-function update(request, body) {
-  if (request <= applied) return;
-  applied = request;
+function update(body) {
   if (!body) {
     own.innerHTML = '<p class="problem">${failure}</p>';
     return;
@@ -359,6 +356,28 @@ function update(request, body) {
     }
     before = child;
   }
+}
+`;
+
+const keepContent = `
+let last = new Date(), problem;
+function update(body) {
+  if (!body) {
+    if (!problem) {
+      problem = document.createElement('p');
+      problem.className = 'problem';
+      problem.textContent = 'This page could not refresh since ' + last.toTimeString().slice(0,5) + '. What it shows may be old.';
+      own.before(problem);
+    }
+    return;
+  }
+  // What the reader has open stays open.
+  const open = [...own.querySelectorAll('details[id][open]')].map(({id}) => id);
+  own.innerHTML = body;
+  for (const id of open) document.getElementById(id)?.setAttribute('open','');
+  last = new Date();
+  problem?.remove();
+  problem = undefined;
 }
 `;
 
@@ -566,28 +585,27 @@ async function answer(
           : slug === 'shipru' && switcher(records)
             ? 'Shipru could not refresh. Its settings cannot be changed.'
             : undefined;
-    const script = failure
-      ? `{const own=document.getElementById('own');${keepForms(failure)}
+    const script = `{const own=document.getElementById('own');
+${failure ? keepForms(failure) : keepContent}
+let requested = 0, applied = 0;
 setInterval(async()=>{
-  const request=++requested;
+  // Without a native timeout, expire an unanswered read at the next tick.
+  const timed = globalThis.AbortSignal?.timeout;
+  if (!timed && requested > applied) {
+    applied = requested;
+    update();
+  }
+  const request = ++requested;
   let body;
   try {
-    const response=await fetch(${url}, {signal: AbortSignal.timeout(${REFRESH_MS})});
-    if(response.ok) body=await response.text();
+    const response = timed
+      ? await fetch(${url}, {signal: AbortSignal.timeout(${REFRESH_MS})})
+      : await fetch(${url});
+    if (response.ok && !response.redirected) body = await response.text();
   } catch {}
-  update(request,body);
-},${REFRESH_MS})}`
-      : `{const own=document.getElementById('own');
-setInterval(async()=>{
-  try {
-    const answer=await fetch(${url});
-    if(!answer.ok) return;
-    const body=await answer.text();
-    // What the reader has open stays open.
-    const open=[...own.querySelectorAll('details[id][open]')].map(({id})=>id);
-    own.innerHTML=body;
-    for(const id of open) document.getElementById(id)?.setAttribute('open','');
-  } catch {}
+  if (request <= applied) return;
+  applied = request;
+  update(body);
 },${REFRESH_MS})}`;
     own = `<section id="own">${content}</section><script>${script}</script>`;
   }
