@@ -327,6 +327,43 @@ test('a cost line that spends with no budget leaves the month not known, never o
   assert.match(spending, /the cash spent, is not known/);
 });
 
+test('the minutes counted in the first hour of a day are shown, though the meter projects nothing yet', () => {
+  const page = (minutes: object) =>
+    costs(
+      {
+        ledger: {
+          generated_utc: recent,
+          rows: [{ line_id: 'total', mtd_usd: 10, budget_usd: 100, forecast_usd: 20, billing_period: '2026-12' }],
+        },
+        minutes: {
+          generated_utc: recent,
+          window: { start: '2026-12-24T00:00:00Z' },
+          total_minutes: 22,
+          projected_minutes: null,
+          daily_cap: 100,
+          complete: true,
+          repositories: [],
+          ...minutes,
+        },
+        health: {
+          generated_utc: recent,
+          reconciliation: 'pass',
+          aws_ledger_usd: 10,
+          aws_reference_usd: 10,
+          aws_gap_usd: 0,
+        },
+        minutesCheck: { status: 'ok', ran_at: recent, cadence_minutes: 120, findings: [] },
+      },
+      now,
+    );
+  assert.match(page({}), /22 paid GitHub Actions minutes today[^.]*too early in the day to project; the cap is 100/);
+  assert.equal(tone(page({})), GOOD);
+  assert.notEqual(tone(page({ total_minutes: 101 })), GOOD);
+  assert.match(page({ complete: false }), /at least 22 paid GitHub Actions minutes/);
+  assert.notEqual(tone(page({ complete: false })), GOOD);
+  assert.notEqual(tone(page({ projected_minutes: undefined })), GOOD);
+});
+
 test('a live cost ledger that carries the credit split gives the gross, credit and cash note without a shadow file', () => {
   const html = costs(
     {
