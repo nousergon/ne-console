@@ -249,7 +249,8 @@ test('a plan track without its counts leaves the open plan items not known, neve
   assert.match(partial, /Open plan items are not known/);
 });
 
-test("a box size record past its valid-until leaves the disk's use unknown, never its last figure", () => {
+test("a box size record past its valid-until leaves the disk's use unknown, never its last figure", async () => {
+  const { page: resources } = await import('../src/resources.ts');
   const size = (valid_until: string) => ({
     id: 'box-size',
     found: { status: 'ok', ran_at: recent, valid_until, rows: [{ day: '2026-12-24', disk_used_percent: 40 }] },
@@ -257,34 +258,47 @@ test("a box size record past its valid-until leaves the disk's use unknown, neve
   const later = new Date(now.getTime() + 3_600_000).toISOString();
   const earlier = new Date(now.getTime() - 60_000).toISOString();
   const page = (check: object) =>
-    platform(
+    resources(
       {
-        units: [{ unit: 'a.service', kind: 'service', active_state: 'active' }] as never,
-        unitsAt: recent,
-        checks: [ok('box-units'), ok('alert-delivery'), check as never],
-        faults: {
-          rows: { generated_utc: recent, rows: [] },
-          check: { status: 'ok', ran_at: recent, cadence_minutes: 60, findings: [] },
-        },
+        box: { units: [], checks: [check as never], faults: { rows: {}, check: {} } },
+        meters: [],
+        minutes: {},
+        shipru: {},
       },
-      '',
       now,
     );
-  assert.match(page(size(later)), /disk 40\.0% full on 2026-12-24/);
-  const old = page(size(earlier));
-  assert.match(old, /disk use is not known/);
-  assert.notEqual(tone(old), GOOD);
+  assert.match(page(size(later)), /<b>40\.0%<\/b><span>Disk used/);
+  assert.match(page(size(earlier)), /<b>–<\/b><span>Disk used/);
 });
 
-test('the disk tile keeps no limit of its own, so it never disagrees with the box disk alarms', () => {
-  const html = box(
-    [{ unit: 'a.service', kind: 'service', active_state: 'active' }],
-    [ok('box-units'), ok('alert-delivery')],
-    85.1,
+test('the disk keeps no limit of its own, so it never disagrees with the box disk alarms', async () => {
+  const { page: resources } = await import('../src/resources.ts');
+  const html = resources(
+    {
+      box: {
+        units: [],
+        checks: [
+          {
+            id: 'box-size',
+            found: {
+              status: 'ok',
+              ran_at: recent,
+              cadence_minutes: 1440,
+              rows: [{ day: '2026-12-24', disk_used_percent: 85.1 }],
+            },
+          },
+        ],
+        faults: { rows: {}, check: {} },
+      },
+      meters: [],
+      minutes: {},
+      shipru: {},
+    },
+    now,
   );
-  assert.match(html, /disk 85\.1% full on 2026-12-24/);
-  assert.doesNotMatch(html, /limit 85%/);
-  assert.notEqual(tone(html), BAD);
+  assert.match(html, /85\.1%/);
+  assert.match(html, /Judged by its alarms/);
+  assert.doesNotMatch(html, /near a limit: [^.]*disk/i);
 });
 
 test('a cost line that spends with no budget leaves the month not known, never on track', () => {

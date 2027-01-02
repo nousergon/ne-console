@@ -149,6 +149,34 @@ function history(months: Closed[]): string {
   )}`;
 }
 
+/** Today's paid GitHub Actions minutes, only from a current record of today (a UTC day); otherwise why not. */
+export function actionsToday(found: Json, now: Date) {
+  const minutesRead = fresh(found, now, MINUTES_MAX_MS, 'GitHub Actions minutes record', {
+    total_minutes: 'number',
+    projected_minutes: 'number',
+    daily_cap: 'number',
+    repositories: 'list',
+  });
+  // The meter counts a UTC day: a record from before midnight is young enough and still not today's.
+  const today = now.toISOString().slice(0, 10);
+  const notToday =
+    minutesRead.problem === undefined && text(object(minutesRead.value.window).start).slice(0, 10) !== today;
+  const minutes = notToday ? {} : minutesRead.value;
+  const minutesProblem =
+    minutesRead.problem ??
+    (notToday
+      ? `The GitHub Actions minutes record is for ${text(object(minutesRead.value.window).start).slice(0, 10) || 'an unknown day'}, not today.`
+      : undefined);
+  const cap = num(minutes.daily_cap);
+  const projected = num(minutes.projected_minutes);
+  // An incomplete count is a floor: said as "at least", never as the figure.
+  const soFar =
+    num(minutes.total_minutes) === undefined
+      ? '–'
+      : `${minutes.complete === true ? '' : 'at least '}${num(minutes.total_minutes)}`;
+  return { minutes, problem: minutesProblem, cap, projected, soFar, used: num(minutes.total_minutes) };
+}
+
 const verdictWords = (row: Json) => text(row.verdict).replace(/[_-]+/g, ' ').trim().toLowerCase();
 
 /** A current ledger can have a subtotal marked unavailable or no AWS rows yet. */
@@ -189,12 +217,6 @@ export function page(found: Read, now: Date): string {
   if (found.problem) return top(found.problem, 'unknown', [billTile]) + closed;
   // An old ledger or minutes record is not used at all: its numbers read as not known, with the reason shown.
   const ledger = fresh(found.ledger, now, LEDGER_MAX_MS, 'cost ledger', { rows: 'list' });
-  const minutesRead = fresh(found.minutes, now, MINUTES_MAX_MS, 'GitHub Actions minutes record', {
-    total_minutes: 'number',
-    projected_minutes: 'number',
-    daily_cap: 'number',
-    repositories: 'list',
-  });
   // The check's findings name what is past its cap; only a current check's words are shown.
   const minutesCheck = fresh(found.minutesCheck ?? {}, now, MINUTES_MAX_MS, 'GitHub Actions minutes check', {
     findings: 'list',
@@ -234,23 +256,7 @@ export function page(found: Read, now: Date): string {
   );
   // A line verdict the page does not know is not read as fine.
   const strange = rows.filter((row) => row.line_id !== 'total' && !KNOWN_VERDICTS.has(text(row.verdict)));
-  // The meter counts a UTC day: a record from before midnight is young enough and still not today's.
-  const today = now.toISOString().slice(0, 10);
-  const notToday =
-    minutesRead.problem === undefined && text(object(minutesRead.value.window).start).slice(0, 10) !== today;
-  const minutes = notToday ? {} : minutesRead.value;
-  const minutesProblem =
-    minutesRead.problem ??
-    (notToday
-      ? `The GitHub Actions minutes record is for ${text(object(minutesRead.value.window).start).slice(0, 10) || 'an unknown day'}, not today.`
-      : undefined);
-  const cap = num(minutes.daily_cap);
-  const projected = num(minutes.projected_minutes);
-  // An incomplete count is a floor: said as "at least", never as the figure.
-  const soFar =
-    num(minutes.total_minutes) === undefined
-      ? '–'
-      : `${minutes.complete === true ? '' : 'at least '}${num(minutes.total_minutes)}`;
+  const { minutes, problem: minutesProblem, cap, projected, soFar } = actionsToday(found.minutes, now);
   const heading = forecast !== undefined && budget !== undefined && forecast > budget;
   // The month is known only from a current ledger that gives spend, budget and forecast.
   const known = spent !== undefined && budget !== undefined && forecast !== undefined;

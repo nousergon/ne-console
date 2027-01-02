@@ -31,6 +31,8 @@ const INACTIVE_DAYS = 7;
 export type Read = {
   units: Json[];
   unitsAt?: string;
+  /** The server itself, from the same scan: vCPUs, one-minute load, available and total memory. */
+  host?: Json;
   checks: { id: string; found: Json }[];
   faults: Faults;
   issues?: Issues;
@@ -54,6 +56,7 @@ export async function readShared(s3: S3 | undefined): Promise<Read> {
   return {
     units: Array.isArray(units.rows) ? units.rows.map(object) : [],
     unitsAt: text(units.generated_utc),
+    host: object(units.host),
     checks: CHECKS.map((id, at) => ({ id, found: checks[at] ?? {} })),
     faults: { rows: faultRows, check: faultCheck },
     issues: { ledger, plan },
@@ -106,7 +109,16 @@ function notRun(units: Json[], generated: string | undefined): string {
 }
 
 const mib = (bytes: number | undefined): string => (bytes === undefined ? '–' : `${Math.round(bytes / 1_048_576)} MiB`);
-export function page(found: Read, components: string, now: Date, changes = ''): string {
+/** The root disk's use from the daily size check's newest row, judged by the record's own valid-until. */
+export function disk(found: Read, now: Date): { pct: number | undefined; day: string } {
+  const size = found.checks.find((check) => check.id === 'box-size')?.found ?? {};
+  // Written once a day, so the figure says its day: the alarms read the disk every few minutes and may be ahead of it.
+  const row = object(list(fresh(size, now, DAILY_MAX_MS, 'box size check', { rows: 'list' }).value.rows).at(-1));
+  return { pct: num(row.disk_used_percent), day: text(row.day) || 'an unknown day' };
+}
+
+/** The units scan, used only when it is current and complete; `unitsStale` says when it is out of date. */
+export function scan(found: Read, now: Date) {
   // The units table is written every 15 minutes; past 45 it is out of date, the box can't be seen and none of its
   // rows is used.
   const unitsStale = stale({ generated_utc: found.unitsAt }, now, UNITS_MAX_MS, 'units table');
@@ -120,26 +132,17 @@ export function page(found: Read, components: string, now: Date, changes = ''): 
   const paired = sameRun(found.unitsAt, scanCheck.ran_at) && counted === found.units.length;
   // A scan that read every unit and found something says attention: its rows are complete and used, while its finding
   // still counts against the box below. Only a scan that is unknown, failed or out of date leaves the rows unused.
-  const scan = paired ? verdictOf(scanCheck, now) : 'unknown';
-  const complete = scan !== 'unknown' && ['ok', 'attention'].includes(text(scanCheck.status));
+  const judged = paired ? verdictOf(scanCheck, now) : 'unknown';
+  const complete = judged !== 'unknown' && ['ok', 'attention'].includes(text(scanCheck.status));
   const known = found.units.length > 0 && unitsStale === undefined && complete;
   const units = known ? found.units : [];
-  const failed = units.filter((row) => row.active_state === 'failed');
   const services = units.filter((row) => row.kind === 'service' && row.active_state === 'active');
-  // A counter the collector could not read is null: it is counted as missing, never as zero.
-  const total = (field: string): { sum: number; missing: number } => {
-    const read = services.map((row) => num(row[field]));
-    const known = read.filter((value): value is number => value !== undefined);
-    return { sum: known.reduce((sum, value) => sum + value, 0), missing: read.length - known.length };
-  };
-  const cpu = total('avg_cpu_share_pct');
-  const memory = total('memory_current_bytes');
-  // The size check's newest row: the root disk's use, judged by the record's own valid-until.
-  const size = found.checks.find((check) => check.id === 'box-size')?.found ?? {};
-  // Written once a day, so the figure says its day: the alarms read the disk every few minutes and may be ahead of it.
-  const sizeRow = object(list(fresh(size, now, DAILY_MAX_MS, 'box size check', { rows: 'list' }).value.rows).at(-1));
-  const diskPct = num(sizeRow.disk_used_percent);
-  const diskDay = text(sizeRow.day) || 'an unknown day';
+  return { unitsStale, known, units, services };
+}
+
+export function page(found: Read, components: string, now: Date, changes = ''): string {
+  const { unitsStale, known, units, services } = scan(found, now);
+  const failed = units.filter((row) => row.active_state === 'failed');
   const badChecks = found.checks.filter((check) => verdictOf(check.found, now) !== 'ok');
   const delivery = verdictOf(found.checks.find((check) => check.id === 'alert-delivery')?.found ?? {}, now);
   const delivered = delivery === 'ok';
@@ -156,7 +159,6 @@ export function page(found: Read, components: string, now: Date, changes = ''): 
   const tone: Tone = worst(
     faults.tone,
     !known ? 'unknown' : failed.length ? 'bad' : 'good',
-    diskPct === undefined ? 'unknown' : 'good',
     ...found.checks.map((check): Tone => {
       const said = verdictOf(check.found, now);
       return said === 'ok' ? 'good' : said;
@@ -178,7 +180,6 @@ export function page(found: Read, components: string, now: Date, changes = ''): 
       : failed.length
         ? `${failed.length} of ${found.units.length} units are in a failed state`
         : 'no unit failed',
-    diskPct === undefined ? 'disk use is not known' : `disk ${diskPct.toFixed(1)}% full on ${diskDay}`,
     delivered
       ? 'a test alert reached the log'
       : delivery === 'unknown'
@@ -193,28 +194,6 @@ export function page(found: Read, components: string, now: Date, changes = ''): 
       value: known ? String(failed.length) : '–',
       note: `of ${found.units.length} read ${found.unitsAt ? ago(found.unitsAt, now) : ''}`,
       tone: !known ? 'unknown' : failed.length ? 'bad' : 'good',
-    },
-    {
-      label: 'Disk used',
-      value: diskPct === undefined ? '–' : `${diskPct.toFixed(1)}%`,
-      // The box's own disk alarms judge the disk, and a firing one is an open fault on this page: a limit kept here
-      // too would be a second home that can disagree with them.
-      note: `on ${diskDay}; judged by the box disk alarms, and a firing one is listed under open faults`,
-      tone: diskPct === undefined ? 'unknown' : 'plain',
-    },
-    {
-      label: 'CPU used by services',
-      value: known && services.length > cpu.missing ? `${cpu.sum.toFixed(1)}%` : '–',
-      note: `average since each started, all cores${cpu.missing ? `; ${cpu.missing} services without a reading` : ''}`,
-      tone: known ? 'plain' : 'unknown',
-    },
-    {
-      label: 'Memory held by services',
-      value: known && services.length > memory.missing ? mib(memory.sum) : '–',
-      note: known
-        ? `${services.length} services running${memory.missing ? `, ${memory.missing} without a reading` : ''}`
-        : 'the units table is not current or complete',
-      tone: known ? 'plain' : 'unknown',
     },
     {
       label: 'Alert delivery',

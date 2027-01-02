@@ -394,7 +394,7 @@
       "sql": "select count(*) from units where json_extract(j,'$.active_state')='failed'"
     },
     {
-      "page": "platform",
+      "page": "resources",
       "label": "Disk used",
       "unit": "pct",
       "check": "script",
@@ -404,20 +404,17 @@
       "sql": "select json_extract(j,'$.disk_used_percent') from size order by json_extract(j,'$.day') desc limit 1"
     },
     {
-      "page": "platform",
-      "label": "CPU used by services",
-      "unit": "pct",
+      "page": "resources",
+      "label": "Server CPU now",
+      "unit": "text",
       "check": "script",
       "sources": {
         "units": "ops/checks/box-units/units.json"
       },
-      "sql": "select sum(json_extract(j,'$.avg_cpu_share_pct')) from units where json_extract(j,'$.kind')='service' and json_extract(j,'$.active_state')='active'",
-      "tolerance": {
-        "abs": 0.1
-      }
+      "sql": "select cast(round(json_extract(j,'$.host.load_1m')*100.0/json_extract(j,'$.host.vcpus')) as integer)||'%' from units_doc where json_extract(j,'$.host.vcpus')>0"
     },
     {
-      "page": "platform",
+      "page": "resources",
       "label": "Memory held by services",
       "unit": "text",
       "check": "script",

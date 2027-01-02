@@ -163,7 +163,7 @@ export function page(parts: Parts, now: Date): string {
   const part = (title: string, body: string): string => `<h2>${html(title)}</h2>${body}`;
   return [
     top(`${said.join('; ')}.`, tone, numbers, { problems: [...usage.problems, shipru.problem, ...night.problems] }),
-    '<p class="note">What needs you, what broke since last night, and which runners are working. Each block says when its record was last checked; a block whose record is late turns red and says so, so nothing old passes for current.</p>',
+    '<p class="note">What needs you, what broke since last night, and which runners are working. Each block says when its record was last checked; a block whose record is late turns red and says so, so nothing old passes for current. Every limit, with what is left of it: <a href="resources">Resources</a>.</p>',
     part('Waiting on you', asks(parts.waiting, now)),
     part('Overnight', night.html),
     part(
