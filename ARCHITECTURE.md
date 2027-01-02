@@ -22,6 +22,7 @@ One row per module. A new module adds its row.
 | `src/data.ts`             | Data: feeds that ran when due, a 14-day feed grid and board progress                                                                                             |
 | `src/shipru.ts`           | Shipru: landed, held now, stopped with each next step, its work in flight and which model solves most                                                            |
 | `src/switches.ts`         | Shipru: settings in force and defaults; check its form and write `shipru.json` in the folder `CONSOLE_SHIPRU_SWITCHES` names                                     |
+| `src/sizes.ts`            | Shipru: freshness of the share and levels records, issues written and landed by size in the last 7 days                                                          |
 | `src/steps.ts`            | Shipru: time per step and share of total time for issues landed in the last 7 days                                                                               |
 | `src/finished.ts`         | Models: issues ended and landed, known cost and cost per landed change over the last 7 days, by writer                                                           |
 | `src/writers.ts`          | Models: first reviews passed for Shipru's own changes over the last 7 days, by writer and size                                                                   |

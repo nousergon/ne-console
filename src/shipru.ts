@@ -7,6 +7,7 @@ import { notes } from './notes.ts';
 import { html } from './page.ts';
 import { pairs } from './pairs.ts';
 import { fresh, instant, type Json, list, num, object, text } from './record.ts';
+import { ledgerProblem, sizes } from './sizes.ts';
 import { steps } from './steps.ts';
 import { type SwitchForm, switches } from './switches.ts';
 
@@ -168,14 +169,10 @@ const count = (value: unknown): value is number =>
 
 /** The ledger owns the window and lists Pacific days newest first. Only the tile needs today's date. */
 export function shareDays(found: Json, now: Date): Share {
-  const { generated_utc, rows } = found;
-  const written = instant(generated_utc);
-  if (written === undefined || written > now.getTime())
-    return { rows: [], problem: 'missing or invalid share timestamp' };
-  const read = fresh({ generated_utc, rows }, now, 3 * 3_600_000, 'share record', { rows: 'list' });
-  if (read.problem) return { rows: [], problem: read.problem };
+  const problem = ledgerProblem(found, now, 'share');
+  if (problem) return { rows: [], problem };
   const days: Share['rows'] = [];
-  for (const row of list(rows)) {
+  for (const row of list(found.rows)) {
     const day = text(row.day);
     if (instant(`${day}T00:00:00Z`) === undefined) return { rows: [], problem: 'invalid share day' };
     const { author, merged } = row;
@@ -200,6 +197,7 @@ export function page(
   now: Date,
   share = shareDays({}, now),
   form?: SwitchForm,
+  levels: Json = {},
 ): string {
   const read = fresh(record, now, SHIPRU_MAX_MS, 'Shipru record', { rows: 'list' });
   const rows = read.problem ? [] : list(read.value.rows);
@@ -293,6 +291,7 @@ export function page(
       share.rows.map(({ day, author, merged, percent }) => ({ cells: [day, String(author), String(merged), percent] })),
       `Not known: ${share.problem}`,
     ),
+    sizes(levels, now),
     `<h2>Which model solves most</h2><p class="note">${html('Every night each model tries issues that were solved before. A task counts as solved when the tests of the real change pass.')}</p>${comparison}`,
     read.problem ? '' : pairs(rows),
     read.problem ? '' : notes(rows),
