@@ -6,7 +6,7 @@
 import { type Cell, table } from './blocks.ts';
 import { nextStep } from './faults.ts';
 import { html } from './page.ts';
-import { clock, type Json, json, list, object, text } from './record.ts';
+import { clock, instant, type Json, json, list, object, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 export const MERGED = 'ops/checks/issue-ledger/merged.json';
@@ -59,8 +59,8 @@ function unusable(found: Json, now: Date, what: string): string | undefined {
 }
 
 const after = (value: unknown, from: number): boolean => {
-  const at = Date.parse(text(value));
-  return !Number.isNaN(at) && at >= from;
+  const at = instant(value);
+  return at !== undefined && at >= from;
 };
 
 /** The block as HTML, and the problems that make it not known, for the page's first lines. */

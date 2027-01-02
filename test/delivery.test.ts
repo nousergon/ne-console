@@ -63,6 +63,17 @@ test('landings without item or taken stay distinct and appear on their UTC end d
   assert.match(html, /Shipru: 2027-01-09 1, 2027-01-10 1/);
 });
 
+test('an impossible ending adds no landing to the total or the day it would roll into', () => {
+  const march = new Date('2027-03-02T12:00:00Z');
+  const shipru = {
+    generated_utc: march.toISOString(),
+    rows: [{ table: 'issue', stage: 'landed', taken: '2027-03-01T08:00:00Z', ended: '2027-02-30T10:00:00Z' }],
+  };
+  const html = page({ plan, shipru, lines: [] }, march);
+  assert.equal(tile(html).value, '0');
+  assert.match(html, /Shipru: 2027-03-01 0, 2027-03-02 0/);
+});
+
 test('future endings cannot raise the total or extend the chart', () => {
   const shipru = {
     generated_utc: recent,

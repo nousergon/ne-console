@@ -94,10 +94,6 @@ export async function read(s3: S3 | undefined, shipru: string | undefined): Prom
   return { ledger, shipru: other, gen };
 }
 
-const at = (value: unknown): number | undefined => {
-  const moment = Date.parse(text(value));
-  return Number.isNaN(moment) ? undefined : moment;
-};
 /** An issue's short name and address from `owner/repo#N`, `repo#N` or Shipru's `owner/repo#N:target`. */
 export const issue = (item: string): { key: string; url?: string } => {
   const found = /^(?:([\w.-]+)\/)?([\w.-]+)#(\d+)(?::[^\s]+)?$/.exec(item);
@@ -186,7 +182,7 @@ function ledger(
       if (!step || !namedItem(row)) return [];
       const named = issue(text(row.item));
       const moved = text(row.moved_at);
-      const since = proof ? instant(moved) : at(moved);
+      const since = proof ? instant(moved) : num(Date.parse(moved));
       const closedDay = proof && new Date(moved).toJSON()?.slice(0, 10) === moved ? moved : undefined;
       return [
         work({
@@ -229,7 +225,7 @@ function shipru(found: Json, now: Date): Source & { rows: Json[] } {
     const step = SHIPRU_STEPS[stage];
     // A withdrawal before any draft was never work.
     if (row.table !== 'issue' || !step || (stage === 'withdrawn' && !num(row.drafts))) return [];
-    const ended = at(row.ended);
+    const ended = instant(row.ended);
     if (ended !== undefined) {
       // A step's time counts only when every phase of it was recorded; a missing phase is not zero minutes.
       const sum = (...names: string[]): number | undefined => {
@@ -257,7 +253,7 @@ function shipru(found: Json, now: Date): Source & { rows: Json[] } {
         step,
         // An ended row entered its step when it ended; an open one `stage_minutes` before the record was written.
         since: ended ?? (written !== undefined && minutes !== undefined ? written - minutes * 60_000 : undefined),
-        taken: at(row.taken),
+        taken: instant(row.taken),
         ended,
         pull,
         adHoc: row.ad_hoc === true || undefined,
