@@ -252,7 +252,7 @@ export const OWN: Record<
   },
   resources: async (records, at, log) => {
     live ??= reader(log);
-    const [found, usage, spend, runner, now] = await Promise.all([
+    const [found, usage, spend, runner, calls, now] = await Promise.all([
       box(
         records.s3,
         recent(records, 'platform', at, () => readShared(records.s3)),
@@ -260,11 +260,23 @@ export const OWN: Record<
       recent(records, 'usage', at, () => meters(records.s3)),
       recent(records, 'costs', at, () => ledger(records.s3)),
       recent(records, 'shipru', at, () => json(records.s3, records.sources.shipru)),
+      recent(records, 'router', at, () => routes(records.s3)),
       live(),
     ]);
     log('resources', { units: found.units.length, meters: usage.length });
     // Judged when the page is written, not when the request began: a reading must still be young then.
-    return resources({ box: found, meters: usage, minutes: spend.minutes, shipru: runner, live: now }, new Date());
+    return resources(
+      {
+        box: found,
+        meters: usage,
+        minutes: spend.minutes,
+        shipru: runner,
+        usage: calls,
+        owners: process.env.CONSOLE_RESOURCE_OWNERS,
+        live: now,
+      },
+      new Date(),
+    );
   },
   costs: async (records, at, log) => {
     const found = await recent(records, 'costs', at, () => ledger(records.s3));

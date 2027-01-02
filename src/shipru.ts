@@ -110,6 +110,27 @@ const IN_REVIEW = new Set(['reviewing', 'landing']);
  * Shipru's night from its issue rows: an issue counts as landed when it landed inside the night, Shipru was idle while
  * no run was open, and a review is open while a run in review has not ended. Each run is one row from taken to ended.
  */
+/** One row per issue, its latest try: an issue tried three times is one issue, and lands once. */
+export function latestTries(issues: Json[]): Map<string, Json> {
+  const latest = new Map<string, Json>();
+  for (const row of issues) {
+    const seen = latest.get(text(row.item));
+    if (seen) {
+      const taken = at(row.taken);
+      const previous = at(seen.taken);
+      if (isStop(row) && isStop(seen) && (taken === undefined || previous === undefined || taken === previous)) {
+        if (newest(row, seen) > 0) continue;
+      } else if ((taken ?? 0) < (previous ?? 0)) continue;
+    }
+    latest.set(text(row.item), row);
+  }
+  return latest;
+}
+
+/** The issues Shipru has in hand: drafting, checking or in review, not ended and not only listed. */
+export const inHand = (latest: Map<string, Json>): Json[] =>
+  [...latest.values()].filter((row) => !text(row.ended) && text(row.stage) !== 'ready');
+
 export function night(record: Json, from: number, now: Date): Night {
   const end = now.getTime();
   const runs = list(record.rows).filter((row) => row.table === 'issue');
@@ -189,19 +210,7 @@ export function page(
     const when = at(row.ended);
     return when !== undefined && when <= now.getTime() && now.getTime() - when <= span;
   };
-  // One row per issue, its latest try: an issue tried three times is one issue, and lands once.
-  const latest = new Map<string, Json>();
-  for (const row of issues) {
-    const seen = latest.get(text(row.item));
-    if (seen) {
-      const taken = at(row.taken);
-      const previous = at(seen.taken);
-      if (isStop(row) && isStop(seen) && (taken === undefined || previous === undefined || taken === previous)) {
-        if (newest(row, seen) > 0) continue;
-      } else if ((taken ?? 0) < (previous ?? 0)) continue;
-    }
-    latest.set(text(row.item), row);
-  }
+  const latest = latestTries(issues);
   const landed = [...latest.values()].filter((row) => text(row.stage) === 'landed' && ended(row, DAY_MS));
   const stopped = [...latest.values()].filter((row) => isStop(row) && ended(row, DAY_MS));
   const groups = Map.groupBy(stopped.sort(newest), stopGroup);
@@ -214,7 +223,7 @@ export function page(
     .map(([kind, rows]) => `${rows.length} ${kind}`)
     .join(', ');
   const summary = other ? `<p class="note">${other} ${needNobody}: ${breakdown}.</p>` : '';
-  const open = [...latest.values()].filter((row) => !text(row.ended) && text(row.stage) !== 'ready');
+  const open = inHand(latest);
   const waiting = [...latest.values()].filter((row) => !text(row.ended) && text(row.stage) === 'ready');
   const unknown = read.problem ? 'not known' : undefined;
   const today = now.toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });

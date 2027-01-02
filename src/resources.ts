@@ -6,8 +6,13 @@
 import { heading, type Signal, type Tile, type Tone, table, top } from './blocks.ts';
 import { actionsToday } from './costs.ts';
 import { FRESH_MS, type Live } from './live.ts';
+import { appDay } from './models.ts';
+import { html } from './page.ts';
 import { type Read as Box, disk, scan } from './platform.ts';
-import { clock, clockSecond, instant, type Json, list, num, object } from './record.ts';
+import { clock, clockSecond, fresh, instant, type Json, list, num, object, text } from './record.ts';
+import type { Read as Usage } from './router.ts';
+import { inHand, latestTries, SHIPRU_MAX_MS } from './shipru.ts';
+import { read as switchesIn } from './switches.ts';
 import { type Meters, weekly } from './usage.ts';
 
 /** From this share used a resource is near its limit; from the second it is at it. */
@@ -18,7 +23,19 @@ const WEEK_MS = 7 * 86_400_000;
 const LIMIT_MAX_MS = 30 * 60_000;
 
 /** `live` is the server's own reading (live.ts): shown beside the record's rows, never in place of them. */
-export type Read = { box: Box; meters: Meters; minutes: Json; shipru: Json; live?: Live | undefined };
+export type Read = {
+  box: Box;
+  meters: Meters;
+  minutes: Json;
+  shipru: Json;
+  live?: Live | undefined;
+  /** The router's usage table, judged by the Models page's rules (models.ts appDay). */
+  usage?: Usage | undefined;
+  /** `Name=token;…` (CONSOLE_RESOURCE_OWNERS): who owns which services and which router app. */
+  owners?: string | undefined;
+};
+/** An owner holding more than this share of the server's memory stands out. */
+export const OWNER_MEMORY_PCT = 50;
 
 type Row = {
   name: string;
@@ -66,7 +83,7 @@ const SAID: Record<Exclude<Sign, 'elsewhere'>, string> = {
 const words = (row: Row): string => row.elsewhere ?? SAID[sign(row) as Exclude<Sign, 'elsewhere'>];
 
 const gib = (bytes: number): string => `${(bytes / 1_073_741_824).toFixed(1)} GiB`;
-const mib = (bytes: number): string => `${Math.round(bytes / 1_048_576)} MiB`;
+const mib = (bytes: number): string => `${Math.round(bytes / 1_048_576).toLocaleString('en-US')} MiB`;
 const share = (pct: number): string => `${Math.round(pct)}%`;
 
 /** A plan's week: used, and on pace for how much by its reset, which is what decides whether it runs out first. */
@@ -136,12 +153,12 @@ export function githubLimit(report: Json, now: Date): Row {
  * 10 s old or older when the page is written is not shown, so the figure beside it is never older than its time says.
  */
 export function serverNow(live: Live | undefined, now: Date): string {
-  const fresh = live && now.getTime() - live.at < FRESH_MS ? live : undefined;
+  const young = live && now.getTime() - live.at < FRESH_MS ? live : undefined;
   const title = heading('The server now');
-  if (!fresh)
+  if (!young)
     return `${title}<p>Not known: the server has not been read in the last ${FRESH_MS / 1000} s. The rows above are the record's.</p>`;
-  const at = clockSecond(new Date(fresh.at));
-  const { memTotal, memAvailable, cpus, cpuPct, span } = fresh;
+  const at = clockSecond(new Date(young.at));
+  const { memTotal, memAvailable, cpus, cpuPct, span } = young;
   const memory: Row =
     memTotal !== undefined && memAvailable !== undefined && memTotal > 0
       ? {
@@ -183,6 +200,92 @@ export function serverNow(live: Live | undefined, now: Date): string {
       })),
       'No figure.',
     ),
+  ].join('');
+}
+
+type Owner = { name: string; token: string };
+/** `Shipru=shipru;Gen=gen` as owners, in order; a malformed pair is left out. */
+export function owners(setting: string | undefined): Owner[] {
+  return (setting ?? '')
+    .split(';')
+    .map((pair) => pair.split('='))
+    .flatMap(([name, token]) =>
+      name?.trim() && token?.trim() ? [{ name: name.trim(), token: token.trim().toLowerCase() }] : [],
+    );
+}
+
+export type Held = { unit: string; memory?: number | undefined; cpuPct?: number | undefined };
+
+const UNKNOWN = { calls: 'not known', spend: 'not known' };
+
+/** Shipru's places: the issues it has in hand, of its parallel setting in force, both read as the Shipru page reads them. */
+function places(report: Json, now: Date): string {
+  const read = fresh(report, now, SHIPRU_MAX_MS, 'Shipru record', { rows: 'list' });
+  if (read.problem) return 'not known';
+  const rows = list(read.value.rows);
+  const setting = switchesIn(rows);
+  if (!setting) return 'not known';
+  return `${inHand(latestTries(rows.filter((row) => row.table === 'issue'))).length} of ${setting.now.parallel}`;
+}
+
+/**
+ * Who uses what: each owner's running services (a service belongs to the first owner whose token is a whole word of its
+ * name, so it counts once), their memory and CPU, and the router's calls and spend for the app named by the token.
+ * `held` is undefined when the units scan cannot be used: then no owner's services are known, which is not "none".
+ */
+export function whoUses(
+  found: Read,
+  held: Held[] | undefined,
+  memTotal: number | undefined,
+  cpuSaid: string,
+  now: Date,
+): string {
+  const named = owners(found.owners);
+  if (named.length === 0)
+    return `${heading('Who uses what')}<p>Not known: the console has no owners setting (CONSOLE_RESOURCE_OWNERS).</p>`;
+  const groups = new Map<string, Held[]>([...named.map((one): [string, Held[]] => [one.name, []]), ['Other', []]]);
+  for (const unit of held ?? []) {
+    // A token matches whole words of the unit's name (split at - _ . @), so `gen` is not inside `agent`.
+    const words = `-${unit.unit
+      .toLowerCase()
+      .replace(/\.service$/, '')
+      .replace(/[_.@]/g, '-')}-`;
+    const owner = named.find((one) => words.includes(`-${one.token.replace(/[_.@]/g, '-')}-`))?.name ?? 'Other';
+    groups.get(owner)?.push(unit);
+  }
+  const usage = found.usage;
+  const day = usage && appDay(usage, '', now)?.day;
+  const rows = [...groups].map(([name, units]) => {
+    const token = named.find((one) => one.name === name)?.token;
+    const memories = units.map((one) => one.memory);
+    const missing = memories.filter((one) => one === undefined).length;
+    const memory = memories.reduce<number>((sum, one) => sum + (one ?? 0), 0);
+    const pct = memTotal && missing < units.length ? (100 * memory) / memTotal : undefined;
+    const cpus = units.map((one) => one.cpuPct);
+    const cpu = !held
+      ? 'not known'
+      : !units.length
+        ? '–'
+        : cpus.every((one) => one !== undefined)
+          ? share(cpus.reduce<number>((sum, one) => sum + (one ?? 0), 0))
+          : 'not known';
+    const used = token === undefined ? { calls: '–', spend: '–' } : ((usage && appDay(usage, token, now)) ?? UNKNOWN);
+    const memoryCell = !held
+      ? 'not known'
+      : !units.length
+        ? 'no service'
+        : missing === units.length
+          ? 'not known'
+          : `${missing ? 'at least ' : ''}${mib(memory)}${pct === undefined ? '' : ` (${share(pct)})`}`;
+    return {
+      cells: [name, memoryCell, cpu, used.calls, used.spend, token === 'shipru' ? places(found.shipru, now) : ''],
+      tone: (pct !== undefined && pct > OWNER_MEMORY_PCT ? 'unknown' : 'plain') as Tone,
+    };
+  });
+  return [
+    heading('Who uses what'),
+    `<p class="note">Memory and CPU are each owner's running services (${html(cpuSaid)}); an owner holding over ${OWNER_MEMORY_PCT}% of the server's memory stands out. Model calls and spend are the newest day the Models page uses${day ? `, ${day}` : ', not known'}, by its rules. Places: Shipru's items in hand of its parallel setting.</p>`,
+    table(['Owner', 'Memory now', 'CPU', 'Model calls', 'Model spend', 'Places'], rows, 'No owner.'),
   ].join('');
 }
 
@@ -312,6 +415,20 @@ export function page(found: Read, now: Date): string {
         tone: ROW[sign(row)],
       })),
       'No resource could be read.',
+    ),
+    whoUses(
+      found,
+      units.known
+        ? units.services.map((row) => ({
+            unit: text(row.unit) ?? '',
+            memory: num(row.memory_current_bytes),
+            // Only a per-interval figure is CPU now; the since-start average says nothing about now.
+            cpuPct: num(row.cpu_pct_interval),
+          }))
+        : undefined,
+      num(host.mem_total_bytes),
+      `from the units record, read ${scanned}`,
+      now,
     ),
     serverNow(found.live, now),
   ].join('');
