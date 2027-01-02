@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Read as Box } from '../src/platform.ts';
-import { githubLimit, page, plan, sign } from '../src/resources.ts';
+import type { Json } from '../src/record.ts';
+import { githubLimit, page, plan, sign, whoUses } from '../src/resources.ts';
 
 const now = new Date('2027-01-01T20:00:00Z');
 const ago = (ms: number) => new Date(now.getTime() - ms).toISOString();
@@ -121,4 +122,79 @@ test('a complete Actions count with no projection to judge has no sign, so it ne
   };
   const html = page({ box, meters: [], minutes, shipru: {} }, now);
   assert.match(html, /not known: [^<]*GitHub Actions minutes, today/);
+});
+
+const total = { app: 'ALL', model: 'ALL', category: 'ALL', source: 'ALL', day: '2027-01-01', state: 'complete' };
+const call = (app: string, model: string, calls: number, spend: number | null, unpriced = 0) => ({
+  app,
+  model,
+  category: 'writer',
+  source: 'router',
+  day: '2027-01-01',
+  calls,
+  spend_usd: spend,
+  calls_unpriced: unpriced,
+  calls_failed: 0,
+});
+
+test('who uses what: each service counts once for its first owner, with the router day and Shipru places', () => {
+  const held = [
+    { unit: 'shipru.service', memory: 4_001 * 1_048_576, cpuPct: 30 },
+    { unit: 'nous-ergon-gen.service', memory: 699 * 1_048_576, cpuPct: 5 },
+    { unit: 'sshd.service', memory: 10 * 1_048_576 },
+    // `gen` is a word of agent-job-gen-leads but only letters inside agent-netguard: that one is Other's.
+    { unit: 'agent-job-gen-leads.service', memory: 1_048_576, cpuPct: 1 },
+    { unit: 'agent-netguard.service', memory: 1_048_576 },
+  ];
+  const rows = [{ ...total, calls: 48 }, call('shipru', 'a', 40, 2), call('shipru', 'b', 8, 0.5)];
+  const usage = { rows, written: ago(60_000), daily: {}, models: {} };
+  const shipru = {
+    generated_utc: ago(60_000),
+    rows: [
+      { table: 'switches', now: { parallel: 5 } },
+      { table: 'issue', ended: null, stage: 'reviewing' },
+      { table: 'issue', ended: null, stage: 'ready' },
+    ],
+  };
+  const found = { box: {} as Box, meters: [], minutes: {}, shipru, usage, owners: 'Shipru=shipru;Gen=gen' };
+  const shown = whoUses(found, held, 8 * 1_073_741_824, 'live', now);
+  assert.match(shown, />Shipru<\/td><td>4,001 MiB \(49%\)<\/td><td>30%<\/td><td>48<\/td><td>\$2\.50<\/td><td>1 of 5</);
+  assert.match(shown, />Gen<\/td><td>700 MiB \(9%\)<\/td><td>6%<\/td><td>0<\/td>/);
+  assert.match(shown, />Other<\/td><td>11 MiB \(0%\)<\/td><td>not known<\/td>/);
+  assert.match(whoUses({ ...found, owners: undefined }, held, undefined, 'live', now), /no owners setting/);
+  // No CPU per interval in the record: not known, never the since-start average.
+  assert.match(
+    whoUses(found, [{ unit: 'shipru.service', memory: 1 }], undefined, 'record', now),
+    /<td>not known<\/td>/,
+  );
+});
+
+test('who uses what reads not known, never zero or none, when a record is unusable', () => {
+  const rows: Json[] = [{ ...total, calls: 48 }, call('shipru', 'a', 48, 2)];
+  const shipru = { generated_utc: ago(60_000), rows: [{ table: 'switches', now: { parallel: 5 } }] };
+  const found = { box: {} as Box, meters: [], minutes: {}, shipru, owners: 'Shipru=shipru' };
+  const held = [{ unit: 'shipru.service', memory: 1_048_576, cpuPct: 1 }];
+  const row = (shown: string) => />Shipru<\/td>((<td>[^<]*<\/td>){5})/.exec(shown)?.[1] ?? '';
+  const good = { rows, written: ago(60_000), daily: {}, models: {} };
+  const cells = (usage: typeof good, report: Json = shipru, units: typeof held | null = held) =>
+    row(whoUses({ ...found, usage, shipru: report }, units ?? undefined, undefined, 'record', now));
+  const unknown = /^<td>1 MiB<\/td><td>1%<\/td><td>not known<\/td><td>not known<\/td>/;
+  assert.match(cells(good), /<td>48<\/td><td>\$2\.00<\/td><td>0 of 5<\/td>$/);
+  // An unpriced call, or a missing unpriced count: spend is not known, as on the Models page.
+  assert.match(
+    cells({ ...good, rows: [rows[0] as Json, call('shipru', 'a', 48, 2, 1)] }),
+    /<td>48<\/td><td>not known</,
+  );
+  assert.match(
+    cells({ ...good, rows: [rows[0] as Json, { ...call('shipru', 'a', 48, 2), calls_unpriced: null }] }),
+    /<td>48<\/td><td>not known</,
+  );
+  // Rows that do not add up to every total of the day, a second total that disagrees, or an old table: not known.
+  assert.match(cells({ ...good, rows: [rows[0] as Json] }), unknown);
+  assert.match(cells({ ...good, rows: [...rows, { ...total, calls: 50 }] }), unknown);
+  assert.match(cells({ ...good, written: ago(31 * 3_600_000) }), unknown);
+  // An old Shipru report: Places not known.
+  assert.match(cells(good, { ...shipru, generated_utc: ago(2 * 3_600_000) }), /<td>not known<\/td>$/);
+  // An unusable units scan: memory and CPU not known, not "no service".
+  assert.match(cells(good, shipru, null), /^<td>not known<\/td><td>not known<\/td>/);
 });
