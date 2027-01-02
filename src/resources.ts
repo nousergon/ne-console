@@ -3,10 +3,12 @@
  * limit. It reads only records other pages already read (the units scan and size check, the plan meters, the Actions
  * meter, Shipru's report), so each figure says the time of its reading rather than pretending to be live.
  */
-import { type Signal, type Tile, type Tone, table, top } from './blocks.ts';
+import { heading, type Signal, type Tile, type Tone, table, top } from './blocks.ts';
 import { actionsToday } from './costs.ts';
+import { html } from './page.ts';
 import { type Read as Box, disk, scan } from './platform.ts';
-import { clock, instant, type Json, list, num, object } from './record.ts';
+import { clock, instant, type Json, list, num, object, text } from './record.ts';
+import { isDetail, usageDays } from './router.ts';
 import { type Meters, weekly } from './usage.ts';
 
 /** From this share used a resource is near its limit; from the second it is at it. */
@@ -16,7 +18,18 @@ const WEEK_MS = 7 * 86_400_000;
 /** Shipru reads its GitHub limit from every answer; a reading older than this says nothing about now. */
 const LIMIT_MAX_MS = 30 * 60_000;
 
-export type Read = { box: Box; meters: Meters; minutes: Json; shipru: Json };
+export type Read = {
+  box: Box;
+  meters: Meters;
+  minutes: Json;
+  shipru: Json;
+  /** The router's daily usage rows, and why they can't be used if they can't. */
+  usage?: { rows: Json[]; problem?: string | undefined } | undefined;
+  /** `Name=token;…` (CONSOLE_RESOURCE_OWNERS): who owns which services and which router app. */
+  owners?: string | undefined;
+};
+/** An owner holding more than this share of the server's memory stands out. */
+export const OWNER_MEMORY_PCT = 50;
 
 type Row = {
   name: string;
@@ -64,7 +77,7 @@ const SAID: Record<Exclude<Sign, 'elsewhere'>, string> = {
 const words = (row: Row): string => row.elsewhere ?? SAID[sign(row) as Exclude<Sign, 'elsewhere'>];
 
 const gib = (bytes: number): string => `${(bytes / 1_073_741_824).toFixed(1)} GiB`;
-const mib = (bytes: number): string => `${Math.round(bytes / 1_048_576)} MiB`;
+const mib = (bytes: number): string => `${Math.round(bytes / 1_048_576).toLocaleString('en-US')} MiB`;
 const share = (pct: number): string => `${Math.round(pct)}%`;
 
 /** A plan's week: used, and on pace for how much by its reset, which is what decides whether it runs out first. */
@@ -127,6 +140,91 @@ export function githubLimit(report: Json, now: Date): Row {
     pct: limit > 0 ? (100 * (limit - remaining)) / limit : undefined,
     ...(resets === undefined ? {} : { note: `resets ${clock(new Date(resets))}` }),
   };
+}
+
+type Owner = { name: string; token: string };
+/** `Shipru=shipru;Gen=gen` as owners, in order; a malformed pair is left out. */
+export function owners(setting: string | undefined): Owner[] {
+  return (setting ?? '')
+    .split(';')
+    .map((pair) => pair.split('='))
+    .flatMap(([name, token]) =>
+      name?.trim() && token?.trim() ? [{ name: name.trim(), token: token.trim().toLowerCase() }] : [],
+    );
+}
+
+export type Held = { unit: string; memory?: number | undefined; cpuPct?: number | undefined };
+
+/** The router's calls and spend for one app on a day; spend with an unpriced call is a floor. */
+function modelUse(rows: Json[], day: string | undefined, token: string) {
+  if (day === undefined) return { calls: 'not known', spend: 'not known' };
+  const mine = rows.filter((row) => isDetail(row) && text(row.day) === day && text(row.app).toLowerCase() === token);
+  const calls = mine.reduce((sum, row) => sum + (num(row.calls) ?? 0), 0);
+  const priced = mine.map((row) => num(row.spend_usd));
+  const spend = priced.reduce<number>((sum, one) => sum + (one ?? 0), 0);
+  return {
+    calls: calls.toLocaleString('en-US'),
+    spend: `${priced.some((one) => one === undefined) ? 'at least ' : ''}$${spend.toFixed(2)}`,
+  };
+}
+
+/** Shipru's places: items it holds that have neither ended nor only been listed, of its parallel setting in force. */
+function places(report: Json): string {
+  const rows = list(report.rows);
+  const parallel = num(object(object(rows.find((row) => row.table === 'switches')).now).parallel);
+  if (parallel === undefined) return 'not known';
+  const busy = rows.filter((row) => row.table === 'issue' && row.ended === null && row.stage !== 'ready').length;
+  return `${busy} of ${parallel}`;
+}
+
+/**
+ * Who uses what: each owner's running services (a service belongs to the first owner whose token is a whole word of its
+ * name, so it counts once), their memory and CPU, and the router's calls and spend for the app named by the token.
+ */
+export function whoUses(found: Read, held: Held[], memTotal: number | undefined, cpuSaid: string): string {
+  const named = owners(found.owners);
+  if (named.length === 0)
+    return `${heading('Who uses what')}<p>Not known: the console has no owners setting (CONSOLE_RESOURCE_OWNERS).</p>`;
+  const groups = new Map<string, Held[]>([...named.map((one): [string, Held[]] => [one.name, []]), ['Other', []]]);
+  for (const unit of held) {
+    // A token matches whole words of the unit's name (split at - _ . @), so `gen` is not inside `agent`.
+    const words = `-${unit.unit
+      .toLowerCase()
+      .replace(/\.service$/, '')
+      .replace(/[_.@]/g, '-')}-`;
+    const owner = named.find((one) => words.includes(`-${one.token.replace(/[_.@]/g, '-')}-`))?.name ?? 'Other';
+    groups.get(owner)?.push(unit);
+  }
+  const usage = found.usage;
+  const day = usage && !usage.problem ? usageDays(usage.rows).days.at(-1) : undefined;
+  const rows = [...groups].map(([name, units]) => {
+    const token = named.find((one) => one.name === name)?.token;
+    const memories = units.map((one) => one.memory);
+    const missing = memories.filter((one) => one === undefined).length;
+    const memory = memories.reduce<number>((sum, one) => sum + (one ?? 0), 0);
+    const pct = memTotal && missing < units.length ? (100 * memory) / memTotal : undefined;
+    const cpus = units.map((one) => one.cpuPct);
+    const cpu = !units.length
+      ? '–'
+      : cpus.every((one) => one !== undefined)
+        ? share(cpus.reduce<number>((sum, one) => sum + (one ?? 0), 0))
+        : 'not known';
+    const used = token === undefined ? { calls: '–', spend: '–' } : modelUse(usage?.rows ?? [], day, token);
+    const memoryCell = !units.length
+      ? 'no service'
+      : missing === units.length
+        ? 'not known'
+        : `${missing ? 'at least ' : ''}${mib(memory)}${pct === undefined ? '' : ` (${share(pct)})`}`;
+    return {
+      cells: [name, memoryCell, cpu, used.calls, used.spend, token === 'shipru' ? places(found.shipru) : ''],
+      tone: (pct !== undefined && pct > OWNER_MEMORY_PCT ? 'unknown' : 'plain') as Tone,
+    };
+  });
+  return [
+    heading('Who uses what'),
+    `<p class="note">Memory and CPU are each owner's running services (${html(cpuSaid)}); an owner holding over ${OWNER_MEMORY_PCT}% of the server's memory stands out. Model calls and spend are the router's newest complete day${day ? `, ${day}` : ', not known'}. Places: Shipru's items in hand of its parallel setting.</p>`,
+    table(['Owner', 'Memory now', 'CPU', 'Model calls', 'Model spend', 'Places'], rows, 'No owner.'),
+  ].join('');
 }
 
 export function page(found: Read, now: Date): string {
@@ -255,6 +353,17 @@ export function page(found: Read, now: Date): string {
         tone: ROW[sign(row)],
       })),
       'No resource could be read.',
+    ),
+    whoUses(
+      found,
+      units.services.map((row) => ({
+        unit: text(row.unit) ?? '',
+        memory: num(row.memory_current_bytes),
+        // Only a per-interval figure is CPU now; the since-start average says nothing about now.
+        cpuPct: num(row.cpu_pct_interval),
+      })),
+      num(host.mem_total_bytes),
+      `from the units record, read ${scanned}`,
     ),
   ].join('');
 }

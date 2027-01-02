@@ -247,7 +247,7 @@ export const OWN: Record<
     return models(found, runner, pages, at);
   },
   resources: async (records, at, log) => {
-    const [found, usage, spend, runner] = await Promise.all([
+    const [found, usage, spend, runner, calls] = await Promise.all([
       box(
         records.s3,
         recent(records, 'platform', at, () => readShared(records.s3)),
@@ -255,9 +255,20 @@ export const OWN: Record<
       recent(records, 'usage', at, () => meters(records.s3)),
       recent(records, 'costs', at, () => ledger(records.s3)),
       recent(records, 'shipru', at, () => json(records.s3, records.sources.shipru)),
+      recent(records, 'router', at, () => routes(records.s3)),
     ]);
     log('resources', { units: found.units.length, meters: usage.length });
-    return resources({ box: found, meters: usage, minutes: spend.minutes, shipru: runner }, at);
+    return resources(
+      {
+        box: found,
+        meters: usage,
+        minutes: spend.minutes,
+        shipru: runner,
+        usage: calls,
+        owners: process.env.CONSOLE_RESOURCE_OWNERS,
+      },
+      at,
+    );
   },
   costs: async (records, at, log) => {
     const found = await recent(records, 'costs', at, () => ledger(records.s3));
