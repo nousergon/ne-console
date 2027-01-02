@@ -31,6 +31,7 @@ import { page as plan, read as tracks } from './plan.ts';
 import { read as box, page as platform, readShared } from './platform.ts';
 import { read as goals, page as priorities } from './priorities.ts';
 import { components } from './products.ts';
+import { read as rebuild, section } from './rebuild.ts';
 import { fresh, json, list, record } from './record.ts';
 import { page as resources } from './resources.ts';
 import { page as router, read as routes } from './router.ts';
@@ -276,12 +277,14 @@ export const OWN: Record<
     return costs(found, at);
   },
   crucible: async (records, at, log) => {
-    const [found, parts] = await Promise.all([
+    const [found, parts, beside] = await Promise.all([
       recent(records, 'crucible', at, () => trading(records.s3, records.trading)),
       recent(records, 'components', at, () => record(records.s3, records.components, 'table of components')),
+      recent(records, 'rebuild', at, () => rebuild(records.s3)),
     ]);
     log('crucible', { problems: found.problems.length, checks: found.reconciliations.length });
-    return crucible(found, components(parts, ['Crucible'], at), at, records.nameLimitPct);
+    const below = section(beside, at) + components(parts, ['Crucible'], at);
+    return crucible(found, below, at, records.nameLimitPct);
   },
 };
 for (const agent of AGENTS) {

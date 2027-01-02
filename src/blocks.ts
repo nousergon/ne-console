@@ -78,9 +78,10 @@ export function top(
           : '';
   return `${verdict(`${said}${extra}`, final)}${problems(found)}${tiles(all)}${below.length ? tiles(below) : ''}`;
 }
-/** Three to five numbers, each with what it is compared to in its note. */
-const tiles = (found: Tile[]): string =>
+/** Three to five numbers, each with what it is compared to in its note; one that is not known never looks good. */
+export const tiles = (found: Tile[]): string =>
   `<div class="tiles">${found
+    .map(judged)
     .map(
       (tile) =>
         `<div class="tile" style="background:${TONE[tile.tone ?? 'plain']}"><b>${html(tile.value)}</b><span>${html(tile.label)}</span>${tile.note ? `<small>${html(tile.note)}</small>` : ''}</div>`,
