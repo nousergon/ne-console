@@ -101,6 +101,9 @@ test('who uses what: each service counts once for its first owner, with the rout
     { unit: 'shipru.service', memory: 4_001 * 1_048_576, cpuPct: 30 },
     { unit: 'nous-ergon-gen.service', memory: 699 * 1_048_576, cpuPct: 5 },
     { unit: 'sshd.service', memory: 10 * 1_048_576 },
+    // `gen` is a word of agent-job-gen-leads but only letters inside agent-netguard: that one is Other's.
+    { unit: 'agent-job-gen-leads.service', memory: 1_048_576, cpuPct: 1 },
+    { unit: 'agent-netguard.service', memory: 1_048_576 },
   ];
   const usage = {
     rows: [
@@ -122,8 +125,8 @@ test('who uses what: each service counts once for its first owner, with the rout
     shown,
     />Shipru<\/td><td>4,001 MiB \(49%\)<\/td><td>30%<\/td><td>48<\/td><td>at least \$2\.00<\/td><td>1 of 5</,
   );
-  assert.match(shown, />Gen<\/td><td>699 MiB \(9%\)<\/td><td>5%<\/td><td>0<\/td>/);
-  assert.match(shown, />Other<\/td><td>10 MiB \(0%\)<\/td><td>not known<\/td>/);
+  assert.match(shown, />Gen<\/td><td>700 MiB \(9%\)<\/td><td>6%<\/td><td>0<\/td>/);
+  assert.match(shown, />Other<\/td><td>11 MiB \(0%\)<\/td><td>not known<\/td>/);
   assert.match(whoUses({ ...found, owners: undefined }, held, undefined, 'live'), /no owners setting/);
   // No CPU per interval in the record: not known, never the since-start average.
   assert.match(whoUses(found, [{ unit: 'shipru.service', memory: 1 }], undefined, 'record'), /<td>not known<\/td>/);

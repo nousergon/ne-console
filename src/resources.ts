@@ -180,8 +180,8 @@ function places(report: Json): string {
 }
 
 /**
- * Who uses what: each owner's running services (a service belongs to the first owner whose token its name contains,
- * so it counts once), their memory and CPU, and the router's calls and spend for the app named by the token.
+ * Who uses what: each owner's running services (a service belongs to the first owner whose token is a whole word of its
+ * name, so it counts once), their memory and CPU, and the router's calls and spend for the app named by the token.
  */
 export function whoUses(found: Read, held: Held[], memTotal: number | undefined, cpuSaid: string): string {
   const named = owners(found.owners);
@@ -189,7 +189,12 @@ export function whoUses(found: Read, held: Held[], memTotal: number | undefined,
     return `${heading('Who uses what')}<p>Not known: the console has no owners setting (CONSOLE_RESOURCE_OWNERS).</p>`;
   const groups = new Map<string, Held[]>([...named.map((one): [string, Held[]] => [one.name, []]), ['Other', []]]);
   for (const unit of held) {
-    const owner = named.find((one) => unit.unit.toLowerCase().includes(one.token))?.name ?? 'Other';
+    // A token matches whole words of the unit's name (split at - _ . @), so `gen` is not inside `agent`.
+    const words = `-${unit.unit
+      .toLowerCase()
+      .replace(/\.service$/, '')
+      .replace(/[_.@]/g, '-')}-`;
+    const owner = named.find((one) => words.includes(`-${one.token.replace(/[_.@]/g, '-')}-`))?.name ?? 'Other';
     groups.get(owner)?.push(unit);
   }
   const usage = found.usage;
