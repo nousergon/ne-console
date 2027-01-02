@@ -7,7 +7,6 @@ export function reviewers(rows: Json[], now: Date): string {
   const show = {
     title: 'How strict each reviewer is',
     about: 'The writers differ from reviewer to reviewer, and the table does not say whether a refusal was right.',
-    who: 'reviewer',
     firstOnly: false,
     empty: 'No review',
   } as const;

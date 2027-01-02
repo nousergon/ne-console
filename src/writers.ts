@@ -15,39 +15,42 @@ export function share(found: Json[] = [], refused = false): string {
 }
 
 /**
- * The block about the reviews of Shipru's own changes in the window, each of them once. `who` must be known for a
- * review to count, and the note says how many are left out.
+ * The block about the reviews of Shipru's own changes in the window, each of them once. Every block takes the same copy
+ * of a review and wants the same of it, writer and reviewer both, so their counts agree. The note says how many are
+ * left out.
  */
 export function reviewed(
   rows: Json[],
   now: Date,
-  show: { title: string; about: string; who: 'writer' | 'reviewer'; firstOnly: boolean; empty: string },
+  show: { title: string; about: string; firstOnly: boolean; empty: string },
   build: (reviews: Json[]) => { heads: string[]; body: { cells: string[] }[] },
 ): string {
   const heading = `<h2>${show.title}, last ${DAYS} days</h2>`;
   const end = now.getTime();
   const start = end - DAYS * 86_400_000;
   const all = new Set<unknown>();
-  const found = new Map<unknown, Json | undefined>();
+  const found = new Map<unknown, { row: Json; readable: boolean }>();
   for (const row of rows) {
     if (row.table !== 'review') continue;
     const key = row.key == null || row.key === '' ? Symbol() : row.key;
     all.add(key);
-    if (row.whose !== 'own' || (show.firstOnly && row.first !== true) || found.get(key)) continue;
+    if (row.whose !== 'own' || found.get(key)?.readable) continue;
     const at = instant(row.at);
     if (at !== undefined && (at < start || at > end)) continue;
     // An incomplete copy counts as unread only until a complete one turns up.
     const readable =
       at !== undefined &&
-      text(row[show.who]).trim() &&
+      text(row.writer).trim() !== '' &&
+      text(row.reviewer).trim() !== '' &&
       typeof row.refused === 'boolean' &&
       typeof row.first === 'boolean';
-    found.set(key, readable ? row : undefined);
+    found.set(key, { row, readable });
   }
   if (!all.size) return `${heading}<p>Not known: the record has no review rows.</p>`;
 
-  const reviews = [...found.values()].filter((row) => row !== undefined);
-  const unread = found.size - reviews.length;
+  const shown = [...found.values()].filter(({ row }) => !show.firstOnly || row.first !== false);
+  const reviews = shown.filter((one) => one.readable).map((one) => one.row);
+  const unread = shown.length - reviews.length;
   const left = unread ? ` Not known: ${unread} of ${all.size} review rows were left out.` : '';
   const note = `<p class="note">${show.about}${left}</p>`;
   if (!reviews.length && unread) return heading + note;
@@ -60,7 +63,6 @@ export function writers(rows: Json[], now: Date): string {
   const show = {
     title: "How often each writer's work passes its first review",
     about: ALONE,
-    who: 'writer',
     firstOnly: true,
     empty: 'No first review',
   } as const;

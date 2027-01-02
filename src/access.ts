@@ -24,20 +24,28 @@ function decode(part: string) {
   return bytes;
 }
 
-/** One cache per team configuration. Share even the first fetch, but never reuse a failed fetch. */
+/**
+ * The sign-in check if all four settings are there and right, and the names of those that are there but wrong.
+ * One cache per team configuration. Share even the first fetch, but never reuse a failed fetch.
+ */
 export function access(env: NodeJS.ProcessEnv) {
   const team = env.CONSOLE_ACCESS_TEAM?.trim();
   const aud = env.CONSOLE_ACCESS_AUD?.trim();
   const origin = env.CONSOLE_ORIGIN?.trim();
-  const writers = env.CONSOLE_WRITERS?.split(',')
+  const named = env.CONSOLE_WRITERS?.trim().toLowerCase();
+  const writers = (named ?? '')
+    .split(',')
     .map((email) => email.trim())
     .filter(Boolean);
-  if (!team || !aud || !origin || !writers?.length) return;
-  if (!/^[a-z0-9.-]+$/i.test(team) || !URL.canParse(origin) || new URL(origin).origin !== origin || origin === 'null')
-    return;
+  const invalid: string[] = [];
+  if (team && !/^[a-z0-9.-]+$/i.test(team)) invalid.push('CONSOLE_ACCESS_TEAM');
+  if (origin && (!URL.canParse(origin) || new URL(origin).origin !== origin || origin === 'null'))
+    invalid.push('CONSOLE_ORIGIN');
+  if (named && !writers.length) invalid.push('CONSOLE_WRITERS');
+  if (!team || !aud || !origin || !named || invalid.length) return { invalid };
   let held: Promise<Map<string, KeyObject>> | undefined;
   let until = 0;
-  return async (from: string | undefined, token: string | undefined) => {
+  const authorize = async (from: string | undefined, token: string | undefined) => {
     if (from !== origin) return { reason: 'origin' };
     if (!token) return { reason: 'no_token' };
     try {
@@ -53,7 +61,9 @@ export function access(env: NodeJS.ProcessEnv) {
           throw error;
         });
       }
-      const key = (await held).get(kid);
+      const known = await held.catch(() => undefined);
+      if (!known) return { reason: 'keys_unavailable' };
+      const key = known.get(kid);
       if (!key || !verify('RSA-SHA256', Buffer.from(`${head}.${body}`), key, decode(signature)))
         return { reason: 'signature' };
       const claims = JSON.parse(decode(body).toString());
@@ -62,10 +72,11 @@ export function access(env: NodeJS.ProcessEnv) {
         return { reason: 'audience' };
       if (!Number.isFinite(claims.exp) || claims.exp <= Date.now() / 1000) return { reason: 'expired' };
       const email: unknown = claims.email;
-      if (typeof email !== 'string' || !writers.includes(email)) return { reason: 'not_allowed' };
+      if (typeof email !== 'string' || !writers.includes(email.toLowerCase())) return { reason: 'not_allowed' };
       return { email };
     } catch {
       return { reason: 'invalid_token' };
     }
   };
+  return { authorize, invalid };
 }

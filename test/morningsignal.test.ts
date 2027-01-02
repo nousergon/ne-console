@@ -36,7 +36,7 @@ async function load(setting: unknown = pick, feed = rss, record: unknown = route
     },
   };
   const records: S3 = { list: async () => [], get: async () => JSON.stringify(record) };
-  return read(records, { store, models: 'fixture', feed: feedUrl(feed), missing: [] }, at);
+  return read(records, { store, models: 'fixture', feed: feedUrl(feed), missing: [], invalid: [] }, at);
 }
 
 test('models sharing a name stay distinct in router order and the pick uses Pacific time', async () => {

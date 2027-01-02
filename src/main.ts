@@ -508,6 +508,7 @@ setInterval(async()=>{
 
 /** The server. The caller gives it a logger, the base path and where the records are, so a test can run it. */
 export function serve(log: Log, base = '', records: Records = { sources: {} }): Server {
+  for (const setting of records.podcast?.invalid ?? []) log('setting_invalid', { setting });
   return createServer((request, response) => {
     answer(request, response, log, base, records).catch((error: unknown) => {
       log('failed', { error: error instanceof Error ? error.name : 'unknown' });
