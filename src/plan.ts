@@ -346,7 +346,6 @@ export function page(found: Read, now: Date): string {
     },
   ];
 
-  const titleOf = new Map(open.map((track) => [text(track.row.track), named(track.row)]));
   const plan7 = week(found, trackTitles(rows), now);
   numbers.unshift(plan7.tile);
   const wrongRows = [
@@ -372,6 +371,12 @@ export function page(found: Read, now: Date): string {
       tone: 'unknown' as const,
     })),
   ];
+  // Items that moved to done in the last 7 days, per track; an item counted once however often it moved. A record that
+  // is not current has no tracks at all, so the column never reads 0 for a plan that is not known.
+  const doneWeek = (track: Track): string =>
+    String(
+      new Set(recent.filter((row) => row.track === track.row.track).map((row) => text(row.item) || named(row))).size,
+    );
   const order = (track: Track): number => (track.late ? 0 : track.moving ? 2 : 1);
   // The owner's order first; a track the priorities leave out comes after every ranked one, by due date.
   const rank = (track: Track): number => num(track.row.rank) ?? Number.POSITIVE_INFINITY;
@@ -386,6 +391,7 @@ export function page(found: Read, now: Date): string {
           link(track.row, named(track.row)),
           text(track.row.due) || '–',
           `${track.done}/${track.planned}`,
+          doneWeek(track),
           working.length
             ? `${working
                 .slice(0, NOW_SHOWN)
@@ -410,22 +416,9 @@ export function page(found: Read, now: Date): string {
     plan7.html,
     wrongRows.length ? `${heading('What is wrong')}${table(['What', 'Why', 'Who', 'Until'], wrongRows, '')}` : '',
     `${heading('Tracks')}${table(
-      ['Rank', 'Track', 'Due', 'Done', 'Now', 'Next'],
+      ['Rank', 'Track', 'Due', 'Done', 'Done, 7 days', 'Now', 'Next'],
       trackRows,
       known ? 'No track is open.' : 'Not known: the plan record is not current.',
     )}`,
-    recent.length
-      ? `${heading('Done in the last 7 days')}${table(
-          ['Item', 'Track', 'Day'],
-          recent.map((row) => ({
-            cells: [
-              link(row, named(row)),
-              titleOf.get(text(row.track)) ?? text(row.track),
-              text(row.moved_at).slice(0, 10),
-            ],
-          })),
-          '',
-        )}`
-      : '',
   ].join('');
 }
