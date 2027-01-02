@@ -7,6 +7,7 @@ import { notes } from './notes.ts';
 import { html } from './page.ts';
 import { pairs } from './pairs.ts';
 import { fresh, instant, type Json, list, num, object, text } from './record.ts';
+import { ledgerProblem, sizes } from './sizes.ts';
 import { steps } from './steps.ts';
 import { type SwitchForm, switches } from './switches.ts';
 
@@ -62,12 +63,7 @@ function nextStep(row: Json, why: string): string {
   return text(NEXT[text(row.why)]) || `Not known for "${why}": its last comment on the issue says what went wrong.`;
 }
 
-const at = (value: unknown): number | undefined => {
-  const moment = Date.parse(text(value));
-  return Number.isNaN(moment) ? undefined : moment;
-};
-
-const newest = (a: Json, b: Json) => (at(b.ended) ?? 0) - (at(a.ended) ?? 0);
+const newest = (a: Json, b: Json) => (instant(b.ended) ?? 0) - (instant(a.ended) ?? 0);
 
 function weeklyStops(latest: Map<string, Json>, now: Date): string {
   const end = now.getTime();
@@ -116,8 +112,8 @@ export function latestTries(issues: Json[]): Map<string, Json> {
   for (const row of issues) {
     const seen = latest.get(text(row.item));
     if (seen) {
-      const taken = at(row.taken);
-      const previous = at(seen.taken);
+      const taken = instant(row.taken);
+      const previous = instant(seen.taken);
       if (isStop(row) && isStop(seen) && (taken === undefined || previous === undefined || taken === previous)) {
         if (newest(row, seen) > 0) continue;
       } else if ((taken ?? 0) < (previous ?? 0)) continue;
@@ -135,12 +131,15 @@ export function night(record: Json, from: number, now: Date): Night {
   const end = now.getTime();
   const runs = list(record.rows).filter((row) => row.table === 'issue');
   const landed = runs.filter((row) => {
-    const ended = at(row.ended);
+    const ended = instant(row.ended);
     return text(row.stage) === 'landed' && ended !== undefined && ended > from && ended <= end;
   }).length;
   // The busy spans, clipped to the night and merged in order; the idle stretches lie between them.
   const spans = runs
-    .map((row): [number, number] => [Math.max(at(row.taken) ?? end, from), Math.min(at(row.ended) ?? end, end)])
+    .map((row): [number, number] => [
+      Math.max(instant(row.taken) ?? end, from),
+      Math.min(instant(row.ended) ?? end, end),
+    ])
     .filter(([start, stop]) => start < stop)
     .sort((a, b) => a[0] - b[0]);
   let idle: Night['idle'];
@@ -154,8 +153,8 @@ export function night(record: Json, from: number, now: Date): Night {
       idle = { minutes: Math.round((start - cursor) / 60_000), from: cursor, to: start };
     cursor = Math.max(cursor, stop);
   }
-  const open = runs.filter((row) => IN_REVIEW.has(text(row.stage)) && at(row.ended) === undefined);
-  const oldest = Math.min(...open.map((row) => at(row.taken) ?? end));
+  const open = runs.filter((row) => IN_REVIEW.has(text(row.stage)) && instant(row.ended) === undefined);
+  const oldest = Math.min(...open.map((row) => instant(row.taken) ?? end));
   return {
     landed,
     ...(idle ? { idle } : {}),
@@ -170,14 +169,10 @@ const count = (value: unknown): value is number =>
 
 /** The ledger owns the window and lists Pacific days newest first. Only the tile needs today's date. */
 export function shareDays(found: Json, now: Date): Share {
-  const { generated_utc, rows } = found;
-  const written = instant(generated_utc);
-  if (written === undefined || written > now.getTime())
-    return { rows: [], problem: 'missing or invalid share timestamp' };
-  const read = fresh({ generated_utc, rows }, now, 3 * 3_600_000, 'share record', { rows: 'list' });
-  if (read.problem) return { rows: [], problem: read.problem };
+  const problem = ledgerProblem(found, now, 'share');
+  if (problem) return { rows: [], problem };
   const days: Share['rows'] = [];
-  for (const row of list(rows)) {
+  for (const row of list(found.rows)) {
     const day = text(row.day);
     if (instant(`${day}T00:00:00Z`) === undefined) return { rows: [], problem: 'invalid share day' };
     const { author, merged } = row;
@@ -202,12 +197,13 @@ export function page(
   now: Date,
   share = shareDays({}, now),
   form?: SwitchForm,
+  levels: Json = {},
 ): string {
   const read = fresh(record, now, SHIPRU_MAX_MS, 'Shipru record', { rows: 'list' });
   const rows = read.problem ? [] : list(read.value.rows);
   const issues = rows.filter((row) => row.table === 'issue');
   const ended = (row: Json, span: number): boolean => {
-    const when = at(row.ended);
+    const when = instant(row.ended);
     return when !== undefined && when <= now.getTime() && now.getTime() - when <= span;
   };
   const latest = latestTries(issues);
@@ -295,6 +291,7 @@ export function page(
       share.rows.map(({ day, author, merged, percent }) => ({ cells: [day, String(author), String(merged), percent] })),
       `Not known: ${share.problem}`,
     ),
+    sizes(levels, now),
     `<h2>Which model solves most</h2><p class="note">${html('Every night each model tries issues that were solved before. A task counts as solved when the tests of the real change pass.')}</p>${comparison}`,
     read.problem ? '' : pairs(rows),
     read.problem ? '' : notes(rows),

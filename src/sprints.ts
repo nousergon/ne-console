@@ -1,5 +1,5 @@
 /** Weekly snapshots from the ledger. Closed sprints keep their own tracks, priorities and issue ages. */
-import { top } from './blocks.ts';
+import { type Cell, table, top } from './blocks.ts';
 import { pacific, plans } from './cycle.ts';
 import { away, html } from './page.ts';
 import { PLAN_MAX_MS, planTime, score } from './plan.ts';
@@ -131,6 +131,27 @@ function tracks(row: Sprint): string {
   ].join('');
 }
 
+/** A sprint that is still running: a row per track with its counts. Plan lists its items, so they aren't here too. */
+function running(row: Sprint): string {
+  const byTrack = Map.groupBy(row.items, (one) => text(one.track));
+  const https = (one: Json): Cell => {
+    const url = URL.parse(text(one.url));
+    return url?.protocol === 'https:' && !url.username && !url.password
+      ? { text: text(one.title), href: url.href }
+      : text(one.title);
+  };
+  const rows = row.tracks.map((track) => {
+    const items = byTrack.get(text(track.track)) ?? [];
+    const planned = items.filter((one) => !one.added).length;
+    const finished = items.filter((one) => one.state === 'finished').length;
+    return { cells: [https(track), String(planned), String(finished)] as Cell[] };
+  });
+  return [
+    table(['Track', 'Planned', 'Finished'], rows, 'No track in this sprint.'),
+    '<p><a href="/p/plan">Its items are on the Plan page</a></p>',
+  ].join('');
+}
+
 function beside(row: Sprint, now: Date): string {
   const { ad_hoc, ad_hoc_finished, finished } = row.counts;
   const total = finished + ad_hoc_finished;
@@ -181,8 +202,7 @@ function sprint(row: Sprint, now: Date, result: ReturnType<typeof score> | undef
     `<p>${html(result?.summary ?? 'Plan score not known.')}</p>`,
     row.retro === null ? '' : `<p>Retro: ${html(text(row.retro))}</p>`,
     row.note === null ? '' : `<p>Note: ${html(text(row.note))}</p>`,
-    tracks(row),
-    beside(row, now),
+    ...(row.closed_at === null ? [running(row)] : [tracks(row), beside(row, now)]),
   ].join('');
 }
 

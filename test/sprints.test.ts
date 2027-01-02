@@ -41,6 +41,8 @@ const closed = {
   retro: 'Start earlier',
   note: 'Short week',
 };
+// A sprint that ended just now lists its items in full; a running one sends its reader to Plan.
+const ended = { ...running, closed_at: generated_utc };
 const track = {
   track: 'tasks#1',
   title: 'Delivery',
@@ -178,7 +180,7 @@ test('the running sprint comes first but never supplies the last closed score', 
 
 test('added finishes, moved reasons and dropped work stay with their own track', () => {
   const body = show({
-    ...running,
+    ...ended,
     tracks: [track, { ...track, track: 'tasks#2', title: 'Cleanup', focus: false }],
     items: [
       item,
@@ -198,7 +200,7 @@ test('added finishes, moved reasons and dropped work stay with their own track',
 
 test('a track outside the plan cannot hide the sprint or mix its issues with untracked work', () => {
   const body = show({
-    ...running,
+    ...ended,
     tracks: [{ ...track, focus: false }],
     items: [
       { ...item, track: 'tasks#9' },
@@ -216,7 +218,7 @@ test('a track outside the plan cannot hide the sprint or mix its issues with unt
 test('an issue that left or moved stays visible both on its track and beside the plan', () => {
   for (const state of ['left', 'moved']) {
     const body = show({
-      ...running,
+      ...ended,
       tracks: [track],
       items: [{ ...item, state }],
       ad_hoc: [{ ...extra, item: item.item, title: item.title }],
@@ -250,7 +252,7 @@ test('unbegun issues remain visible oldest first without inflating the begun cou
     },
     { ...extra, item: 'work#7', title: 'Outage', begun: true, state: 'finished', verdict: 'ad hoc' },
   ];
-  const body = show({ ...running, ad_hoc });
+  const body = show({ ...ended, ad_hoc });
   assert.match(body, /Beside the plan: 3 issues, 2 finished, 29% of the 7 finished/);
   assert.match(body, /Should have been planned.*Patch.*finished — no track — Predictable.*Rightly ad hoc.*Outage/);
   assert.match(body, /Not judged yet.*Repair.*open for 9 days.*Newer.*open for 1 day/);
@@ -289,4 +291,41 @@ test('record text cannot inject markup and credentialed or non-HTTPS links stay 
   });
   assert.match(body, /href="https:\/\/example.org\/plan".*&#60;b&#62;Plan/);
   assert.doesNotMatch(body, /user@|pass@|javascript:|<script>/);
+});
+
+test('a running sprint shows a count per track and a link to Plan, never its items', () => {
+  const tracks = [track, { ...track, track: 'tasks#2', title: 'Cleanup', focus: false }];
+  const of = (key: string, planned: number, finished: number, added = 0) => [
+    ...Array.from({ length: planned }, (_, n) => ({
+      ...item,
+      item: `${key}-${n}`,
+      title: `Item ${key} ${n}`,
+      track: key,
+      state: n < Math.min(finished, planned) ? 'finished' : 'open',
+      why: null,
+    })),
+    ...Array.from({ length: added }, (_, n) => ({
+      ...item,
+      item: `${key}+${n}`,
+      title: `Added ${key} ${n}`,
+      track: key,
+      added: true,
+      state: 'finished',
+      why: null,
+    })),
+  ];
+  const items = [...of('tasks#1', 20, 17), ...of('tasks#2', 18, 18, 1)];
+  const sprint = {
+    ...running,
+    counts: { ...counts, planned: 38, added: 1, finished: 36, not_planned: 0, moved: 0, open: 3 },
+    tracks,
+    items,
+  };
+  const body = show(sprint, { ...closed, tracks, items: of('tasks#1', 1, 0) });
+  const live = body.slice(0, body.indexOf('Past plan'));
+  assert.match(live, /Delivery<\/a><\/td><td>20<\/td><td>17<\/td>.*Cleanup<\/a><\/td><td>18<\/td><td>19<\/td>/);
+  assert.match(live, /href="\/p\/plan"/);
+  assert.doesNotMatch(live, /Item tasks#1 0/);
+  assert.match(body.slice(body.indexOf('Past plan')), /Item tasks#1 0/);
+  assert.match(show({ ...sprint, closed_at: generated_utc }), /Item tasks#1 0/);
 });

@@ -24,7 +24,7 @@ import {
   config as podcast,
   SETTING,
 } from './morningsignal.ts';
-import { judge, read, type Sources } from './now.ts';
+import { judge } from './now.ts';
 import { read as nightly } from './overnight.ts';
 import { render } from './page.ts';
 import { itemKey, read as moves, page as path } from './path.ts';
@@ -32,11 +32,13 @@ import { page as plan, read as tracks } from './plan.ts';
 import { read as box, page as platform, readShared } from './platform.ts';
 import { read as goals, page as priorities } from './priorities.ts';
 import { components } from './products.ts';
+import { read as rebuild, section } from './rebuild.ts';
 import { fresh, json, list, record } from './record.ts';
 import { page as resources } from './resources.ts';
 import { page as router, read as routes } from './router.ts';
 import { bucket, type S3 } from './s3.ts';
 import { SHARE, SHIPRU_MAX_MS, shareDays, page as shipru } from './shipru.ts';
+import { LEVELS } from './sizes.ts';
 import { page as sprints } from './sprints.ts';
 import { changes, choose, SWITCHES_PATH, save } from './switches.ts';
 import { text, tiles } from './text.ts';
@@ -54,7 +56,7 @@ export type Records = {
   podcast?: Podcast;
   /** The folder Shipru reads its chosen settings from. */
   switches?: string;
-  sources: Sources;
+  sources: { shipru?: string };
   asks?: string;
   components?: string;
   /** What the keys of the daily drills start with. */
@@ -80,6 +82,16 @@ function recent<T>(records: Records, name: string, at: Date, read: () => Promise
   mine.set(name, { at: at.getTime(), found });
   return found;
 }
+const sharedShipru = (records: Records, at: Date) =>
+  recent(records, 'shipru', at, () => json(records.s3, records.sources.shipru));
+
+async function sharedWork(records: Records, at: Date) {
+  const runner = sharedShipru(records, at);
+  const found = await recent(records, 'work', at, async () => inFlight(records.s3, await runner));
+  // The board may have been cached later than the runner's report.
+  return { ...found, shipru: await runner };
+}
+
 /** The pages: each reads its records in S3, never the database. */
 /** One live reader for the process, so every request shares its readings; made with the first request's log. */
 let live: ReturnType<typeof reader> | undefined;
@@ -89,17 +101,23 @@ export const OWN: Record<
   (records: Records, at: Date, log: Log, query: URLSearchParams, base?: string) => Promise<string>
 > = {
   home: async (records, at, log) => {
-    const [running, waiting, parts, trades, spend, runner, usage, overnight] = await Promise.all([
-      recent(records, 'now', at, () => read(records.s3, records.sources)),
+    const [waiting, parts, trades, spend, runner, usage, overnight] = await Promise.all([
       recent(records, 'asks', at, () => record(records.s3, records.asks, 'list of asks')),
       recent(records, 'components', at, () => record(records.s3, records.components, 'table of components')),
       recent(records, 'crucible', at, () => trading(records.s3, records.trading)),
       recent(records, 'costs', at, () => ledger(records.s3)),
-      recent(records, 'shipru', at, () => json(records.s3, records.sources.shipru)),
+      sharedShipru(records, at),
       recent(records, 'usage', at, () => meters(records.s3)),
       recent(records, 'overnight', at, () => nightly(records.s3)),
     ]);
-    const lines = judge(running, at, merges(waiting, at));
+    const lines = judge(
+      {
+        configured: records.s3 !== undefined,
+        shipru: records.sources.shipru === undefined ? undefined : { report: runner },
+      },
+      at,
+      merges(waiting, at),
+    );
     log('home', {
       asks: waiting.rows.length,
       components: parts.rows.length,
@@ -139,7 +157,7 @@ export const OWN: Record<
     return plan(found, at);
   },
   work: async (records, at, log, query) => {
-    const found = await recent(records, 'work', at, () => inFlight(records.s3, records.sources.shipru));
+    const found = await sharedWork(records, at);
     // One card's path, opened from the board.
     const item = itemKey(query.get('item'));
     if (item !== undefined) {
@@ -155,7 +173,7 @@ export const OWN: Record<
   delivery: async (records, at, log) => {
     const [found, shipru] = await Promise.all([
       recent(records, 'delivery', at, () => work(records.s3)),
-      recent(records, 'shipru', at, () => json(records.s3, records.sources.shipru)),
+      sharedShipru(records, at),
     ]);
     log('delivery', { repos: found.lines.length });
     return delivery({ ...found, shipru }, at);
@@ -202,12 +220,13 @@ export const OWN: Record<
     return media(found, at, ticks, action);
   },
   shipru: async (records, at, log, _query, base) => {
-    const [found, parts, flight, ledgerShare] = await Promise.all([
-      recent(records, 'shipru', at, () => json(records.s3, records.sources.shipru)),
+    const [parts, flight, ledgerShare, levels] = await Promise.all([
       recent(records, 'components', at, () => record(records.s3, records.components, 'table of components')),
-      recent(records, 'work', at, () => inFlight(records.s3, records.sources.shipru)),
+      sharedWork(records, at),
       recent(records, 'share', at, () => json(records.s3, SHARE)),
+      recent(records, 'levels', at, () => json(records.s3, LEVELS)),
     ]);
+    const found = flight.shipru;
     const share = shareDays(ledgerShare, at);
     log('shipru', { read: Object.keys(found).length > 0, share: !share.problem });
     const source = switcher(records);
@@ -215,7 +234,7 @@ export const OWN: Record<
       base !== undefined && source
         ? { action: base + SWITCHES_PATH, changes: await changes(source.folder) }
         : undefined;
-    return shipru(found, slice(flight, 'Shipru', at), components(parts, ['Shipru'], at), at, share, form);
+    return shipru(found, slice(flight, 'Shipru', at), components(parts, ['Shipru'], at), at, share, form, levels);
   },
   platform: async (records, at, log) => {
     const [found, parts] = await Promise.all([
@@ -240,7 +259,7 @@ export const OWN: Record<
   models: async (records, at, log) => {
     const [found, runner, pages] = await Promise.all([
       recent(records, 'router', at, () => routes(records.s3)),
-      recent(records, 'shipru', at, () => json(records.s3, records.sources.shipru)),
+      sharedShipru(records, at),
       recent(records, 'wiki', at, () => snapshot(records.s3)),
     ]);
     log('models', {
@@ -259,7 +278,7 @@ export const OWN: Record<
       ),
       recent(records, 'usage', at, () => meters(records.s3)),
       recent(records, 'costs', at, () => ledger(records.s3)),
-      recent(records, 'shipru', at, () => json(records.s3, records.sources.shipru)),
+      sharedShipru(records, at),
       recent(records, 'router', at, () => routes(records.s3)),
       live(),
     ]);
@@ -284,12 +303,14 @@ export const OWN: Record<
     return costs(found, at);
   },
   crucible: async (records, at, log) => {
-    const [found, parts] = await Promise.all([
+    const [found, parts, beside] = await Promise.all([
       recent(records, 'crucible', at, () => trading(records.s3, records.trading)),
       recent(records, 'components', at, () => record(records.s3, records.components, 'table of components')),
+      recent(records, 'rebuild', at, () => rebuild(records.s3)),
     ]);
     log('crucible', { problems: found.problems.length, checks: found.reconciliations.length });
-    return crucible(found, components(parts, ['Crucible'], at), at, records.nameLimitPct);
+    const below = section(beside, at) + components(parts, ['Crucible'], at);
+    return crucible(found, below, at, records.nameLimitPct);
   },
 };
 for (const agent of AGENTS) {
@@ -300,9 +321,7 @@ for (const agent of AGENTS) {
       recent(records, 'components', at, () => record(records.s3, records.components, 'table of components')),
     ]);
     const who = holder(slug);
-    const work = who
-      ? slice(await recent(records, 'work', at, () => inFlight(records.s3, records.sources.shipru)), who, at)
-      : '';
+    const work = who ? slice(await sharedWork(records, at), who, at) : '';
     log(slug, { checks: found.checks.length, calls: found.usage.length });
     return agentPage(agent, found, components(parts, [title], at), at, work);
   };
@@ -313,13 +332,10 @@ const REFRESH_MS = 60_000;
 
 /** Keep unsent edits on refresh while removing changed or stale forms. */
 const keepForms = (failure: string) => `
-let requested = 0, applied = 0;
 // Compare the server markup, not live markup, which changes when details open.
 const markup = new WeakMap();
 for (const child of own.children) markup.set(child, child.outerHTML);
-function update(request, body) {
-  if (request <= applied) return;
-  applied = request;
+function update(body) {
   if (!body) {
     own.innerHTML = '<p class="problem">${failure}</p>';
     return;
@@ -348,6 +364,28 @@ function update(request, body) {
     }
     before = child;
   }
+}
+`;
+
+const keepContent = `
+let last = new Date(), problem;
+function update(body) {
+  if (!body) {
+    if (!problem) {
+      problem = document.createElement('p');
+      problem.className = 'problem';
+      problem.textContent = 'This page could not refresh since ' + last.toTimeString().slice(0,5) + '. What it shows may be old.';
+      own.before(problem);
+    }
+    return;
+  }
+  // What the reader has open stays open.
+  const open = [...own.querySelectorAll('details[id][open]')].map(({id}) => id);
+  own.innerHTML = body;
+  for (const id of open) document.getElementById(id)?.setAttribute('open','');
+  last = new Date();
+  problem?.remove();
+  problem = undefined;
 }
 `;
 
@@ -559,28 +597,27 @@ async function answer(
               : undefined;
     // Resources refreshes as often as the server is read, so its server figures keep up.
     const every = slug === 'resources' ? EVERY_MS : REFRESH_MS;
-    const script = failure
-      ? `{const own=document.getElementById('own');${keepForms(failure)}
+    const script = `{const own=document.getElementById('own');
+${failure ? keepForms(failure) : keepContent}
+let requested = 0, applied = 0;
 setInterval(async()=>{
-  const request=++requested;
+  // Without a native timeout, expire an unanswered read at the next tick.
+  const timed = globalThis.AbortSignal?.timeout;
+  if (!timed && requested > applied) {
+    applied = requested;
+    update();
+  }
+  const request = ++requested;
   let body;
   try {
-    const response=await fetch(${url}, {signal: AbortSignal.timeout(${every})});
-    if(response.ok) body=await response.text();
+    const response = timed
+      ? await fetch(${url}, {signal: AbortSignal.timeout(${every})})
+      : await fetch(${url});
+    if (response.ok && !response.redirected) body = await response.text();
   } catch {}
-  update(request,body);
-},${every})}`
-      : `{const own=document.getElementById('own');
-setInterval(async()=>{
-  try {
-    const answer=await fetch(${url});
-    if(!answer.ok) return;
-    const body=await answer.text();
-    // What the reader has open stays open.
-    const open=[...own.querySelectorAll('details[id][open]')].map(({id})=>id);
-    own.innerHTML=body;
-    for(const id of open) document.getElementById(id)?.setAttribute('open','');
-  } catch {}
+  if (request <= applied) return;
+  applied = request;
+  update(body);
 },${every})}`;
     own = `<section id="own">${content}</section><script>${script}</script>`;
   }
@@ -616,7 +653,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
     process.exitCode = 1;
   } else {
     const { CONSOLE_RECORDS_BUCKET: name, CONSOLE_RECORDS_REGION: region } = process.env;
-    const sources: Sources = {};
+    const sources: Records['sources'] = {};
     if (process.env.CONSOLE_NOW_SHIPRU) sources.shipru = process.env.CONSOLE_NOW_SHIPRU;
     const records: Records = name && region ? { s3: bucket(name, region), sources } : { sources };
     records.podcast = podcast(process.env);

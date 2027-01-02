@@ -5,22 +5,31 @@
 import { away, html } from './page.ts';
 import { verdictOf } from './record.ts';
 
-export type Tone = 'good' | 'bad' | 'unknown' | 'plain';
+/** 'watch' is known and not as wanted: its own amber, so that no reader, people or `text.ts`, takes it for not known. */
+export type Tone = 'good' | 'bad' | 'unknown' | 'watch' | 'plain';
 /**
  * The page's tone from its signals: one bad signal makes it bad, whatever else is unknown; otherwise one unknown
- * makes it unknown; only all good is good. Every page judges this way, so not knowing one thing never hides another
- * that is known to be wrong.
+ * makes it unknown, and otherwise one to watch makes it that; only all good is good. Every page judges this way, so
+ * not knowing one thing never hides another that is known to be wrong.
  */
 export const worst = (...tones: Tone[]): Tone =>
   tones.includes('bad')
     ? 'bad'
-    : tones.some((one) => one !== 'good' && one !== 'plain')
+    : tones.some((one) => one !== 'good' && one !== 'plain' && one !== 'watch')
       ? 'unknown'
-      : tones.includes('good')
-        ? 'good'
-        : // A page that judges nothing, only shows figures, is neither good nor wrong.
-          'plain';
-const TONE: Record<Tone, string> = { good: '#d7f5dd', bad: '#fdd8d8', unknown: '#fde9c8', plain: '#f3f4f6' };
+      : tones.includes('watch')
+        ? 'watch'
+        : tones.includes('good')
+          ? 'good'
+          : // A page that judges nothing, only shows figures, is neither good nor wrong.
+            'plain';
+export const TONE: Readonly<Record<Tone, string>> = {
+  good: '#d7f5dd',
+  bad: '#fdd8d8',
+  unknown: '#fde9c8',
+  watch: '#fdecb8',
+  plain: '#f3f4f6',
+};
 
 /** The page's first line: what a reader who stops here must know. */
 export const verdict = (text: string, tone: Tone): string =>
@@ -69,9 +78,10 @@ export function top(
           : '';
   return `${verdict(`${said}${extra}`, final)}${problems(found)}${tiles(all)}${below.length ? tiles(below) : ''}`;
 }
-/** Three to five numbers, each with what it is compared to in its note. */
-const tiles = (found: Tile[]): string =>
+/** Three to five numbers, each with what it is compared to in its note; one that is not known never looks good. */
+export const tiles = (found: Tile[]): string =>
   `<div class="tiles">${found
+    .map(judged)
     .map(
       (tile) =>
         `<div class="tile" style="background:${TONE[tile.tone ?? 'plain']}"><b>${html(tile.value)}</b><span>${html(tile.label)}</span>${tile.note ? `<small>${html(tile.note)}</small>` : ''}</div>`,

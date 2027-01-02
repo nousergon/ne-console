@@ -2,10 +2,10 @@
  * Data: did every feed run, and how far is the data-collection board from done. Reads the board, the run log's day
  * folders (one listing per feed, not per file) and the board's daily history rows.
  */
-import { type Tile, type Tone, table, top, verdict } from './blocks.ts';
+import { type Tile, TONE, type Tone, table, top, verdict } from './blocks.ts';
 import { line } from './chart.ts';
 import { html } from './page.ts';
-import { fresh, list, num, object, text } from './record.ts';
+import { fresh, instant, json, list, num, object, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 export const BOARD = 'data_collection/gates/board/latest.json';
@@ -18,11 +18,12 @@ const HISTORY_DAYS = 45;
 const BOARD_MAX_MS = 3 * 86_400_000;
 
 /** `missed` is the day of the due run the board found no record of, from its own words. */
-type Feed = { id: string; name: string; met: boolean; detail: string; days: Set<string>; missed?: string };
+type Feed = { id: string; name: string; met: boolean; detail: string; days: Set<string> | undefined; missed?: string };
 export type Read = {
   board: Record<string, unknown>;
   feeds: Feed[];
   history: { day: string; met: number; total: number }[];
+  historyUnread?: number | 'listing';
   problem?: string;
 };
 
@@ -43,36 +44,35 @@ export async function read(s3: S3 | undefined): Promise<Read> {
   const feeds = await Promise.all(
     units.map(async (row): Promise<Feed> => {
       const id = text(row.unit_id);
-      const folders = s3.folders ? await s3.folders(`${RUNS}${id}/`).catch(() => []) : [];
+      const prefix = `${RUNS}${id}/`;
+      const folders = await s3.folders?.(prefix).catch(() => undefined);
       return {
         id,
         name: text(row.component_id).replace(/^data-collector-d\d+-/, '') || id,
         met: text(row.state) === 'MET',
         detail: text(row.detail),
         ...(text(row.state) === 'MET' ? {} : missedDay(text(row.detail))),
-        days: new Set(folders.map((folder) => folder.slice(`${RUNS}${id}/`.length, -1))),
+        days: folders && new Set(folders.map((folder) => folder.slice(prefix.length, -1))),
       };
     }),
   );
-  const rows = (await s3.list(HISTORY).catch(() => [])).filter((item) => item.key.endsWith('/history_row.json'));
+  const listed = await s3.list(HISTORY).catch(() => undefined);
+  if (!listed) return { board, feeds, history: [], historyUnread: 'listing' };
+  const rows = listed.filter((item) => item.key.endsWith('/history_row.json'));
   const latest = new Map<string, string>();
   for (const item of rows) latest.set(item.key.slice(HISTORY.length, HISTORY.length + 10), item.key);
   const days = [...latest.keys()].sort().slice(-HISTORY_DAYS);
   const history = (
     await Promise.all(
       days.map(async (day) => {
-        try {
-          const found = fraction(
-            text(object(object(JSON.parse(await s3.get(latest.get(day) ?? ''))).columns)['board met']),
-          );
-          return found ? { day, met: found[0], total: found[1] } : undefined;
-        } catch {
-          return undefined;
-        }
+        if (instant(`${day}T00:00:00Z`) === undefined) return undefined;
+        const row = await json(s3, latest.get(day));
+        const found = fraction(text(object(row.columns)['board met']));
+        return found ? { day, met: found[0], total: found[1] } : undefined;
       }),
     )
   ).filter((row) => row !== undefined);
-  return { board, feeds, history };
+  return { board, feeds, history, historyUnread: days.length - history.length };
 }
 
 const missedDay = (detail: string): { missed?: string } => {
@@ -80,10 +80,7 @@ const missedDay = (detail: string): { missed?: string } => {
   return day ? { missed: day } : {};
 };
 
-const back = (now: Date, days: number): string[] =>
-  Array.from({ length: days }, (_, at) =>
-    new Date(now.getTime() - (days - 1 - at) * 86_400_000).toISOString().slice(0, 10),
-  );
+const daysBefore = (at: number, days: number): string => new Date(at - days * 86_400_000).toISOString().slice(0, 10);
 
 export function page(found: Read, components: string, now: Date): string {
   if (found.problem) return verdict(found.problem, 'unknown');
@@ -106,8 +103,9 @@ export function page(found: Read, components: string, now: Date): string {
   const boardDay = text(board.trading_day);
   if (met !== undefined && boardDay && !series.some(([day]) => day === boardDay)) series.push([boardDay, met]);
   series.sort(([x], [y]) => x.localeCompare(y));
-  const weekAgo = found.history.at(-8);
   const newest = found.history.at(-1);
+  const weekDay = newest && daysBefore(Date.parse(newest.day), 7);
+  const weekAgo = found.history.find((row) => row.day === weekDay);
   const moved = newest && weekAgo ? newest.met - weekAgo.met : undefined;
   const tone: Tone = late.length ? 'bad' : !known ? 'unknown' : 'good';
   const said = `Trading day ${text(board.trading_day) || '–'}: ${known ? `${feeds.length - late.length} of ${feeds.length}` : 'an unknown number of'} feeds ran when due; the board has ${met ?? '–'} of ${total ?? '–'} checks met${moved === undefined ? '' : ` (${moved >= 0 ? '+' : ''}${moved} in a week)`}.`;
@@ -142,22 +140,26 @@ export function page(found: Read, components: string, now: Date): string {
     [],
     { fromZero: false },
   );
-  const days = back(now, GRID_DAYS);
+  const days = Array.from({ length: GRID_DAYS }, (_, at) => daysBefore(now.getTime(), GRID_DAYS - 1 - at));
   const head = `<tr><th>Feed</th>${days.map((day) => `<th title="${day}">${day.slice(8)}</th>`).join('')}</tr>`;
   const body = [...feeds]
     .sort((a, b) => Number(a.met) - Number(b.met) || a.id.localeCompare(b.id, 'en', { numeric: true }))
     .map(
       (feed) =>
-        `<tr><td style="background:${feed.met ? '#d7f5dd' : '#fdd8d8'}" title="${html(feed.detail)}">${html(feed.id)} ${html(feed.name)}</td>${days
-          .map(
-            (day) =>
-              `<td class="cell${feed.days.has(day) ? ' ran' : feed.missed === day ? ' missed' : ''}" title="${html(`${feed.id} ${day}${feed.missed === day ? ': due, no run recorded' : ''}`)}"></td>`,
-          )
+        `<tr><td style="background:${feed.met ? TONE.good : TONE.bad}" title="${html(feed.detail)}">${html(feed.id)} ${html(feed.name)}</td>${days
+          .map((day) => {
+            const title = html(`${feed.id} ${day}`);
+            if (feed.days?.has(day)) return `<td class="cell ran" title="${title}"></td>`;
+            if (feed.missed === day) return `<td class="cell missed" title="${title}: due, no run recorded"></td>`;
+            if (!feed.days)
+              return `<td class="cell" style="background:${TONE.unknown}" title="${title}: not known"></td>`;
+            return `<td class="cell" title="${title}"></td>`;
+          })
           .join('')}</tr>`,
     )
     .join('');
   const key =
-    '<p class="note">How to read it: each row is one data feed and each square one day, oldest on the left. Green: the feed ran that day. Red: it was due that day and no run was recorded. Grey: no run that day, which is normal on a day it is not due (a weekly feed, a weekend or a market holiday). The name on the left is green when the feed\'s latest due run happened and red when it missed one.</p>';
+    '<p class="note">How to read it: each row is one data feed and each square one day, oldest on the left. Green: the feed ran that day. Red: it was due that day and no run was recorded. Amber: whether the feed ran is not known. Grey: no run that day, which is normal on a day it is not due (a weekly feed, a weekend or a market holiday). The name on the left is green when the feed\'s latest due run happened and red when it missed one.</p>';
   const grid = `${key}<table class="grid">${head}${body}</table>`;
   const missed = table(
     ['Feed', 'What the board found', 'Next step'],
@@ -171,8 +173,20 @@ export function page(found: Read, components: string, now: Date): string {
     })),
     known ? 'Every feed ran when due.' : 'Which feeds ran is not known.',
   );
+  const unread = feeds.filter((feed) => !feed.days).length;
+  const history = found.historyUnread;
   return [
-    top(said, tone, numbers, { problems: [boardStale ?? (known ? undefined : 'The board lists no feeds.')] }),
+    top(said, tone, numbers, {
+      problems: [
+        boardStale ?? (known ? undefined : 'The board lists no feeds.'),
+        unread ? `The run days of ${unread} of ${feeds.length} feeds could not be read.` : undefined,
+        history === 'listing'
+          ? 'The daily history could not be listed.'
+          : history
+            ? `${history} ${history === 1 ? 'day' : 'days'} of daily history could not be read.`
+            : undefined,
+      ],
+    }),
     '<p class="note">Whether the market data the trading models need arrived on time: each feed that was due, whether it ran, and the progress of the data board\'s checks.</p>',
     `<div class="charts">${chart}</div>`,
     `<h2>Feeds that missed a run</h2>${missed}`,

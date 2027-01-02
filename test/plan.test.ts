@@ -593,3 +593,33 @@ test('an item whose GitHub blockers have all closed no longer reads as waiting, 
   assert.doesNotMatch(html, /issues\/8"[^>]*>blocked by b#8 \(open\), b#9/);
   assert.doesNotMatch(html, /a#2<\/td><td>waits for/);
 });
+
+test('the 7-day count per track counts an item once and reads not known on a stale record, never 0', () => {
+  const ago = (days: number) => new Date(now.getTime() - days * 86_400_000).toISOString();
+  const rows = [
+    track('plans#1', '2027-01-03'),
+    { ...item('a#1', 'plans#1', 'done', 1), moved_at: ago(2) },
+    { ...item('a#2', 'plans#1', 'done', 2), moved_at: ago(4) },
+    { ...item('a#3', 'plans#1', 'done', 3), moved_at: ago(9) },
+    { ...item('a#4', 'plans#1', 'done', 4), moved_at: ago(1) },
+    { ...item('a#4', 'plans#1', 'done', 4), moved_at: ago(3) },
+    item('a#5', 'plans#1', 'in progress', 5),
+    track('plans#2', '2027-01-03'),
+    item('b#1', 'plans#2', 'in progress', 1),
+  ];
+  const cell = (html: string, id: string) => {
+    const row = html.split('<tr').find((one) => one.includes(`>${id}<`)) ?? '';
+    return [...row.matchAll(/<td[^>]*>(.*?)<\/td>/g)].map((m) => m[1])[4];
+  };
+  const fresh = page({ ledger, plan: { generated_utc: at, rows } }, now);
+  assert.equal(cell(fresh, 'plans#1'), '3');
+  assert.equal(cell(fresh, 'plans#2'), '0');
+  assert.ok(!fresh.includes('Done in the last 7 days'));
+  const stale = new Date(now.getTime() + 2 * 3_600_000 + 600_000);
+  const old = page(
+    { ledger: { ...ledger, valid_until: stale.toISOString() }, plan: { generated_utc: at, rows } },
+    stale,
+  );
+  assert.ok(old.includes('Not known: the plan record is not current.'));
+  assert.equal(cell(old, 'plans#1'), undefined);
+});
