@@ -131,13 +131,27 @@ export function githubLimit(report: Json, now: Date): Row {
   };
 }
 
+/** Which server figures are live and which come from the record, as the rows show them. */
+function said_(memory: boolean, cpu: boolean): string {
+  const from = (live: boolean) =>
+    live ? 'read from the server itself, at most every 5 s' : 'from the units record, written every 15 minutes';
+  return memory === cpu
+    ? `Server memory and CPU are ${from(memory)}.`
+    : `Server memory is ${from(memory)}; server CPU is ${from(cpu)}.`;
+}
+
 export function page(found: Read, now: Date): string {
   const units = scan(found.box, now);
   const live = found.live && now.getTime() - found.live.at < FRESH_MS ? found.live : undefined;
   const recorded = units.known ? object(found.box.host) : {};
   // Live figures replace the record's one by one: a figure the kernel files did not give stays the record's.
   // Memory is live only when the kernel gave the total, what is free and the services' own counters together.
-  const liveMemory = live?.memTotal !== undefined && live.memAvailable !== undefined && live.units.length > 0;
+  // Memory is live only when every service's counter was read too: a partial live sum would replace a whole record.
+  const liveMemory =
+    live?.memTotal !== undefined &&
+    live.memAvailable !== undefined &&
+    live.units.length > 0 &&
+    live.units.every((one) => one.memory !== undefined);
   const host: Json = {
     ...recorded,
     ...(live?.cpus === undefined ? {} : { vcpus: live.cpus }),
@@ -278,7 +292,7 @@ export function page(found: Read, now: Date): string {
   return [
     top(`${said}.`, 'plain', numbers, { signals }),
     `<p class="note">What the fleet can run out of: each resource's capacity, its use, what is left, and a sign from ${NEAR}% used (near the limit) and ${AT}% (at it). A plan counts as near when its pace would reach the limit before it resets, and Actions minutes by today's projection. Every figure gives the time it was read.</p>`,
-    `<p class="note">${live ? `Server memory and CPU are read from the server itself, at most every ${FRESH_MS / 2000} s.` : 'Server memory and CPU come from the units record, written every 15 minutes: the live reading is not available now.'}</p>`,
+    `<p class="note">${said_(liveMemory, liveCpu !== undefined)}</p>`,
     table(
       ['Resource', 'Capacity', 'Used', 'Left', 'Read', 'Sign', 'Note'],
       rows.map((row) => ({

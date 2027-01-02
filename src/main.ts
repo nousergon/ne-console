@@ -11,7 +11,7 @@ import { page as data, read as feeds } from './data.ts';
 import { page as delivery, read as work } from './delivery.ts';
 import { AGENTS, page as agentPage, read as agentRead } from './gen.ts';
 import { page as home, merges } from './home.ts';
-import { reader } from './live.ts';
+import { EVERY_MS, reader } from './live.ts';
 import { DRILL_PATH, page as media, read as readings, readTicks, tick } from './media.ts';
 import { MENU } from './menu.ts';
 import { page as models } from './models.ts';
@@ -263,7 +263,8 @@ export const OWN: Record<
       live(),
     ]);
     log('resources', { units: found.units.length, meters: usage.length });
-    return resources({ box: found, meters: usage, minutes: spend.minutes, shipru: runner, live: now }, at);
+    // Judged when the page is written, not when the request began: a live reading must still be young then.
+    return resources({ box: found, meters: usage, minutes: spend.minutes, shipru: runner, live: now }, new Date());
   },
   costs: async (records, at, log) => {
     const found = await recent(records, 'costs', at, () => ledger(records.s3));
@@ -541,18 +542,22 @@ async function answer(
           ? 'Morning Signal could not refresh. Model selection is unavailable.'
           : slug === 'shipru' && switcher(records)
             ? 'Shipru could not refresh. Its settings cannot be changed.'
-            : undefined;
+            : slug === 'resources'
+              ? 'Resources could not refresh. Its live figures are out of date.'
+              : undefined;
+    // Resources refreshes as often as the server is read live, so a reading marked live never stays on screen old.
+    const every = slug === 'resources' ? EVERY_MS : REFRESH_MS;
     const script = failure
       ? `{const own=document.getElementById('own');${keepForms(failure)}
 setInterval(async()=>{
   const request=++requested;
   let body;
   try {
-    const response=await fetch(${url}, {signal: AbortSignal.timeout(${REFRESH_MS})});
+    const response=await fetch(${url}, {signal: AbortSignal.timeout(${every})});
     if(response.ok) body=await response.text();
   } catch {}
   update(request,body);
-},${REFRESH_MS})}`
+},${every})}`
       : `{const own=document.getElementById('own');
 setInterval(async()=>{
   try {
@@ -564,7 +569,7 @@ setInterval(async()=>{
     own.innerHTML=body;
     for(const id of open) document.getElementById(id)?.setAttribute('open','');
   } catch {}
-},${REFRESH_MS})}`;
+},${every})}`;
     own = `<section id="own">${content}</section><script>${script}</script>`;
   }
   const status = current !== undefined ? 200 : 404;

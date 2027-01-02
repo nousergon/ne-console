@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { FRESH_MS, PAUSE_MS, reader } from '../src/live.ts';
+import { serve } from '../src/main.ts';
 import { page } from '../src/resources.ts';
 
 /** A fixture server: 2 CPUs, 8 GiB with 2 GiB free, one service with a CPU counter. */
@@ -92,7 +94,7 @@ test('the page shows a live reading only while it is young, and says which it sh
   assert.match(shown, /, live</);
   const old = page({ box, meters: [], minutes: {}, shipru: {}, live }, new Date(at + FRESH_MS));
   assert.doesNotMatch(old, /, live</);
-  assert.match(old, /the live reading is not available now/);
+  assert.match(old, /Server memory and CPU are from the units record/);
 });
 
 test('CPU after a gap longer than a minute is an old average, so it is not shown as now', async () => {
@@ -110,4 +112,31 @@ test('CPU after a gap longer than a minute is an old average, so it is not shown
   const late = await read();
   assert.equal(late?.cpuPct, undefined);
   assert.equal(late?.units[0]?.cpuPct, undefined);
+});
+
+test('a live reading missing a service counter leaves memory to the record, and the page says which figure is live', () => {
+  const at = Date.parse('2027-01-02T01:00:00Z');
+  const live = {
+    at,
+    memTotal: 8 * 1_073_741_824,
+    memAvailable: 2 * 1_073_741_824,
+    cpus: 2,
+    cpuPct: 40,
+    span: 5_000,
+    units: [{ unit: 'a.service', memory: 1 }, { unit: 'b.service' }],
+  };
+  const box = { units: [], checks: [], faults: { rows: {}, check: {} } };
+  const shown = page({ box, meters: [], minutes: {}, shipru: {}, live }, new Date(at + 1_000));
+  assert.match(shown, /Server memory is from the units record[^<]*; server CPU is read from the server itself/);
+  assert.doesNotMatch(shown, />Server memory<\/td>(<td>[^<]*<\/td>){3}<td>[^<]*, live</);
+});
+
+test('the Resources page refreshes every 5 s, and shows a problem instead of old live figures when it cannot', async (t) => {
+  const server = serve(() => {}, '', { sources: {} });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address() as AddressInfo;
+  const html = await (await fetch(`http://127.0.0.1:${port}/p/resources`)).text();
+  assert.match(html, /},5000\)\}/);
+  assert.match(html, /Resources could not refresh/);
 });
