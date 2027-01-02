@@ -774,3 +774,91 @@ test('an earlier Shipru stop cannot hide a later direct try or a dropped issue',
   assert.match(shown, /<b>0<\/b><span>In progress or in review/);
   assert.doesNotMatch(shown, /app#2/);
 });
+
+test('work in a state that the page does not know leaves the board without a word, or stands under To do', () => {
+  const item = (number: number, more: object) => ({
+    table: 'item',
+    item: `a#${number}`,
+    title: `plan ${number}`,
+    ...more,
+  });
+  const run = (number: number, stage: unknown, more: object = {}) => ({
+    table: 'issue',
+    item: `o/a#${number}:o/a`,
+    stage,
+    taken: at,
+    ...more,
+  });
+  const earlier = { taken: '2026-12-26T18:00:00Z', ended: '2026-12-26T18:30:00Z' };
+  const show = (items: object[], runs: object[]) => {
+    const found = {
+      ledger: { generated_utc: at, rows: items },
+      shipru: { generated_utc: at, rows: runs },
+      gen: { generated_utc: at, rows: [] },
+    };
+    const html = page(found, now);
+    // The page of one holder says the same.
+    for (const line of html.match(/The [^.]*a state this page[^.]*\./g) ?? [])
+      assert.ok(slice(found, 'Direct', now).includes(line), line);
+    return text(html);
+  };
+  const ledgerSays = (what: string) => `The issue ledger has ${what}, so the board leaves`;
+  const shipruSays = (what: string) => `The Shipru record has ${what}, so the board leaves`;
+
+  const both = show([item(1, { state: 'not started' }), item(2, { state: 'paused' })], [run(1, 'rebasing')]);
+  assert.ok(both.includes(shipruSays("1 issue in a state this page doesn't know (rebasing)")), both);
+  assert.ok(both.includes(ledgerSays("1 issue in a state this page doesn't know (paused)")), both);
+  assert.doesNotMatch(both, /plan 1|plan 2/);
+
+  // Two tries of one issue, a stage that every object has, one that is missing, and markup.
+  const many = show(
+    [],
+    [
+      run(1, 'rebasing'),
+      run(1, 'rebasing', earlier),
+      run(2, 'constructor'),
+      run(3, null),
+      run(4, `<b>${'z'.repeat(50)}`),
+    ],
+  );
+  assert.ok(
+    many.includes(
+      shipruSays("4 issues in a state this page doesn't know (rebasing, constructor, no state and others)"),
+    ),
+    many,
+  );
+  const markup = page(
+    { ledger: {}, shipru: { generated_utc: at, rows: [run(4, `<b>${'z'.repeat(50)}`)] }, gen: {} },
+    now,
+  );
+  assert.ok(markup.includes(`(&#60;b&#62;${'z'.repeat(37)})`), markup);
+
+  // The newest try decides, in either order.
+  const old = run(1, 'rebasing', earlier);
+  assert.match(show([], [old, run(1, 'drafting')]), /a#1 Other/);
+  assert.doesNotMatch(show([], [old, run(1, 'drafting')]), /this page doesn't know/);
+  const landed = run(1, 'landed', earlier);
+  assert.doesNotMatch(show([], [run(1, 'rebasing'), landed]), /a#1/);
+
+  // An open blocker must not turn an unknown state into To do.
+  const blocked = show([item(1, { state: 'paused', blocked_by: [{ item: 'b#8', open: true }] })], []);
+  assert.ok(blocked.includes(ledgerSays("1 issue in a state this page doesn't know (paused)")), blocked);
+  assert.doesNotMatch(blocked, /plan 1/);
+  const nameless = show(
+    [
+      { table: 'item', state: 'waiting' },
+      { table: 'item', state: 'waiting' },
+    ],
+    [],
+  );
+  assert.ok(nameless.includes(ledgerSays("2 issues in a state this page doesn't know (no title or item)")), nameless);
+
+  // Left out on purpose, or shown by the runner that holds it: nothing to say.
+  const pull = { item: 'o/a#7', pull: 'https://github.com/o/a/pull/7' };
+  const meant = show(
+    [item(3, { state: 'paused' })],
+    [run(1, 'withdrawn'), run(7, 'stopped', pull), run(3, 'drafting')],
+  );
+  assert.doesNotMatch(meant, /this page doesn't know/);
+  assert.match(meant, /plan 3/);
+});
