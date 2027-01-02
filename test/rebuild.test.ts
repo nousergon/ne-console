@@ -113,3 +113,36 @@ test('an unreadable, partial or old live day shows only its reason and leaves th
     assert.doesNotMatch(page, /no session today/);
   }
 });
+
+const liveDay = { day: '2026-03-04', orders: 3, today_orders: 4, orders_in_both: 3, shares_off: 5 };
+const livePage = (rows: unknown[]) => section({ evening: none, scores: none, live: { ...quiet, rows } }, now);
+
+test('an older day or a stock row cannot supply a missing price comparison', () => {
+  const page = livePage([
+    { ...liveDay, day: '2026-03-03', better_bps: 10 },
+    liveDay,
+    { ...liveDay, day: '2026-03-05', stock: 'AAA', better_bps: 20 },
+  ]);
+  assert.match(page, /3 orders, today&#39;s trader 4, 3 in the same stock and direction/);
+  assert.match(page, /<b>5<\/b><span>Shares off from today&#39;s trader/);
+  assert.match(page, /<b>not known<\/b><span>Prices against today&#39;s trader/);
+});
+
+test("missing orders from today's trader are distinct from zero orders", () => {
+  assert.match(livePage([{ ...liveDay, today_orders: undefined }]), /today&#39;s trader left no record/);
+  assert.match(livePage([{ ...liveDay, today_orders: 0, orders_in_both: 0 }]), /today&#39;s trader 0, 0 in the same/);
+});
+
+test('live prices keep the direction and convert basis points to percent', () => {
+  for (const [better_bps, expected] of [
+    [-74.7, 'worse by 0.75%'],
+    [29.3, 'better by 0.29%'],
+    [0, 'the same'],
+  ] as const) {
+    assert.ok(livePage([{ ...liveDay, better_bps }]).includes(`<b>${expected}</b><span>Prices against`));
+  }
+});
+
+test('a malformed day and individual stocks cannot stand in for a live day', () => {
+  assert.match(livePage([{ day: '2026-02-30' }, { ...liveDay, stock: 'AAA' }]), /live record has no day row/);
+});

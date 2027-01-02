@@ -4,7 +4,7 @@
  */
 import { heading, problems, type Tile, table, tiles, usd } from './blocks.ts';
 import { html } from './page.ts';
-import { DAILY_MAX_MS, fresh, type Json, json, list, missing, num, text } from './record.ts';
+import { DAILY_MAX_MS, fresh, type Json, json, list, missing, num, text, time } from './record.ts';
 import type { S3 } from './s3.ts';
 
 export const KEYS = {
@@ -142,6 +142,13 @@ function book(found: Json, now: Date): string {
   ].join('');
 }
 
+function prices(value: unknown): string {
+  const bps = num(value);
+  if (bps === undefined) return NOT_KNOWN;
+  if (bps === 0) return 'the same';
+  return `${bps > 0 ? 'better' : 'worse'} by ${(Math.abs(bps) / 100).toFixed(2)}%`;
+}
+
 function live(found: Json, now: Date): string {
   const { value, problem } = fresh(found, now, DAILY_MAX_MS, 'last live day', {
     rows: 'list',
@@ -154,7 +161,26 @@ function live(found: Json, now: Date): string {
       missing(finding, { key: 'string', detail: 'string' }, 'live finding') ??
       `${text(finding.key)}: ${text(finding.detail)}`,
   );
-  return `<p>${html(text(value.summary))}</p>${problems(lines)}`;
+  const summary = `<p>${html(text(value.summary))}</p>${problems(lines)}`;
+  const rows = list(value.rows);
+  if (!rows.length) return summary;
+  const newest = rows
+    .filter((row) => row.stock === undefined && time(row.day)?.toISOString().slice(0, 10) === text(row.day))
+    .sort((a, b) => text(b.day).localeCompare(text(a.day)))[0];
+  if (!newest) return summary + problems(['The live record has no day row.']);
+  const today = num(newest.today_orders);
+  const comparison =
+    today === undefined
+      ? "today's trader left no record"
+      : `today's trader ${today}, ${count(newest.orders_in_both)} in the same stock and direction`;
+  return [
+    summary,
+    `<p>${html(`${count(newest.orders)} orders, ${comparison}`)}</p>`,
+    tiles([
+      { label: "Shares off from today's trader", value: count(newest.shares_off) },
+      { label: "Prices against today's trader", value: prices(newest.better_bps) },
+    ]),
+  ].join('');
 }
 
 /** Each record is judged on its own so the others still show when one is missing or old. */
