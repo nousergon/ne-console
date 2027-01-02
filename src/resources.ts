@@ -204,7 +204,8 @@ export function page(found: Read, now: Date): string {
         ? '–'
         : `${exact ? '' : 'at most '}${Math.max(0, actions.cap - actions.used)}`,
     at: actions.problem || generated === undefined ? 'not known' : clock(new Date(generated)),
-    ...(floor !== undefined && (exact || floor >= AT) ? { pct: floor } : {}),
+    // A complete count with no projection the reader can judge (missing, not the first hour's null) has no sign either.
+    ...(floor !== undefined && ((exact && actions.judged !== undefined) || floor >= AT) ? { pct: floor } : {}),
     heading: actions.cap !== undefined && actions.judged !== undefined && actions.judged > actions.cap,
     note:
       actions.problem ??

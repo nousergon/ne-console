@@ -239,6 +239,16 @@ test('the memory check says "at least" when a running service has no counter, as
         .map((row) => Object.values(row)),
       [['at least 300 MiB']],
     );
+    // No running service has a counter: no row value, as the page shows none.
+    db.exec('DELETE FROM units');
+    insert.run(JSON.stringify(service));
+    assert.deepEqual(
+      db
+        .prepare(entry.sql)
+        .all()
+        .map((row) => Object.values(row)),
+      [[null]],
+    );
   } finally {
     db.close();
   }

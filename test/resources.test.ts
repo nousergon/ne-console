@@ -108,3 +108,17 @@ test('the pace is measured at the reading, so viewing the same reading later doe
   assert.match(plan('Claude', found, later).note ?? '', /on pace for 134%/);
   assert.equal(sign(plan('Claude', found, later)), 'near');
 });
+
+test('a complete Actions count with no projection to judge has no sign, so it never reads Room', () => {
+  const box: Box = { units: [], checks: [], faults: { rows: {}, check: {} } };
+  const minutes = {
+    generated_utc: ago(60_000),
+    window: { start: now.toISOString().slice(0, 10) },
+    total_minutes: 100,
+    daily_cap: 1150,
+    repositories: [],
+    complete: true,
+  };
+  const html = page({ box, meters: [], minutes, shipru: {} }, now);
+  assert.match(html, /not known: [^<]*GitHub Actions minutes, today/);
+});
