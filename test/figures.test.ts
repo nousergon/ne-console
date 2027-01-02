@@ -119,20 +119,6 @@ test('a text figure cannot declare a numeric tolerance', () => {
 
 for (const { page, label, source, row, field, examples } of [
   {
-    page: 'resources',
-    label: 'Memory held by services',
-    source: 'units',
-    row: { kind: 'service', active_state: 'active' },
-    field: 'memory_current_bytes',
-    examples: [
-      [1_293_942_784, '1234 MiB'],
-      [1_294_467_071, '1234 MiB'],
-      [1_294_467_072, '1235 MiB'],
-      [null, null],
-      ['1234', null],
-    ],
-  },
-  {
     page: 'router',
     label: 'Slowest 5% take over',
     source: 'usage',
@@ -220,36 +206,4 @@ test('a scripted figure whose SQL does not run against its sources fails, so the
     }
   });
   assert.deepEqual(wrong, []);
-});
-
-test('the memory check says "at least" when a running service has no counter, as the page does', () => {
-  const entry = entries().find((entry) => entry.page === 'resources' && entry.label === 'Memory held by services');
-  assert.ok(entry?.sql);
-  const db = new DatabaseSync(':memory:');
-  try {
-    db.exec('CREATE TABLE units(j);');
-    const insert = db.prepare('INSERT INTO units VALUES (?)');
-    const service = { kind: 'service', active_state: 'active' };
-    insert.run(JSON.stringify({ ...service, memory_current_bytes: 300 * 1_048_576 }));
-    insert.run(JSON.stringify({ ...service, memory_current_bytes: null }));
-    assert.deepEqual(
-      db
-        .prepare(entry.sql)
-        .all()
-        .map((row) => Object.values(row)),
-      [['at least 300 MiB']],
-    );
-    // No running service has a counter: no row value, as the page shows none.
-    db.exec('DELETE FROM units');
-    insert.run(JSON.stringify(service));
-    assert.deepEqual(
-      db
-        .prepare(entry.sql)
-        .all()
-        .map((row) => Object.values(row)),
-      [[null]],
-    );
-  } finally {
-    db.close();
-  }
 });

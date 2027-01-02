@@ -178,6 +178,19 @@ export const span = (ms: number): string => {
       : `${Math.round(minutes / 1440)} days`;
 };
 
+const PACIFIC_SECOND = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/Los_Angeles',
+  weekday: 'short',
+  month: 'short',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+  second: '2-digit',
+});
+/** A reading taken seconds ago is said to the second, so a page left open shows how old it has become. */
+export const clockSecond = (at: Date): string =>
+  Number.isNaN(at.getTime()) ? 'an unknown time' : `${PACIFIC_SECOND.format(at)} PT`;
+
 export const clock = (at: Date | undefined): string =>
   at === undefined || Number.isNaN(at.getTime()) ? 'an unknown time' : `${PACIFIC.format(at)} PT`;
 

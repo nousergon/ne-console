@@ -1,12 +1,13 @@
 /**
  * Resources: for each thing the fleet can run out of, its capacity, its use, what is left and whether it is near the
- * limit. It reads only records other pages already read (the units scan and size check, the plan meters, the Actions
- * meter, Shipru's report), so each figure says the time of its reading rather than pretending to be live.
+ * limit. It reads the records other pages already read (the units scan and size check, the plan meters, the Actions
+ * meter, Shipru's report) and the server's own memory and CPU (live.ts); each figure says the time of its reading.
  */
 import { type Signal, type Tile, type Tone, table, top } from './blocks.ts';
 import { actionsToday } from './costs.ts';
+import { FRESH_MS, type Live } from './live.ts';
 import { type Read as Box, disk, scan } from './platform.ts';
-import { clock, instant, type Json, list, num, object } from './record.ts';
+import { clock, clockSecond, instant, type Json, list, num, object } from './record.ts';
 import { type Meters, weekly } from './usage.ts';
 
 /** From this share used a resource is near its limit; from the second it is at it. */
@@ -16,7 +17,8 @@ const WEEK_MS = 7 * 86_400_000;
 /** Shipru reads its GitHub limit from every answer; a reading older than this says nothing about now. */
 const LIMIT_MAX_MS = 30 * 60_000;
 
-export type Read = { box: Box; meters: Meters; minutes: Json; shipru: Json };
+/** `live` is the server's own reading (src/live.ts), used only while younger than FRESH_MS; else the units record. */
+export type Read = { box: Box; meters: Meters; minutes: Json; shipru: Json; live?: Live | undefined };
 
 type Row = {
   name: string;
@@ -129,12 +131,43 @@ export function githubLimit(report: Json, now: Date): Row {
   };
 }
 
+/** Which server figures are live and which come from the record, as the rows show them. */
+function said_(memory: boolean, cpu: boolean): string {
+  const from = (live: boolean) =>
+    live
+      ? 'read from the server itself, at most every 5 s, each to the second it was read'
+      : 'from the units record, written every 15 minutes';
+  return memory === cpu
+    ? `Server memory and CPU are ${from(memory)}.`
+    : `Server memory is ${from(memory)}; server CPU is ${from(cpu)}.`;
+}
+
 export function page(found: Read, now: Date): string {
   const units = scan(found.box, now);
-  const host = units.known ? object(found.box.host) : {};
-  const scanned = found.box.unitsAt && units.known ? clock(new Date(found.box.unitsAt)) : 'not known';
-  const held = units.services.map((row) => num(row.memory_current_bytes));
-  const heldKnown = units.known && held.some((one) => one !== undefined);
+  const live = found.live && now.getTime() - found.live.at < FRESH_MS ? found.live : undefined;
+  const recorded = units.known ? object(found.box.host) : {};
+  // Live figures replace the record's one by one: a figure the kernel files did not give stays the record's.
+  // Memory is live only when the kernel gave the total, what is free and the services' own counters together.
+  // Memory is live only when every service's counter was read too: a partial live sum would replace a whole record.
+  const liveMemory =
+    live?.memTotal !== undefined &&
+    live.memAvailable !== undefined &&
+    live.units.length > 0 &&
+    live.units.every((one) => one.memory !== undefined);
+  const host: Json = {
+    ...recorded,
+    // The live CPU count goes with the live CPU figure only: the record's load is divided by the record's own count.
+    ...(live?.cpuPct !== undefined && live.cpus !== undefined ? { vcpus: live.cpus } : {}),
+    ...(liveMemory ? { mem_total_bytes: live?.memTotal, mem_available_bytes: live?.memAvailable } : {}),
+  };
+  const scannedAt = found.box.unitsAt && units.known ? clock(new Date(found.box.unitsAt)) : 'not known';
+  // A live figure carries the second it was read, so however long the page stays open, it never claims to be newer.
+  const liveAt = live ? clockSecond(new Date(live.at)) : '';
+  const scanned = liveMemory ? liveAt : scannedAt;
+  const held = liveMemory
+    ? (live?.units ?? []).map((one) => one.memory)
+    : units.services.map((row) => num(row.memory_current_bytes));
+  const heldKnown = (liveMemory || units.known) && held.some((one) => one !== undefined);
   const heldSum = held.reduce<number>((sum, one) => sum + (one ?? 0), 0);
   // A service without a reading makes the sum a floor: said as "at least", with how many are missing.
   const unheld = held.filter((one) => one === undefined).length;
@@ -154,7 +187,7 @@ export function page(found: Read, now: Date): string {
       [
         total !== undefined && free !== undefined
           ? `the server as a whole uses ${gib(total - free)}`
-          : units.known
+          : units.known || liveMemory
             ? 'the scan does not give the total yet'
             : undefined,
         heldKnown ? heldGap : undefined,
@@ -164,20 +197,32 @@ export function page(found: Read, now: Date): string {
   };
   const vcpus = num(host.vcpus);
   const load = num(host.load_1m);
-  const cpu: Row = {
-    name: 'Server CPU',
-    capacity: vcpus === undefined ? 'not known' : `${vcpus} vCPUs`,
-    used:
-      load === undefined
-        ? '–'
-        : vcpus
-          ? `${share((100 * load) / vcpus)} (load ${load.toFixed(2)})`
-          : `load ${load.toFixed(2)}`,
-    left: vcpus === undefined || load === undefined ? '–' : `${Math.max(0, vcpus - load).toFixed(2)} vCPUs`,
-    at: scanned,
-    ...(vcpus && load !== undefined ? { pct: (100 * load) / vcpus } : {}),
-    note: 'load over the last minute',
-  };
+  const liveCpu = live?.cpuPct !== undefined && vcpus ? live.cpuPct : undefined;
+  const cpu: Row =
+    liveCpu !== undefined && vcpus
+      ? {
+          name: 'Server CPU',
+          capacity: `${vcpus} vCPUs`,
+          used: share(liveCpu),
+          left: `${Math.max(0, vcpus * (1 - liveCpu / 100)).toFixed(2)} vCPUs`,
+          at: liveAt,
+          pct: liveCpu,
+          note: `busy over the last ${Math.round((live?.span ?? 0) / 1000)} s`,
+        }
+      : {
+          name: 'Server CPU',
+          capacity: vcpus === undefined ? 'not known' : `${vcpus} vCPUs`,
+          used:
+            load === undefined
+              ? '–'
+              : vcpus
+                ? `${share((100 * load) / vcpus)} (load ${load.toFixed(2)})`
+                : `load ${load.toFixed(2)}`,
+          left: vcpus === undefined || load === undefined ? '–' : `${Math.max(0, vcpus - load).toFixed(2)} vCPUs`,
+          at: scannedAt,
+          ...(vcpus && load !== undefined ? { pct: (100 * load) / vcpus } : {}),
+          note: 'load over the last minute',
+        };
   const space = disk(found.box, now);
   const diskRow: Row = {
     name: 'Server disk',
@@ -234,7 +279,10 @@ export function page(found: Read, now: Date): string {
     {
       label: 'Server CPU now',
       value: cpu.pct === undefined ? '–' : share(cpu.pct),
-      note: `load over the last minute on all vCPUs; read ${scanned}`,
+      note:
+        liveCpu === undefined
+          ? `load over the last minute on all vCPUs; read ${scannedAt}`
+          : `${cpu.note}; read ${liveAt}`,
       tone: cpu.pct === undefined ? 'unknown' : 'plain',
     },
     {
@@ -247,7 +295,8 @@ export function page(found: Read, now: Date): string {
   ];
   return [
     top(`${said}.`, 'plain', numbers, { signals }),
-    `<p class="note">What the fleet can run out of: each resource's capacity, its use, what is left, and a sign from ${NEAR}% used (near the limit) and ${AT}% (at it). A plan counts as near when its pace would reach the limit before it resets, and Actions minutes by today's projection. Every figure gives the time it was read; none is live.</p>`,
+    `<p class="note">What the fleet can run out of: each resource's capacity, its use, what is left, and a sign from ${NEAR}% used (near the limit) and ${AT}% (at it). A plan counts as near when its pace would reach the limit before it resets, and Actions minutes by today's projection. Every figure gives the time it was read.</p>`,
+    `<p class="note">${said_(liveMemory, liveCpu !== undefined)}</p>`,
     table(
       ['Resource', 'Capacity', 'Used', 'Left', 'Read', 'Sign', 'Note'],
       rows.map((row) => ({
