@@ -131,8 +131,8 @@ const SHIPRU_STEPS: Record<string, Step> = {
 };
 const FOUND = new Set(['already_done']);
 
-/** A row that has no column: its state is not one of the source's table, or nothing names it. */
-type Unplaced = { key: string; state: string; taken: number };
+/** A row that has no column: its state is not one of the source's table, or nothing names it (then it has no key). */
+type Unplaced = { key: string; state: string; at: number };
 type Source = {
   work: Work[];
   written?: number | undefined;
@@ -145,9 +145,16 @@ type Source = {
 type Track = { title: string; rank: number | undefined; focus: boolean; lasting: boolean };
 const ENDED: Step[] = ['proof', 'landed', 'stopped'];
 
-/** What the board says about the issues that it leaves out, one per source; each can have several rows. */
+/** Each issue's newest row, and every row that names no issue. */
+function newestTries(rows: Unplaced[]): Unplaced[] {
+  const newest = new Map<string, Unplaced>();
+  for (const row of rows) if (row.at >= (newest.get(row.key)?.at ?? 0)) newest.set(row.key, row);
+  return rows.filter((row) => !row.key || newest.get(row.key) === row);
+}
+
+/** What the board says about the issues that it leaves out, one line per source. */
 function leftOut(source: string, rows: Unplaced[]): string[] {
-  const count = new Set(rows.map((row) => row.key)).size;
+  const count = rows.length;
   if (!count) return [];
   const states = [...new Set(rows.map((row) => [...(row.state || 'no state')].slice(0, 40).join('')))];
   const named = `${states.slice(0, 3).join(', ')}${states.length > 3 ? ' and others' : ''}`;
@@ -155,6 +162,10 @@ function leftOut(source: string, rows: Unplaced[]): string[] {
     `The ${source} has ${count} ${count === 1 ? 'issue' : 'issues'} in a state this page doesn't know (${named}), so the board leaves ${count === 1 ? 'it' : 'them'} out.`,
   ];
 }
+
+/** When a try began, to tell which of two is the later one. */
+const startOf = (one: { taken?: number | undefined; since?: number | undefined }): number =>
+  one.taken ?? one.since ?? 0;
 
 const namedItem = (row: Json): boolean => Boolean(text(row.title) || text(row.item));
 
@@ -194,7 +205,7 @@ function ledger(
           ];
         }),
     ),
-    work: items.flatMap((item, at): Work[] => {
+    work: items.flatMap((item): Work[] => {
       const row = standing(item);
       // An open blocker can replace the ledger's reason, but cannot reopen a closed issue.
       const proof = waitsForProof(item);
@@ -206,9 +217,9 @@ function ledger(
       const named = issue(text(row.item));
       if (!known || !step || !namedItem(row)) {
         unplaced.push({
-          key: named.key || `row ${at}`,
+          key: named.key,
           state: known ? 'no title or item' : text(item.state),
-          taken: 0,
+          at: 0,
         });
         return [];
       }
@@ -252,18 +263,21 @@ function shipru(found: Json, now: Date): Source & { rows: Json[] } {
   const samples: Record<Timed, number[]> = { working: [], review: [] };
   const rows = list(read.value.rows);
   const unplaced: Unplaced[] = [];
-  const cards = rows.flatMap((row, at): Work[] => {
+  const cards = rows.flatMap((row): Work[] => {
     if (row.table !== 'issue') return [];
     const stage = text(row.stage);
     const step = Object.hasOwn(SHIPRU_STEPS, stage) ? SHIPRU_STEPS[stage] : undefined;
+    const ended = instant(row.ended);
+    const minutes = num(row.stage_minutes);
+    // An ended row entered its step when it ended; an open one `stage_minutes` before the record was written.
+    const since = ended ?? (written !== undefined && minutes !== undefined ? written - minutes * 60_000 : undefined);
+    const taken = instant(row.taken);
     if (!step) {
-      const taken = instant(row.taken) ?? instant(row.ended) ?? 0;
-      unplaced.push({ key: issue(text(row.item)).key || `row ${at}`, state: stage, taken });
+      unplaced.push({ key: issue(text(row.item)).key, state: stage, at: startOf({ taken, since }) });
       return [];
     }
     // A withdrawal before any draft was never work.
     if (stage === 'withdrawn' && !num(row.drafts)) return [];
-    const ended = instant(row.ended);
     if (ended !== undefined) {
       // A step's time counts only when every phase of it was recorded; a missing phase is not zero minutes.
       const sum = (...names: string[]): number | undefined => {
@@ -275,7 +289,6 @@ function shipru(found: Json, now: Date): Source & { rows: Json[] } {
       if (working) samples.working.push(working);
       if (review) samples.review.push(review);
     }
-    const minutes = num(row.stage_minutes);
     const named = issue(text(row.item));
     const pull = pullRequest(row.pull);
     // A pull request offered for review is its own item, without an issue. Once Shipru lets go of it, its author has
@@ -289,9 +302,8 @@ function shipru(found: Json, now: Date): Source & { rows: Json[] } {
         url: named.url,
         track: text(row.track),
         step,
-        // An ended row entered its step when it ended; an open one `stage_minutes` before the record was written.
-        since: ended ?? (written !== undefined && minutes !== undefined ? written - minutes * 60_000 : undefined),
-        taken: instant(row.taken),
+        since,
+        taken,
         ended,
         pull,
         adHoc: row.ad_hoc === true || undefined,
@@ -348,17 +360,19 @@ export function gather(found: Read, now: Date) {
   const planned = new Map(plan.work.map((one) => [one.key, one]));
   const unplaced = runner.unplaced ?? [];
   const held = new Set([...runners.flatMap((source) => source.work), ...unplaced].map((one) => one.key));
+  // A row that names no issue holds none.
+  held.delete('');
   // A runner that tried an issue more than once shows only its latest try.
   const latest = new Map<string, Work>();
   for (const one of runners.flatMap((source) => source.work)) {
     const id = `${one.who} ${one.key}`;
     const seen = latest.get(id);
-    if (!seen || (one.taken ?? one.since ?? 0) >= (seen.taken ?? seen.since ?? 0)) latest.set(id, one);
+    if (!seen || startOf(one) >= startOf(seen)) latest.set(id, one);
   }
   // An issue whose latest try has no column is left out and said, never shown by an older try or as free to start.
-  const untold = unplaced.filter((one) => {
-    const seen = latest.get(`Shipru ${one.key}`);
-    return !seen || one.taken >= (seen.taken ?? seen.since ?? 0);
+  const untold = newestTries(unplaced).filter((one) => {
+    const seen = one.key ? latest.get(`Shipru ${one.key}`) : undefined;
+    return !seen || one.at >= startOf(seen);
   });
   for (const one of untold) latest.delete(`Shipru ${one.key}`);
   // A date-only close wins through that UTC day. With a precise time, only a later close wins.
@@ -408,7 +422,7 @@ export function gather(found: Read, now: Date) {
       ...leftOut('Shipru record', untold),
       ...leftOut(
         'issue ledger',
-        (plan.unplaced ?? []).filter((one) => !held.has(one.key)),
+        newestTries(plan.unplaced ?? []).filter((one) => !held.has(one.key)),
       ),
     ],
     samples: runner.samples ?? { working: [], review: [] },

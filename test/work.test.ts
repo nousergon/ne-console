@@ -840,6 +840,32 @@ test('work in a state that the page does not know leaves the board without a wor
   const landed = run(1, 'landed', earlier);
   assert.doesNotMatch(show([], [run(1, 'rebasing'), landed]), /a#1/);
 
+  // An open try without a time of its own began `stage_minutes` before the record was written.
+  const open = run(1, 'rebasing', { taken: undefined, stage_minutes: 5 });
+  const timed = show([], [landed, open]);
+  assert.ok(timed.includes(shipruSays("1 issue in a state this page doesn't know (rebasing)")), timed);
+  // Only the newest of several unknown tries is named, so the older ones can't crowd another issue's state out.
+  const older = ['one', 'two', 'three'].map((stage) => run(1, stage, earlier));
+  for (const tries of [
+    [...older, run(1, 'rebasing')],
+    [run(1, 'rebasing'), ...older],
+  ]) {
+    const shown = show([], tries);
+    assert.ok(shown.includes(shipruSays("1 issue in a state this page doesn't know (rebasing)")), shown);
+  }
+
+  // Rows that name no issue are not each other's.
+  const none = show(
+    [
+      { table: 'item', state: 'waiting' },
+      { table: 'item', title: 'plan without an issue', state: 'not started' },
+    ],
+    [run(1, 'rebasing', { item: '' }), run(1, 'rebasing', { item: '' })],
+  );
+  assert.ok(none.includes(shipruSays("2 issues in a state this page doesn't know (rebasing)")), none);
+  assert.ok(none.includes(ledgerSays("1 issue in a state this page doesn't know (no title or item)")), none);
+  assert.match(none, /plan without an issue/);
+
   // An open blocker must not turn an unknown state into To do.
   const blocked = show([item(1, { state: 'paused', blocked_by: [{ item: 'b#8', open: true }] })], []);
   assert.ok(blocked.includes(ledgerSays("1 issue in a state this page doesn't know (paused)")), blocked);
