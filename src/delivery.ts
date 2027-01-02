@@ -6,7 +6,7 @@
 import { type Tile, type Tone, table, top } from './blocks.ts';
 import { line } from './chart.ts';
 import { PLAN, PLAN_MAX_MS } from './plan.ts';
-import { dayBehind, fresh, type Json, json, list, num, text } from './record.ts';
+import { dayBehind, fresh, instant, type Json, json, list, num, text } from './record.ts';
 import type { S3 } from './s3.ts';
 import { SHIPRU_MAX_MS } from './shipru.ts';
 
@@ -21,10 +21,6 @@ export async function read(s3: S3 | undefined): Promise<Pick<Read, 'plan' | 'lin
   return { plan, lines: list(lines.rows) };
 }
 
-const at = (value: unknown): number | undefined => {
-  const moment = Date.parse(text(value));
-  return Number.isNaN(moment) ? undefined : moment;
-};
 const utcDay = (moment: number): string => new Date(moment).toISOString().slice(0, 10);
 
 const DAY_MS = 86_400_000;
@@ -35,21 +31,21 @@ function shipruDays(record: Json, now: number) {
   let firstEnded = Infinity;
   for (const row of list(record.rows)) {
     if (row.table !== 'issue') continue;
-    const taken = at(row.taken);
-    const ended = at(row.ended);
+    const taken = instant(row.taken);
+    const ended = instant(row.ended);
     if (taken !== undefined && taken > now) continue;
     if (taken !== undefined) firstTaken = Math.min(firstTaken, taken);
     if (ended !== undefined && ended <= now) firstEnded = Math.min(firstEnded, ended);
     // Without an item there is no way to join this try to another one.
     const key = text(row.item) || row;
     const seen = latest.get(key);
-    if (!seen || (taken ?? 0) >= (at(seen.taken) ?? 0)) latest.set(key, row);
+    if (!seen || (taken ?? 0) >= (instant(seen.taken) ?? 0)) latest.set(key, row);
   }
   const counts = new Map<string, number>();
   // The record's reach is its earliest try of any item, measured before later tries replace earlier ones.
   const reach = Math.min(firstTaken, firstEnded);
   for (const row of latest.values()) {
-    const ended = at(row.ended);
+    const ended = instant(row.ended);
     if (row.stage !== 'landed' || ended === undefined || ended > now) continue;
     const day = utcDay(ended);
     counts.set(day, (counts.get(day) ?? 0) + 1);
