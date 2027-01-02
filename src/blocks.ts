@@ -23,7 +23,7 @@ export const worst = (...tones: Tone[]): Tone =>
           ? 'good'
           : // A page that judges nothing, only shows figures, is neither good nor wrong.
             'plain';
-const TONE: Record<Tone, string> = {
+export const TONE: Readonly<Record<Tone, string>> = {
   good: '#d7f5dd',
   bad: '#fdd8d8',
   unknown: '#fde9c8',

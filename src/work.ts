@@ -131,10 +131,41 @@ const SHIPRU_STEPS: Record<string, Step> = {
 };
 const FOUND = new Set(['already_done']);
 
-type Source = { work: Work[]; written?: number | undefined; problem?: string; samples?: Record<Timed, number[]> };
+/** A row that has no column: its state is not one of the source's table, or nothing names it (then it has no key). */
+type Unplaced = { key: string; state: string; at: number };
+type Source = {
+  work: Work[];
+  written?: number | undefined;
+  /** The whole source was not read. Rows without a column are `unplaced` instead. */
+  problem?: string;
+  unplaced?: Unplaced[];
+  samples?: Record<Timed, number[]>;
+};
 /** A lasting track has a milestone without an end date. It is never one of the sprint's. */
 type Track = { title: string; rank: number | undefined; focus: boolean; lasting: boolean };
 const ENDED: Step[] = ['proof', 'landed', 'stopped'];
+
+/** Each issue's newest row, and every row that names no issue. */
+function newestTries(rows: Unplaced[]): Unplaced[] {
+  const newest = new Map<string, Unplaced>();
+  for (const row of rows) if (row.at >= (newest.get(row.key)?.at ?? 0)) newest.set(row.key, row);
+  return rows.filter((row) => !row.key || newest.get(row.key) === row);
+}
+
+/** What the board says about the issues that it leaves out, one line per source. */
+function leftOut(source: string, rows: Unplaced[]): string[] {
+  const count = rows.length;
+  if (!count) return [];
+  const states = [...new Set(rows.map((row) => [...(row.state || 'no state')].slice(0, 40).join('')))];
+  const named = `${states.slice(0, 3).join(', ')}${states.length > 3 ? ' and others' : ''}`;
+  return [
+    `The ${source} has ${count} ${count === 1 ? 'issue' : 'issues'} in a state this page doesn't know (${named}), so the board leaves ${count === 1 ? 'it' : 'them'} out.`,
+  ];
+}
+
+/** When a try began, to tell which of two is the later one. */
+const startOf = (one: { taken?: number | undefined; since?: number | undefined }): number =>
+  one.taken ?? one.since ?? 0;
 
 const namedItem = (row: Json): boolean => Boolean(text(row.title) || text(row.item));
 
@@ -147,7 +178,9 @@ function ledger(
     return { work: [], titles: new Map(), trackOf: new Map(), labels: new Map(), problem: read.problem };
   const rows = list(read.value.rows);
   const items = rows.filter((row) => row.table === 'item');
+  const unplaced: Unplaced[] = [];
   return {
+    unplaced,
     written: instant(read.value.generated_utc),
     trackOf: new Map(
       items.filter((row) => text(row.item)).map((row) => [issue(text(row.item)).key, issue(text(row.track)).key]),
@@ -176,10 +209,20 @@ function ledger(
       const row = standing(item);
       // An open blocker can replace the ledger's reason, but cannot reopen a closed issue.
       const proof = waitsForProof(item);
-      const step = proof ? 'proof' : LEDGER_STEPS[text(row.state)];
+      const state = text(row.state);
+      // The ledger's own state decides: an open blocker must not turn an unknown one into To do.
+      const known = proof || Object.hasOwn(LEDGER_STEPS, text(item.state));
+      const step = proof ? 'proof' : LEDGER_STEPS[state];
       const wait = text(row.waits_for);
-      if (!step || !namedItem(row)) return [];
       const named = issue(text(row.item));
+      if (!known || !step || !namedItem(row)) {
+        unplaced.push({
+          key: named.key,
+          state: known ? 'no title or item' : text(item.state),
+          at: 0,
+        });
+        return [];
+      }
       const moved = text(row.moved_at);
       const since = proof ? instant(moved) : num(Date.parse(moved));
       const closedDay = proof && new Date(moved).toJSON()?.slice(0, 10) === moved ? moved : undefined;
@@ -219,12 +262,22 @@ function shipru(found: Json, now: Date): Source & { rows: Json[] } {
   const written = instant(read.value.generated_utc);
   const samples: Record<Timed, number[]> = { working: [], review: [] };
   const rows = list(read.value.rows);
+  const unplaced: Unplaced[] = [];
   const cards = rows.flatMap((row): Work[] => {
+    if (row.table !== 'issue') return [];
     const stage = text(row.stage);
-    const step = SHIPRU_STEPS[stage];
-    // A withdrawal before any draft was never work.
-    if (row.table !== 'issue' || !step || (stage === 'withdrawn' && !num(row.drafts))) return [];
+    const step = Object.hasOwn(SHIPRU_STEPS, stage) ? SHIPRU_STEPS[stage] : undefined;
     const ended = instant(row.ended);
+    const minutes = num(row.stage_minutes);
+    // An ended row entered its step when it ended; an open one `stage_minutes` before the record was written.
+    const since = ended ?? (written !== undefined && minutes !== undefined ? written - minutes * 60_000 : undefined);
+    const taken = instant(row.taken);
+    if (!step) {
+      unplaced.push({ key: issue(text(row.item)).key, state: stage, at: startOf({ taken, since }) });
+      return [];
+    }
+    // A withdrawal before any draft was never work.
+    if (stage === 'withdrawn' && !num(row.drafts)) return [];
     if (ended !== undefined) {
       // A step's time counts only when every phase of it was recorded; a missing phase is not zero minutes.
       const sum = (...names: string[]): number | undefined => {
@@ -236,7 +289,6 @@ function shipru(found: Json, now: Date): Source & { rows: Json[] } {
       if (working) samples.working.push(working);
       if (review) samples.review.push(review);
     }
-    const minutes = num(row.stage_minutes);
     const named = issue(text(row.item));
     const pull = pullRequest(row.pull);
     // A pull request offered for review is its own item, without an issue. Once Shipru lets go of it, its author has
@@ -250,9 +302,8 @@ function shipru(found: Json, now: Date): Source & { rows: Json[] } {
         url: named.url,
         track: text(row.track),
         step,
-        // An ended row entered its step when it ended; an open one `stage_minutes` before the record was written.
-        since: ended ?? (written !== undefined && minutes !== undefined ? written - minutes * 60_000 : undefined),
-        taken: instant(row.taken),
+        since,
+        taken,
         ended,
         pull,
         adHoc: row.ad_hoc === true || undefined,
@@ -263,7 +314,7 @@ function shipru(found: Json, now: Date): Source & { rows: Json[] } {
       }),
     ];
   });
-  return { work: cards, rows, samples, written };
+  return { work: cards, rows, samples, written, unplaced };
 }
 
 export const leadRecord = (found: Json | undefined, now: Date) =>
@@ -307,14 +358,23 @@ export function gather(found: Read, now: Date) {
   const plan = ledger(found.ledger, now);
   // The ledger owns the track of a plan item; work outside the plan keeps its runner's track.
   const planned = new Map(plan.work.map((one) => [one.key, one]));
-  const held = new Set(runners.flatMap((source) => source.work.map((one) => one.key)));
+  const unplaced = runner.unplaced ?? [];
+  const held = new Set([...runners.flatMap((source) => source.work), ...unplaced].map((one) => one.key));
+  // A row that names no issue holds none.
+  held.delete('');
   // A runner that tried an issue more than once shows only its latest try.
   const latest = new Map<string, Work>();
   for (const one of runners.flatMap((source) => source.work)) {
     const id = `${one.who} ${one.key}`;
     const seen = latest.get(id);
-    if (!seen || (one.taken ?? one.since ?? 0) >= (seen.taken ?? seen.since ?? 0)) latest.set(id, one);
+    if (!seen || startOf(one) >= startOf(seen)) latest.set(id, one);
   }
+  // An issue whose latest try has no column is left out and said, never shown by an older try or as free to start.
+  const untold = newestTries(unplaced).filter((one) => {
+    const seen = one.key ? latest.get(`Shipru ${one.key}`) : undefined;
+    return !seen || one.at >= startOf(seen);
+  });
+  for (const one of untold) latest.delete(`Shipru ${one.key}`);
   // A date-only close wins through that UTC day. With a precise time, only a later close wins.
   const ran = [...latest.values()].map((row): Work => {
     const one = {
@@ -355,9 +415,16 @@ export function gather(found: Read, now: Date) {
     generator,
     runner,
     plan,
-    problems: [generator, ...runners, plan]
-      .map((source) => source.problem)
-      .filter((one): one is string => one !== undefined),
+    problems: [
+      ...[generator, ...runners, plan]
+        .map((source) => source.problem)
+        .filter((one): one is string => one !== undefined),
+      ...leftOut('Shipru record', untold),
+      ...leftOut(
+        'issue ledger',
+        newestTries(plan.unplaced ?? []).filter((one) => !held.has(one.key)),
+      ),
+    ],
     samples: runner.samples ?? { working: [], review: [] },
   };
 }

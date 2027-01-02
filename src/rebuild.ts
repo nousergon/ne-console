@@ -4,7 +4,8 @@
  */
 import { heading, problems, type Tile, table, tiles, usd } from './blocks.ts';
 import { html } from './page.ts';
-import { DAILY_MAX_MS, fresh, type Json, json, list, missing, num, text } from './record.ts';
+import { dollars as price } from './price.ts';
+import { DAILY_MAX_MS, fresh, type Json, json, list, missing, num, text, time } from './record.ts';
 import type { S3 } from './s3.ts';
 
 export const KEYS = {
@@ -142,6 +143,36 @@ function book(found: Json, now: Date): string {
   ].join('');
 }
 
+function prices(value: unknown): string {
+  const bps = num(value);
+  if (bps === undefined) return NOT_KNOWN;
+  if (bps === 0) return 'the same';
+  return `${bps > 0 ? 'better' : 'worse'} by ${(Math.abs(bps) / 100).toFixed(2)}%`;
+}
+
+function order(shares: unknown, amount: unknown) {
+  if (shares === undefined && amount === undefined) return { shares: 'none', price: 'none' };
+  const value = num(amount);
+  return { shares: count(shares), price: value === undefined ? NOT_KNOWN : price(value) };
+}
+
+function orderTable(rows: Json[], day: string): string {
+  const orders = rows
+    .filter((row) => text(row.stock) && (!day || row.day === day))
+    .sort((a, b) => text(a.stock).localeCompare(text(b.stock)) || text(a.side).localeCompare(text(b.side)));
+  if (!orders.length) return '';
+  return table(
+    ['Stock', 'Direction', 'Shares (new)', "Shares (today's trader)", 'Price (new)', "Price (today's trader)"],
+    orders.map((row) => {
+      const next = order(row.new_shares, row.new_price);
+      const today = order(row.today_shares, row.today_price);
+      const side = row.side === 'buy' || row.side === 'sell' ? row.side : NOT_KNOWN;
+      return { cells: [text(row.stock), side, next.shares, today.shares, next.price, today.price] };
+    }),
+    NOT_KNOWN,
+  );
+}
+
 function live(found: Json, now: Date): string {
   const { value, problem } = fresh(found, now, DAILY_MAX_MS, 'last live day', {
     rows: 'list',
@@ -154,7 +185,28 @@ function live(found: Json, now: Date): string {
       missing(finding, { key: 'string', detail: 'string' }, 'live finding') ??
       `${text(finding.key)}: ${text(finding.detail)}`,
   );
-  return `<p>${html(text(value.summary))}</p>${problems(lines)}`;
+  const summary = `<p>${html(text(value.summary))}</p>${problems(lines)}`;
+  const rows = list(value.rows);
+  if (!rows.length) return summary;
+  const newest = rows
+    .filter((row) => row.stock === undefined && time(row.day)?.toISOString().slice(0, 10) === text(row.day))
+    .sort((a, b) => text(b.day).localeCompare(text(a.day)))[0];
+  const orders = orderTable(rows, text(newest?.day));
+  if (!newest) return summary + problems(['The live record has no day row.']) + orders;
+  const today = num(newest.today_orders);
+  const comparison =
+    today === undefined
+      ? "today's trader left no record"
+      : `today's trader ${today}, ${count(newest.orders_in_both)} in the same stock and direction`;
+  return [
+    summary,
+    `<p>${html(`${count(newest.orders)} orders, ${comparison}`)}</p>`,
+    tiles([
+      { label: "Shares off from today's trader", value: count(newest.shares_off) },
+      { label: "Prices against today's trader", value: prices(newest.better_bps) },
+    ]),
+    orders,
+  ].join('');
 }
 
 /** Each record is judged on its own so the others still show when one is missing or old. */
