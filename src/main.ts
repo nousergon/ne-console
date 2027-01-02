@@ -12,7 +12,7 @@ import { page as delivery, read as work } from './delivery.ts';
 import { AGENTS, page as agentPage, read as agentRead } from './gen.ts';
 import { page as home, merges } from './home.ts';
 import { reader } from './live.ts';
-import { page as media, read as readings } from './media.ts';
+import { DRILL_PATH, page as media, read as readings, readTicks, tick } from './media.ts';
 import { MENU } from './menu.ts';
 import { page as models } from './models.ts';
 import {
@@ -57,6 +57,10 @@ export type Records = {
   sources: Sources;
   asks?: string;
   components?: string;
+  /** What the keys of the daily drills start with. */
+  drills?: string;
+  /** The file of the reader's drill ticks (CONSOLE_DRILL_TICKS), in the shell's state folder. */
+  ticks?: string;
   /** The deployment's single-name limit, shown beside the largest holding. */
   nameLimitPct?: number;
 };
@@ -182,10 +186,20 @@ export const OWN: Record<
     log('wiki', { read: !('problem' in found) });
     return wiki(found, at, query);
   },
-  media: async (records, at, log) => {
-    const found = await recent(records, 'media', at, () => readings(records.s3), SLOW_MS);
-    log('media', { read: found.index !== undefined });
-    return media(found, at);
+  media: async (records, at, log, _query, base) => {
+    const [found, ticks] = await Promise.all([
+      recent(records, 'media', at, () => readings(records.s3, records.drills), SLOW_MS),
+      records.ticks ? readTicks(records.ticks) : undefined,
+    ]);
+    const drills = 'drills' in found.drills ? found.drills : undefined;
+    log('media', {
+      read: found.index !== undefined,
+      drills: drills?.drills.length,
+      unread: drills?.unread.length,
+      ticks: ticks === undefined ? 'no_setting' : 'problem' in ticks ? 'unreadable' : ticks.ticks.size,
+    });
+    const action = base !== undefined && ticker(records) ? base + DRILL_PATH : undefined;
+    return media(found, at, ticks, action);
   },
   shipru: async (records, at, log, _query, base) => {
     const [found, parts, flight, ledgerShare] = await Promise.all([
@@ -224,12 +238,17 @@ export const OWN: Record<
     return backOffice(found, at);
   },
   models: async (records, at, log) => {
-    const [found, runner] = await Promise.all([
+    const [found, runner, pages] = await Promise.all([
       recent(records, 'router', at, () => routes(records.s3)),
       recent(records, 'shipru', at, () => json(records.s3, records.sources.shipru)),
+      recent(records, 'wiki', at, () => snapshot(records.s3)),
     ]);
-    log('models', { rows: found.rows.length, shipru: Object.keys(runner).length > 0 });
-    return models(found, runner, at);
+    log('models', {
+      rows: found.rows.length,
+      shipru: Object.keys(runner).length > 0,
+      wiki: !('problem' in pages),
+    });
+    return models(found, runner, pages, at);
   },
   resources: async (records, at, log) => {
     live ??= reader(log);
@@ -329,6 +348,41 @@ function writer(records: Records) {
 function switcher({ switches: folder, podcast, s3, sources }: Records) {
   if (folder && podcast?.authorize && s3 && sources.shipru)
     return { folder, authorize: podcast.authorize, s3, record: sources.shipru };
+}
+
+/** Ticks need the sign-in check and the ticks file; the check is Morning Signal's, so the Access keys are held once. */
+function ticker({ ticks: path, podcast }: Records) {
+  if (path && podcast?.authorize) return { path, authorize: podcast.authorize };
+}
+
+async function tickDrill(request: IncomingMessage, response: ServerResponse, log: Log, base: string, records: Records) {
+  let number: number | undefined;
+  function refuse(reason: string, status = 403) {
+    log('drill-tick', { outcome: status === 502 ? 'failed' : 'refused', reason, number });
+    response.writeHead(status).end(reason);
+  }
+  const source = ticker(records);
+  if (!source) return refuse('config');
+  const body = await formBody(request, 1024).catch(() => undefined);
+  const token = request.headers['cf-access-jwt-assertion'];
+  const result = await source.authorize(request.headers.origin, typeof token === 'string' ? token : undefined);
+  if ('reason' in result) return refuse(result.reason);
+  const fields = new URLSearchParams(body ?? '');
+  const given = fields.get('number') ?? '';
+  const reviewed = fields.get('reviewed');
+  if (!/^\d{1,6}$/.test(given) || (reviewed !== 'yes' && reviewed !== 'no')) return refuse('bad_form', 400);
+  number = Number(given);
+  const found = await recent(records, 'media', new Date(), () => readings(records.s3, records.drills), SLOW_MS);
+  let outcome: Awaited<ReturnType<typeof tick>>;
+  try {
+    outcome = await tick(source.path, found.drills, number, reviewed === 'yes', result.email, new Date());
+  } catch {
+    return refuse('write', 502);
+  }
+  if (outcome === 'unknown_drill') return refuse(outcome, 400);
+  if (outcome === 'unreadable') return refuse('ticks_unreadable', 409);
+  log('drill-tick', { outcome: 'saved', number, reviewed: reviewed === 'yes' });
+  response.writeHead(303, { location: `${base}/p/media` }).end();
 }
 
 async function formBody(request: IncomingMessage, limit: number) {
@@ -432,6 +486,7 @@ async function answer(
   const method = request.method ?? 'GET';
   if (method === 'POST' && url === MODEL_PATH) return pickModel(request, response, log, base, records);
   if (method === 'POST' && url === SWITCHES_PATH) return pickSwitches(request, response, log, base, records);
+  if (method === 'POST' && url === DRILL_PATH) return tickDrill(request, response, log, base, records);
   if (method !== 'GET' && method !== 'HEAD') return void response.writeHead(405).end('Method not allowed');
   if (url === '/') return void response.writeHead(302, { location: `${base}/p/home` }).end();
   if (url === '/healthz') return void response.writeHead(200, { 'content-type': 'text/plain' }).end('ok');
@@ -498,7 +553,18 @@ setInterval(async()=>{
   } catch {}
   update(request,body);
 },${REFRESH_MS})}`
-      : `setInterval(async()=>{try{const a=await fetch(${url});if(a.ok)document.getElementById('own').innerHTML=await a.text()}catch{}},${REFRESH_MS})`;
+      : `{const own=document.getElementById('own');
+setInterval(async()=>{
+  try {
+    const answer=await fetch(${url});
+    if(!answer.ok) return;
+    const body=await answer.text();
+    // What the reader has open stays open.
+    const open=[...own.querySelectorAll('details[id][open]')].map(({id})=>id);
+    own.innerHTML=body;
+    for(const id of open) document.getElementById(id)?.setAttribute('open','');
+  } catch {}
+},${REFRESH_MS})}`;
     own = `<section id="own">${content}</section><script>${script}</script>`;
   }
   const status = current !== undefined ? 200 : 404;
@@ -509,6 +575,7 @@ setInterval(async()=>{
 
 /** The server. The caller gives it a logger, the base path and where the records are, so a test can run it. */
 export function serve(log: Log, base = '', records: Records = { sources: {} }): Server {
+  for (const setting of records.podcast?.invalid ?? []) log('setting_invalid', { setting });
   return createServer((request, response) => {
     answer(request, response, log, base, records).catch((error: unknown) => {
       log('failed', { error: error instanceof Error ? error.name : 'unknown' });
@@ -542,6 +609,9 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
     if (tradingBucket && region) records.trading = bucket(tradingBucket, region);
     if (process.env.CONSOLE_ACTIONS_CHECK) records.asks = process.env.CONSOLE_ACTIONS_CHECK;
     if (process.env.CONSOLE_COMPONENTS_CHECK) records.components = process.env.CONSOLE_COMPONENTS_CHECK;
+    if (process.env.CONSOLE_DRILLS) records.drills = process.env.CONSOLE_DRILLS;
+    const ticks = process.env.CONSOLE_DRILL_TICKS?.trim();
+    if (ticks) records.ticks = ticks;
     const limit = Number(process.env.CONSOLE_NAME_LIMIT_PCT);
     if (process.env.CONSOLE_NAME_LIMIT_PCT && Number.isFinite(limit) && limit > 0) records.nameLimitPct = limit;
     serve(log, base, records).listen(port, '127.0.0.1', () => log('listening', { port, base }));

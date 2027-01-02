@@ -1,6 +1,6 @@
 # ne-console
 
-The operations console: one menu over twelve pages. Each page opens with a verdict in words, then a few numbers with their target and their change, charts, and what is wrong by name; the parts that are fine are counted. A small TypeScript shell builds every page from records in S3 that the checks and jobs publish. It reads nothing else and writes only Morning Signal's model and Shipru's settings, each from a form.
+The operations console: one menu over twelve pages. Each page opens with a verdict in words, then a few numbers with their target and their change, charts, and what is wrong by name; the parts that are fine are counted. A small TypeScript shell builds every page from records in S3 that the checks and jobs publish. It reads nothing else and writes only Morning Signal's model (`/own/morning-signal/model`) and Shipru's settings (`/own/shipru/switches`), each from a form that checks who is signed in.
 
 ## How a page gets its data
 
@@ -22,15 +22,19 @@ The component rows on Home and at the foot of each page come from `nousergon_lib
 
 The shell runs with `node src/main.ts` in development, behind a sign-in proxy. Every address, name and credential comes from the host's environment; the deployment's own values live in its private configuration.
 
-| Variable                                             | What it is                                                                |
-| ---------------------------------------------------- | ------------------------------------------------------------------------- |
-| `CONSOLE_SHELL_PORT`, `CONSOLE_BASE_PATH` (optional) | where the shell listens, and the path it is served under, such as `/next` |
-| `CONSOLE_RECORDS_BUCKET`, `CONSOLE_RECORDS_REGION`   | the bucket the records are read from                                      |
-| `CONSOLE_TRADING_BUCKET`                             | the bucket the trading records are read from                              |
-| `CONSOLE_NOW_SHIPRU`                                 | Shipru's record, for Home, Shipru, Work and Delivery                      |
-| `CONSOLE_SHIPRU_SWITCHES` (optional)                 | folder for Shipru's chosen settings, readable by owner and group only     |
-| `CONSOLE_ACTIONS_CHECK`, `CONSOLE_COMPONENTS_CHECK`  | the asks and component checks                                             |
-| `CONSOLE_NAME_LIMIT_PCT` (optional)                  | the deployment's single-name limit, shown on Crucible                     |
+| Variable                                               | What it is                                                                         |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------- |
+| `CONSOLE_SHELL_PORT`, `CONSOLE_BASE_PATH` (optional)   | where the shell listens, and the path it is served under, such as `/next`          |
+| `CONSOLE_RECORDS_BUCKET`, `CONSOLE_RECORDS_REGION`     | the bucket the records are read from                                               |
+| `CONSOLE_TRADING_BUCKET`                               | the bucket the trading records are read from                                       |
+| `CONSOLE_NOW_SHIPRU`                                   | Shipru's record, for Home, Shipru, Work and Delivery                               |
+| `CONSOLE_SHIPRU_SWITCHES` (optional)                   | folder for Shipru's chosen settings, readable by owner and group only              |
+| `CONSOLE_ACCESS_TEAM`, `CONSOLE_ACCESS_AUD` (optional) | the sign-in proxy's host and the application it signs in for; both forms need them |
+| `CONSOLE_ORIGIN` (optional)                            | the address the forms are sent from, without a path or a final slash               |
+| `CONSOLE_WRITERS` (optional)                           | who may send a form: emails with commas between them, in any case                  |
+| `CONSOLE_ACTIONS_CHECK`, `CONSOLE_COMPONENTS_CHECK`    | the asks and component checks                                                      |
+| `CONSOLE_DRILLS` (optional)                            | what the keys of the daily drills start with, in the records bucket                |
+| `CONSOLE_NAME_LIMIT_PCT` (optional)                    | the deployment's single-name limit, shown on Crucible                              |
 
 Run `npm run check` before pushing.
 

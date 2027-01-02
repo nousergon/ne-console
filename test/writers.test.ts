@@ -5,7 +5,7 @@ import { writers } from '../src/writers.ts';
 
 const at = '2026-12-28T18:00:00Z';
 const now = new Date(at);
-const review = { table: 'review', whose: 'own', first: true, at, writer: 'a', level: 3, refused: false };
+const review = { table: 'review', whose: 'own', first: true, at, writer: 'a', reviewer: 'r', level: 3, refused: false };
 
 /** The table's lines, heads first. */
 const lines = (rows: Record<string, unknown>[]) =>

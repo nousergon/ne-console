@@ -83,10 +83,11 @@ export function plan(name: string, found: Json, now: Date): Row {
       at: 'not known',
       note: ended ? `the week reset ${clock(week.resets as Date)}, after the last reading` : week.problem,
     };
-  const gone = Math.min(1, Math.max(0, 1 - (week.resets.getTime() - now.getTime()) / WEEK_MS));
-  // The pace is used ÷ share of the week gone: at that rate, what the week reaches by its reset.
-  const pace = gone > 0 ? week.used / gone : undefined;
   const at = instant(object(found.meter).observed_at);
+  // The pace is used ÷ share of the week gone when it was read: at that rate, what the week reaches by its reset. It
+  // is measured at the reading, so the same reading gives the same pace however late the page is viewed.
+  const gone = at === undefined ? 0 : Math.min(1, Math.max(0, 1 - (week.resets.getTime() - at) / WEEK_MS));
+  const pace = gone > 0 ? week.used / gone : undefined;
   return {
     name: `${name} plan, this week`,
     capacity: '100%',
@@ -230,11 +231,12 @@ export function page(found: Read, now: Date): string {
         ? '–'
         : `${exact ? '' : 'at most '}${Math.max(0, actions.cap - actions.used)}`,
     at: actions.problem || generated === undefined ? 'not known' : clock(new Date(generated)),
-    ...(floor !== undefined && (exact || floor >= AT) ? { pct: floor } : {}),
-    heading: actions.cap !== undefined && actions.projected !== undefined && actions.projected > actions.cap,
+    // A complete count with no projection the reader can judge (missing, not the first hour's null) has no sign either.
+    ...(floor !== undefined && ((exact && actions.judged !== undefined) || floor >= AT) ? { pct: floor } : {}),
+    heading: actions.cap !== undefined && actions.judged !== undefined && actions.judged > actions.cap,
     note:
       actions.problem ??
-      `heading for ${actions.projected ?? '–'} by the end of the UTC day${exact ? '' : '; the count is incomplete, so the sign is not known below the limit'}`,
+      `${actions.headingFor}${actions.projected === undefined ? '' : ' by the end of the UTC day'}${exact ? '' : '; the count is incomplete, so the sign is not known below the limit'}`,
   };
   const rows = [memory, cpu, diskRow, ...plans, minutes, githubLimit(found.shipru, now)];
   const signals: Signal[] = rows.map((row) => [row.name, TONE[sign(row)]]);

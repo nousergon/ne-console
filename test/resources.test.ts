@@ -95,3 +95,30 @@ test('the page names what is near a limit and says each reading time, and an unr
   assert.doesNotMatch(html, /Every resource/);
   assert.match(html, /not known: Server memory, Server CPU/);
 });
+
+test('the pace is measured at the reading, so viewing the same reading later does not change it', () => {
+  // Read 75 minutes into the week at 1%: on pace for 134%.
+  const resets = new Date(now.getTime() + 7 * 86_400_000 - 75 * 60_000).toISOString();
+  const found = {
+    meter: { observed_at: now.toISOString(), stale: false },
+    weekly: { used_percent: 1, resets_at: resets },
+  };
+  const later = new Date(now.getTime() + 30 * 60_000);
+  assert.match(plan('Claude', found, now).note ?? '', /on pace for 134%/);
+  assert.match(plan('Claude', found, later).note ?? '', /on pace for 134%/);
+  assert.equal(sign(plan('Claude', found, later)), 'near');
+});
+
+test('a complete Actions count with no projection to judge has no sign, so it never reads Room', () => {
+  const box: Box = { units: [], checks: [], faults: { rows: {}, check: {} } };
+  const minutes = {
+    generated_utc: ago(60_000),
+    window: { start: now.toISOString().slice(0, 10) },
+    total_minutes: 100,
+    daily_cap: 1150,
+    repositories: [],
+    complete: true,
+  };
+  const html = page({ box, meters: [], minutes, shipru: {} }, now);
+  assert.match(html, /not known: [^<]*GitHub Actions minutes, today/);
+});
