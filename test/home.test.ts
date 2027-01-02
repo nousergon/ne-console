@@ -1,9 +1,36 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { MINUTES } from '../src/costs.ts';
 import { merges, type Parts, page } from '../src/home.ts';
+import { OWN } from '../src/main.ts';
 import { judge } from '../src/now.ts';
+import { MERGED } from '../src/overnight.ts';
+import type { S3 } from '../src/s3.ts';
 
 const now = new Date('2026-12-24T18:00:00Z');
+
+test('Home shows paid minutes overnight without reading the record twice', async () => {
+  let reads = 0;
+  const s3: S3 = {
+    list: async () => [],
+    async get(key) {
+      if (key === MINUTES) {
+        reads++;
+        return JSON.stringify({
+          generated_utc: now,
+          window: { start: '2026-12-24T00:00:00Z' },
+          repositories: [{ repo: 'a', minutes: 7 }],
+        });
+      }
+      if (key === MERGED) return JSON.stringify({ generated_utc: now, rows: [{ repo: 'o/a', merged_at: now }] });
+      throw new Error('S3 answered 404');
+    },
+  };
+  assert.ok(OWN.home);
+  const html = await OWN.home({ s3, sources: {} }, now, () => {}, new URLSearchParams());
+  assert.equal(reads, 1);
+  assert.match(html, /<td>o\/a<\/td><td>1<\/td><td>7<\/td>/);
+});
 
 const unread = { rows: [], unread: 'The record could not be read.' };
 const homeWithAsks = (waiting: Parts['waiting']) =>

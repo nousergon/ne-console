@@ -121,7 +121,16 @@ export const OWN: Record<
       unknown: lines.filter((line) => line.state === 'Unknown').length,
     });
     return home(
-      { waiting, lines, components: parts, trading: trades, costs: spend, shipru: runner, usage, overnight },
+      {
+        waiting,
+        lines,
+        components: parts,
+        trading: trades,
+        costs: spend,
+        shipru: runner,
+        usage,
+        overnight: { ...overnight, actions: spend.minutes },
+      },
       at,
     );
   },
