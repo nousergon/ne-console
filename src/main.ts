@@ -11,6 +11,7 @@ import { page as data, read as feeds } from './data.ts';
 import { page as delivery, read as work } from './delivery.ts';
 import { AGENTS, page as agentPage, read as agentRead } from './gen.ts';
 import { page as home, merges } from './home.ts';
+import { EVERY_MS, reader } from './live.ts';
 import { DRILL_PATH, page as media, read as readings, readTicks, tick } from './media.ts';
 import { MENU } from './menu.ts';
 import { page as models } from './models.ts';
@@ -80,6 +81,9 @@ function recent<T>(records: Records, name: string, at: Date, read: () => Promise
   return found;
 }
 /** The pages: each reads its records in S3, never the database. */
+/** One live reader for the process, so every request shares its readings; made with the first request's log. */
+let live: ReturnType<typeof reader> | undefined;
+
 export const OWN: Record<
   string,
   (records: Records, at: Date, log: Log, query: URLSearchParams, base?: string) => Promise<string>
@@ -247,7 +251,8 @@ export const OWN: Record<
     return models(found, runner, pages, at);
   },
   resources: async (records, at, log) => {
-    const [found, usage, spend, runner] = await Promise.all([
+    live ??= reader(log);
+    const [found, usage, spend, runner, now] = await Promise.all([
       box(
         records.s3,
         recent(records, 'platform', at, () => readShared(records.s3)),
@@ -255,9 +260,11 @@ export const OWN: Record<
       recent(records, 'usage', at, () => meters(records.s3)),
       recent(records, 'costs', at, () => ledger(records.s3)),
       recent(records, 'shipru', at, () => json(records.s3, records.sources.shipru)),
+      live(),
     ]);
     log('resources', { units: found.units.length, meters: usage.length });
-    return resources({ box: found, meters: usage, minutes: spend.minutes, shipru: runner }, at);
+    // Judged when the page is written, not when the request began: a reading must still be young then.
+    return resources({ box: found, meters: usage, minutes: spend.minutes, shipru: runner, live: now }, new Date());
   },
   costs: async (records, at, log) => {
     const found = await recent(records, 'costs', at, () => ledger(records.s3));
@@ -535,18 +542,22 @@ async function answer(
           ? 'Morning Signal could not refresh. Model selection is unavailable.'
           : slug === 'shipru' && switcher(records)
             ? 'Shipru could not refresh. Its settings cannot be changed.'
-            : undefined;
+            : slug === 'resources'
+              ? 'Resources could not refresh. The server figures are as of the times shown.'
+              : undefined;
+    // Resources refreshes as often as the server is read, so its server figures keep up.
+    const every = slug === 'resources' ? EVERY_MS : REFRESH_MS;
     const script = failure
       ? `{const own=document.getElementById('own');${keepForms(failure)}
 setInterval(async()=>{
   const request=++requested;
   let body;
   try {
-    const response=await fetch(${url}, {signal: AbortSignal.timeout(${REFRESH_MS})});
+    const response=await fetch(${url}, {signal: AbortSignal.timeout(${every})});
     if(response.ok) body=await response.text();
   } catch {}
   update(request,body);
-},${REFRESH_MS})}`
+},${every})}`
       : `{const own=document.getElementById('own');
 setInterval(async()=>{
   try {
@@ -558,7 +569,7 @@ setInterval(async()=>{
     own.innerHTML=body;
     for(const id of open) document.getElementById(id)?.setAttribute('open','');
   } catch {}
-},${REFRESH_MS})}`;
+},${every})}`;
     own = `<section id="own">${content}</section><script>${script}</script>`;
   }
   const status = current !== undefined ? 200 : 404;

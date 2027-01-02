@@ -4,6 +4,7 @@ One row per module. A new module adds its row.
 
 | Module                    | The one thing it owns                                                                                                                                            |
 | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/live.ts`             | The server's memory and CPU as a whole, read from /proc at most every 5 s, paused for an hour after a slow reading                                               |
 | `src/main.ts`             | Route and refresh pages, keep unchanged Back office rows, share reads for 30 s (15 min if slow), log one JSON line per key step                                  |
 | `src/access.ts`           | Verify the Cloudflare Access assertion, writer allowlist and request origin for the Morning Signal and Shipru forms                                              |
 | `src/menu.ts`             | The approved pages, in order                                                                                                                                     |
