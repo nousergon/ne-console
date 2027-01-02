@@ -61,6 +61,10 @@ function shipruDays(record: Json, now: number) {
   return { counts, points, rows: latest.size, reach };
 }
 
+/** A count of lines, or nothing if the row has none. */
+const counted = (value: unknown): number | undefined =>
+  Number.isSafeInteger(value) && Number(value) >= 0 ? Number(value) : undefined;
+const shown = (value: number | undefined): string => value?.toLocaleString('en-US') ?? '–';
 const signed = (value: number): string => `${value > 0 ? '+' : ''}${value.toLocaleString('en-US')}`;
 
 export function page(found: Read, now: Date): string {
@@ -89,29 +93,38 @@ export function page(found: Read, now: Date): string {
   const opened = sum('opened_7d');
   const closed = sum('closed_7d');
   const net = opened !== undefined && closed !== undefined ? opened - closed : undefined;
-  // A day's scan may skip repositories, so each repository counts at its last known size; a day is drawn once most
+  // A day's scan may skip repositories or leave one without a count, so each repository counts at its last known size; a day is drawn once most
   // of today's repositories had been counted at least once.
   const scanDays = [...new Set(found.lines.map((row) => text(row.day)))].sort();
   const lastDay = scanDays.at(-1) ?? '';
-  const latest = found.lines.filter((row) => row.day === lastDay);
+  // Of two rows of one repository on one day the last one counts.
+  const rowsOf = (day: string) =>
+    new Map(found.lines.filter((row) => text(row.day) === day).map((row) => [text(row.repo), row]));
+  const latest = rowsOf(lastDay);
   const known = new Map<string, number>();
   const first = new Map<string, { day: string; code: number }>();
   const codeDays: [string, number][] = [];
   for (const day of scanDays) {
-    for (const row of found.lines.filter((one) => one.day === day)) {
-      known.set(text(row.repo), num(row.code) ?? 0);
-      if (!first.has(text(row.repo))) first.set(text(row.repo), { day, code: num(row.code) ?? 0 });
+    for (const [repo, row] of rowsOf(day)) {
+      const size = counted(row.code);
+      if (size === undefined) continue;
+      known.set(repo, size);
+      if (!first.has(repo)) first.set(repo, { day, code: size });
     }
-    if (known.size >= 0.9 * latest.length)
+    if (known.size > 0 && known.size >= 0.9 * latest.size)
       codeDays.push([day, [...known.values()].reduce((sum, value) => sum + value, 0)]);
   }
   const code = codeDays.at(-1)?.[1];
+  const without = [...latest].flatMap(([repo, row]) => (counted(row.code) === undefined ? [repo] : []));
+  const missing = without.length
+    ? `No line count on ${lastDay} for ${without.length} of ${latest.size} repositories; ${without.filter((repo) => known.has(repo)).length} of them count at their last known size.`
+    : undefined;
   // Growth is each repository's own change since it was first counted, so a repository counted for the first time
   // today doesn't read as new code.
   // It is read from the same last known size per repository as the total, so a repository skipped today counts at
   // its last size in both.
   const codeChange =
-    scanDays.length > 1
+    scanDays.length > 1 && code !== undefined
       ? [...known].reduce((sum, [repo, size]) => sum + size - (first.get(repo)?.code ?? size), 0)
       : undefined;
   const grew = codeChange !== undefined && codeChange > 0;
@@ -151,7 +164,9 @@ export function page(found: Read, now: Date): string {
       value: code === undefined ? '–' : code.toLocaleString('en-US'),
       note:
         codeChange === undefined
-          ? 'one day so far'
+          ? scanDays.length > 1
+            ? 'change not known'
+            : 'one day so far'
           : `${grew ? 'grew ' : ''}${signed(codeChange)} since ${since}; fewer is better`,
       tone: code === undefined || dayBehind(lastDay, now) ? 'unknown' : grew ? 'watch' : 'plain',
     },
@@ -163,22 +178,23 @@ export function page(found: Read, now: Date): string {
   const repos = table(
     ['Repository', 'Code', 'Change', 'Since', 'Config', 'Docs'],
     [...latest]
-      .sort((a, b) => (num(b.code) ?? 0) - (num(a.code) ?? 0))
+      .map(([repo, row]) => ({ repo, row, size: known.get(repo), from: first.get(repo) }))
+      .sort((a, b) => (b.size ?? -1) - (a.size ?? -1))
       .slice(0, REPOS)
-      .map((row) => ({
+      .map(({ repo, row, size, from }) => ({
         cells: [
-          text(row.repo),
-          (num(row.code) ?? 0).toLocaleString('en-US'),
-          signed((num(row.code) ?? 0) - (first.get(text(row.repo))?.code ?? num(row.code) ?? 0)),
-          first.get(text(row.repo))?.day ?? '–',
-          (num(row.config) ?? 0).toLocaleString('en-US'),
-          (num(row.docs) ?? 0).toLocaleString('en-US'),
+          repo,
+          shown(size),
+          size === undefined || from === undefined ? '–' : signed(size - from.code),
+          from?.day ?? '–',
+          shown(counted(row.config)),
+          shown(counted(row.docs)),
         ],
       })),
     'No line counts.',
   );
   return [
-    top(said, tone, numbers, { problems: [plan.problem, shipruProblem] }),
+    top(said, tone, numbers, { problems: [plan.problem, shipruProblem, missing] }),
     '<p class="note">What the fleet delivers: plan items open, items Shipru landed by day, and how many lines of code each repository holds.</p>',
     `<div class="charts">${landed}${lines}</div>`,
     `<h2>Largest repositories</h2>${repos}`,
