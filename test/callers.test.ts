@@ -26,7 +26,7 @@ const tokens = { input_tokens: 12_000_000, cached_tokens: 4_000_000, output_toke
 
 function section(rows: Json[], written = now.toISOString()) {
   const html = page({ rows, written, daily: {}, models: {} }, {}, now);
-  const match = /## Who uses which model, last (.*?)\nFinished work and first reviews are not known/s.exec(text(html));
+  const match = /## Who uses which model, last (.*?)\nFinished work and reviews are not known/s.exec(text(html));
   assert.ok(match?.[1]);
   return match[1].trimEnd();
 }

@@ -24,6 +24,7 @@ One row per module. A new module adds its row.
 | `src/steps.ts`            | Shipru: time per step and share of total time for issues landed in the last 7 days                                                     |
 | `src/finished.ts`         | Models: issues ended and landed, known cost and cost per landed change over the last 7 days, by writer                                 |
 | `src/writers.ts`          | Models: first reviews passed for Shipru's own changes over the last 7 days, by writer and size                                         |
+| `src/reviewers.ts`        | Models: what each reviewer refused of Shipru's own changes over the last 7 days, first and later reviews apart                         |
 | `src/pairs.ts`            | Shipru: which writer and reviewer pairs its reviews refuse most, summed before dividing, own and threads apart                         |
 | `src/notes.ts`            | Shipru: what reviews note without refusing, counted by repository and rubric point, with the newest notes                              |
 | `src/gen.ts`              | Slack agents: answering, conversation tests on the newest build, release, backup and calls                                             |

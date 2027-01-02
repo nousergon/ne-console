@@ -134,7 +134,7 @@ test('an old, undated or unusable record gives its reason and no table', () => {
   for (const out of [show(two, '2026-12-01T12:00:00Z'), show([total(18, 3)]), undated]) assert.doesNotMatch(out, /\|/);
 });
 
-const review = { table: 'review', whose: 'own', first: true, writer: 'a', level: 2, refused: false };
+const review = { table: 'review', whose: 'own', first: true, writer: 'a', reviewer: 'b', level: 2, refused: false };
 
 test('finished work and first reviews show without a usage table, and an old Shipru record says so instead', () => {
   const ended = now.toISOString();
@@ -145,10 +145,10 @@ test('finished work and first reviews show without a usage table, and an old Shi
   const view = (generated_utc: string) => text(page({ rows: [], daily: {}, models: {} }, { generated_utc, rows }, now));
   assert.match(
     view(now.toISOString()),
-    /model usage table does not say.*\| a \| 1 \| 1 \(100%\) \| \$2\.00 \| \$2\.00 \|.*\| a \| – \| 1 of 1 \|/s,
+    /model usage table does not say.*\| a \| 1 \| 1 \(100%\) \| \$2\.00 \| \$2\.00 \|.*\| a \| – \| 1 of 1 \|.*\| b \| 1 \| 0 of 1 \| 0 \| – \|/s,
   );
   const old = view('2026-12-20T10:00:00Z');
-  assert.match(old, /Finished work and first reviews are not known\. The Shipru record is out of date/);
+  assert.match(old, /Finished work and reviews are not known\. The Shipru record is out of date/);
   assert.doesNotMatch(old, /\|/);
 });
 

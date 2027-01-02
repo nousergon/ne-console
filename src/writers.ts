@@ -6,48 +6,74 @@ const DAYS = 7;
 const SIZES = [1, 2, 3, 4, 5];
 const ALONE = 'No model reviews its own work, so the reviewers differ from writer to writer.';
 
-/** A percent says little about a few reviews, so those show only their counts. */
-function cell(found: Json[] = []): string {
+/** How many of these reviews passed, or refused. A percent says little about a few, so those show only their counts. */
+export function share(found: Json[] = [], refused = false): string {
   if (!found.length) return '–';
-  const passed = found.filter((row) => row.refused === false).length;
-  const counts = `${passed} of ${found.length}`;
-  return found.length < FEW ? counts : `${Math.round((100 * passed) / found.length)}% (${counts})`;
+  const these = found.filter((row) => row.refused === refused).length;
+  const counts = `${these} of ${found.length}`;
+  return found.length < FEW ? counts : `${Math.round((100 * these) / found.length)}% (${counts})`;
 }
 
-/** Shipru's own first reviews by size, busiest writer first across all sizes. */
-export function writers(rows: Json[], now: Date): string {
-  const heading = `<h2>How often each writer's work passes its first review, last ${DAYS} days</h2>`;
+/**
+ * The block about the reviews of Shipru's own changes in the window, each of them once. `who` must be known for a
+ * review to count, and the note says how many are left out.
+ */
+export function reviewed(
+  rows: Json[],
+  now: Date,
+  show: { title: string; about: string; who: 'writer' | 'reviewer'; firstOnly: boolean; empty: string },
+  build: (reviews: Json[]) => { heads: string[]; body: { cells: string[] }[] },
+): string {
+  const heading = `<h2>${show.title}, last ${DAYS} days</h2>`;
   const end = now.getTime();
   const start = end - DAYS * 86_400_000;
   const all = new Set<unknown>();
-  const first = new Map<unknown, Json | undefined>();
+  const found = new Map<unknown, Json | undefined>();
   for (const row of rows) {
     if (row.table !== 'review') continue;
     const key = row.key == null || row.key === '' ? Symbol() : row.key;
     all.add(key);
-    if (row.whose !== 'own' || row.first !== true || first.get(key)) continue;
+    if (row.whose !== 'own' || (show.firstOnly && row.first !== true) || found.get(key)) continue;
     const at = instant(row.at);
     if (at !== undefined && (at < start || at > end)) continue;
     // An incomplete copy counts as unread only until a complete one turns up.
-    const readable = at !== undefined && text(row.writer).trim() && typeof row.refused === 'boolean';
-    first.set(key, readable ? row : undefined);
+    const readable =
+      at !== undefined &&
+      text(row[show.who]).trim() &&
+      typeof row.refused === 'boolean' &&
+      typeof row.first === 'boolean';
+    found.set(key, readable ? row : undefined);
   }
   if (!all.size) return `${heading}<p>Not known: the record has no review rows.</p>`;
 
-  const reviews = [...first.values()].filter((row) => row !== undefined);
-  const unread = first.size - reviews.length;
+  const reviews = [...found.values()].filter((row) => row !== undefined);
+  const unread = found.size - reviews.length;
   const left = unread ? ` Not known: ${unread} of ${all.size} review rows were left out.` : '';
-  const note = `<p class="note">${ALONE}${left}</p>`;
+  const note = `<p class="note">${show.about}${left}</p>`;
   if (!reviews.length && unread) return heading + note;
+  const { heads, body } = build(reviews);
+  return heading + table(heads, body, `${show.empty} in the last ${DAYS} days.`) + note;
+}
 
-  const size = (row: Json) => SIZES.find((one) => one === row.level);
-  const columns = reviews.some((row) => size(row) === undefined) ? [...SIZES, undefined] : SIZES;
-  const body = [...Map.groupBy(reviews, (row) => text(row.writer))]
-    .sort(([, a], [, b]) => b.length - a.length)
-    .map(([writer, group]) => {
-      const sizes = Map.groupBy(group, size);
-      return { cells: [writer, ...columns.map((one) => cell(sizes.get(one)))] };
-    });
-  const heads = ['Writer', ...columns.map((one) => (one ? `Size ${one}` : 'Not rated'))];
-  return heading + table(heads, body, `No first review in the last ${DAYS} days.`) + note;
+/** Shipru's own first reviews by size, busiest writer first across all sizes. */
+export function writers(rows: Json[], now: Date): string {
+  const show = {
+    title: "How often each writer's work passes its first review",
+    about: ALONE,
+    who: 'writer',
+    firstOnly: true,
+    empty: 'No first review',
+  } as const;
+  return reviewed(rows, now, show, (reviews) => {
+    const size = (row: Json) => SIZES.find((one) => one === row.level);
+    const columns = reviews.some((row) => size(row) === undefined) ? [...SIZES, undefined] : SIZES;
+    const body = [...Map.groupBy(reviews, (row) => text(row.writer))]
+      .sort(([, a], [, b]) => b.length - a.length)
+      .map(([writer, group]) => {
+        const sizes = Map.groupBy(group, size);
+        return { cells: [writer, ...columns.map((one) => share(sizes.get(one)))] };
+      });
+    const heads = ['Writer', ...columns.map((one) => (one ? `Size ${one}` : 'Not rated'))];
+    return { heads, body };
+  });
 }
