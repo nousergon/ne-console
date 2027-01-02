@@ -6,7 +6,7 @@
 import { type Cell, table } from './blocks.ts';
 import { nextStep } from './faults.ts';
 import { html } from './page.ts';
-import { clock, instant, type Json, json, list, object, text } from './record.ts';
+import { clock, instant, type Json, json, list, num, object, text } from './record.ts';
 import type { S3 } from './s3.ts';
 
 export const MERGED = 'ops/checks/issue-ledger/merged.json';
@@ -58,21 +58,39 @@ function unusable(found: Json, now: Date, what: string): string | undefined {
   return now.getTime() - at > MAX_MS ? `The ${what} is out of date: it was written ${clock(new Date(at))}.` : undefined;
 }
 
-const after = (value: unknown, from: number): boolean => {
-  const at = instant(value);
-  return at !== undefined && at >= from;
-};
-
 /** The block as HTML, and the problems that make it not known, for the page's first lines. */
 export function block(found: Read, now: Date): { html: string; problems: string[] } {
   const from = since(now);
-  const faultsProblem = unusable(found.faults, now, 'list of recent faults');
-  const mergedProblem = unusable(found.merged, now, 'list of merged pull requests');
-  const opened = faultsProblem ? [] : list(found.faults.rows).filter((row) => after(row.opened_at, from));
+  const problems: string[] = [];
+  function recent(file: Json, field: string, what: string) {
+    const problem = unusable(file, now, `list of ${what}`);
+    if (problem) {
+      problems.push(problem);
+      return { rows: [], problem };
+    }
+    const all = list(file.rows);
+    let missing = 0;
+    const rows = all.filter((row) => {
+      const at = instant(row[field]);
+      if (at === undefined) missing++;
+      return at !== undefined && at >= from;
+    });
+    if (missing) {
+      const reason = `${missing} of ${all.length} ${what} have no readable time and are left out.`;
+      problems.push(reason);
+      if (!rows.length) return { rows, problem: `Not known: ${reason}` };
+    }
+    return { rows, prefix: missing ? 'Among rows with readable times, ' : '' };
+  }
+  const {
+    rows: opened,
+    problem: faultsProblem,
+    prefix: faultsPrefix,
+  } = recent(found.faults, 'opened_at', 'recent faults');
   const open = opened.filter((row) => !text(row.closed_at)).length;
   const faults = faultsProblem
     ? `<p>${html(faultsProblem)}</p>`
-    : `<p>${opened.length} fault${opened.length === 1 ? '' : 's'} opened since ${html(clock(new Date(from)))}; ${open} still open.</p>${table(
+    : `<p>${faultsPrefix}${opened.length} fault${opened.length === 1 ? '' : 's'} opened since ${html(clock(new Date(from)))}; ${open} still open.</p>${table(
         ['Job', 'What', 'Opened', 'Now', 'Next step'],
         [...opened]
           .sort(
@@ -97,7 +115,11 @@ export function block(found: Read, now: Date): { html: string; problems: string[
           })),
         'No fault opened.',
       )}${opened.length > SHOWN ? `<p>Shown: ${SHOWN}, the still-open ones first, then the newest. ${opened.length - SHOWN} more not shown; the Platform page lists every open fault.</p>` : ''}`;
-  const merged = mergedProblem ? [] : list(found.merged.rows).filter((row) => after(row.merged_at, from));
+  const {
+    rows: merged,
+    problem: mergedProblem,
+    prefix: mergedPrefix,
+  } = recent(found.merged, 'merged_at', 'merged pull requests');
   const byRepo = new Map<string, number>();
   for (const row of merged) byRepo.set(text(row.repo) || 'unknown', (byRepo.get(text(row.repo) || 'unknown') ?? 0) + 1);
   // Actions minutes come by UTC day, not from 7 PM: the column says which window it counts, and an unread or old file
@@ -110,16 +132,19 @@ export function block(found: Read, now: Date): { html: string; problems: string[
     now.getTime() - actionsAt <= MAX_MS &&
     text(object(found.actions.window).start).slice(0, 10) === now.toISOString().slice(0, 10);
   const minutes = new Map(
-    list(found.actions.repositories).map((row) => [text(row.repo), Math.round(Number(row.minutes) || 0)]),
+    list(found.actions.repositories).map((row) => {
+      const value = num(row.minutes);
+      return [text(row.repo), value !== undefined && value >= 0 ? String(Math.round(value)) : 'not known'];
+    }),
   );
   const burn = (repo: string): string => {
     if (!actionsOk) return 'not known';
     const short = repo.split('/').pop() ?? repo;
-    return minutes.has(short) ? String(minutes.get(short)) : 'free (public)';
+    return minutes.get(short) ?? 'none recorded';
   };
   const pulls = mergedProblem
     ? `<p>${html(mergedProblem)}</p>`
-    : `<p>${merged.length} pull request${merged.length === 1 ? '' : 's'} merged since ${html(clock(new Date(from)))}. Actions minutes are GitHub's paid minutes for each repository so far today (from midnight UTC${actionsOk ? `, counted ${html(clock(new Date(actionsAt)))}` : ''}); a public repository runs free. No record gives minutes per pull request.</p>${table(
+    : `<p>${mergedPrefix}${merged.length} pull request${merged.length === 1 ? '' : 's'} merged since ${html(clock(new Date(from)))}. Actions minutes are GitHub's paid minutes for each repository so far today (from midnight UTC${actionsOk ? `, counted ${html(clock(new Date(actionsAt)))}` : ''}); a public repository runs free and has no row in the minutes record. No record gives minutes per pull request.</p>${table(
         ['Repository', 'Merged', 'Paid Actions minutes today'],
         [...byRepo.entries()]
           .sort((a, b) => b[1] - a[1])
@@ -128,6 +153,6 @@ export function block(found: Read, now: Date): { html: string; problems: string[
       )}`;
   return {
     html: `<h3>Faults</h3>${faults}<h3>Merged</h3>${pulls}`,
-    problems: [faultsProblem, mergedProblem].filter((one): one is string => one !== undefined),
+    problems,
   };
 }
