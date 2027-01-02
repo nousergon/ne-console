@@ -248,3 +248,64 @@ test("the overnight block never reads 'nothing happened' or zero minutes from a 
   assert.match(minutes('2026-12-23T00:00:00Z'), /<td>o\/a<\/td><td>1<\/td><td>not known<\/td>/);
   assert.match(minutes('2026-12-24T00:00:00Z'), /<td>o\/a<\/td><td>1<\/td><td>7<\/td>/);
 });
+
+test('unreadable times cannot make Overnight say no fault opened or no pull request merged', async () => {
+  const { block } = await import('../src/overnight.ts');
+  const generated_utc = now.toISOString();
+  const faults = { generated_utc, rows: [{ component: 'x' }] };
+  const merged = { generated_utc, rows: [{ merged_at: '2026-02-30T12:00:00Z' }] };
+  const night = block({ faults, merged, actions: {} }, now);
+  assert.deepEqual(night.problems, [
+    '1 of 1 recent faults have no readable time and are left out.',
+    '1 of 1 merged pull requests have no readable time and are left out.',
+  ]);
+  assert.doesNotMatch(night.html, /No fault opened|None merged|0 faults opened|0 pull requests merged/);
+  assert.match(night.html, /Faults<\/h3><p>Not known:/);
+  assert.match(night.html, /Merged<\/h3><p>Not known:/);
+
+  const pull = { repo: 'o/a', merged_at: generated_utc };
+  const mixed = block(
+    {
+      faults: {
+        generated_utc,
+        rows: [...faults.rows, { opened_at: '2026-12-24T04:00:00Z', closed_at: generated_utc }],
+      },
+      merged: { generated_utc, rows: [...merged.rows, pull, pull, { merged_at: '2026-12-24T02:00:00Z' }] },
+      actions: {},
+    },
+    now,
+  );
+  assert.deepEqual(mixed.problems, [
+    '1 of 2 recent faults have no readable time and are left out.',
+    '1 of 4 merged pull requests have no readable time and are left out.',
+  ]);
+  assert.match(mixed.html, /Among rows with readable times, 1 fault opened since .*; 0 still open/);
+  assert.match(mixed.html, /Among rows with readable times, 2 pull requests merged/);
+  assert.match(mixed.html, /<td>o\/a<\/td><td>2<\/td>/);
+});
+
+test('bad Actions minutes cannot read as zero and an unlisted repository cannot be assumed public', async () => {
+  const { block } = await import('../src/overnight.ts');
+  const generated_utc = now.toISOString();
+  const bad = [undefined, null, 'x', -1, '7', Infinity].map((minutes, i) => ({ repo: String(i), minutes }));
+  const repositories = [...bad, { repo: 'zero', minutes: 0 }, { repo: 'rounded', minutes: 2.6 }];
+  const rows = [...repositories, { repo: 'absent' }].map(({ repo }) => ({
+    repo: `o/${repo}`,
+    merged_at: generated_utc,
+  }));
+  const night = block(
+    {
+      faults: { generated_utc, rows: [] },
+      merged: { generated_utc, rows },
+      actions: { generated_utc, window: { start: '2026-12-24T00:00:00Z' }, repositories },
+    },
+    now,
+  );
+  for (const { repo } of bad) {
+    assert.ok(night.html.includes(`<td>o/${repo}</td><td>1</td><td>not known</td>`));
+  }
+  assert.match(night.html, /<td>o\/zero<\/td><td>1<\/td><td>0<\/td>/);
+  assert.match(night.html, /<td>o\/rounded<\/td><td>1<\/td><td>3<\/td>/);
+  assert.match(night.html, /<td>o\/absent<\/td><td>1<\/td><td>none recorded<\/td>/);
+  assert.match(night.html, /a public repository runs free and has no row/);
+});
