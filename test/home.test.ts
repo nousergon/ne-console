@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { TONE, type Tone } from '../src/blocks.ts';
 import { MINUTES } from '../src/costs.ts';
 import { merges, type Parts, page } from '../src/home.ts';
 import { OWN } from '../src/main.ts';
@@ -33,12 +34,12 @@ test('Home shows paid minutes overnight without reading the record twice', async
 });
 
 const unread = { rows: [], unread: 'The record could not be read.' };
-const homeWithAsks = (waiting: Parts['waiting']) =>
+const homeWith = (waiting: Parts['waiting'], components: Parts['components'] = unread) =>
   page(
     {
       waiting,
       lines: [],
-      components: unread,
+      components,
       trading: { reconciliations: [], champions: [], problems: [] } as never,
       costs: { ledger: {}, minutes: {}, problem: 'unread' },
       shipru: {},
@@ -49,10 +50,10 @@ const homeWithAsks = (waiting: Parts['waiting']) =>
   );
 
 test('home never says nothing waits or nothing is broken when its records could not be read', () => {
-  const html = homeWithAsks(unread);
+  const html = homeWith(unread);
   assert.doesNotMatch(html, /nothing waits for you|no job is failing|inside budget/);
   assert.match(html, /the asks could not be read/);
-  assert.match(html, /the table of jobs could not be read/);
+  assert.match(html, /the table of jobs is not known/);
   assert.match(html, /spend is not known/);
 });
 
@@ -81,7 +82,7 @@ test('a late merge list cannot hide a stuck landing on the next refresh', () => 
 });
 
 test('one missing sentence hides the whole queue or makes its count unknown', () => {
-  const html = homeWithAsks(queue);
+  const html = homeWith(queue);
   assert.match(html, /2 asks wait for you/);
   assert.doesNotMatch(html, /the asks could not be read/);
   assert.match(
@@ -97,32 +98,44 @@ test('Home shows or counts rows after an error, a mismatched run, a failed read 
     { unread: 'Read failed' },
     { validUntil: new Date(now.getTime() - 1) },
   ]) {
-    const html = homeWithAsks({ ...queue, ...change });
+    const html = homeWith({ ...queue, ...change });
     assert.match(html, /the asks could not be read/);
     assert.doesNotMatch(html, /Check the date|Second|asks wait for you|Its check has a remark/);
   }
 });
 
+const jobs = (rows: Parts['components']['rows']) =>
+  homeWith(unread, { rows, status: 'ok', ranAt: now, validUntil: now });
+const good = { lifecycle: 'in-service', state: 'ok', product: 'Gen', component_id: 'gen' };
+const faults = (html: string, tone: Tone, value: string) =>
+  assert.ok(html.includes(`background:${TONE[tone]}"><b>${value}</b><span>Faults needing someone</span>`));
+
+test('an empty current table cannot give Home a green zero', () => {
+  const html = jobs([]);
+  assert.match(html, /the table of jobs is not known/);
+  assert.doesNotMatch(html, /no job is failing/);
+  faults(html, 'unknown', '–');
+});
+
+test('a missing lifecycle cannot hide a fault on Home', () => {
+  const html = jobs([{ component_id: 'a', state: 'error' }]);
+  faults(html, 'bad', '1');
+  assert.doesNotMatch(html, /1 more jobs with no reading/);
+  assert.match(html, /a \(no lifecycle\)/);
+});
+
+test('a working job cannot turn another job with no lifecycle green', () => {
+  faults(jobs([good, { component_id: 'a', state: 'ok' }]), 'unknown', '0');
+});
+
+test('working jobs in service still give Home a green zero', () => {
+  const html = jobs([good]);
+  assert.match(html, /no job is failing/);
+  faults(html, 'good', '0');
+});
+
 test('home does not say no component needs someone while one cannot be told', () => {
-  const until = new Date(now.getTime() + 3_600_000);
-  const html = page(
-    {
-      waiting: { rows: [], status: 'ok', ranAt: now, validUntil: until },
-      lines: [],
-      components: {
-        rows: [{ lifecycle: 'in-service', state: 'unknown', product: 'Gen', component_id: 'gen' }],
-        status: 'ok',
-        ranAt: now,
-        validUntil: until,
-      },
-      trading: { reconciliations: [], champions: [], problems: [] } as never,
-      costs: { ledger: {}, minutes: {}, problem: 'unread' },
-      shipru: {},
-      usage: [],
-      overnight: { merged: {}, faults: {}, actions: {} },
-    },
-    now,
-  );
+  const html = jobs([{ ...good, state: 'unknown' }]);
   assert.doesNotMatch(html, /no job is failing/);
   assert.match(html, /1 have no reading yet/);
 });

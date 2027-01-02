@@ -11,8 +11,8 @@ import type { Line } from './now.ts';
 import { table as running } from './now.ts';
 import { type Read as Overnight, block as overnightBlock, since } from './overnight.ts';
 import { html } from './page.ts';
-import { count, products } from './products.ts';
-import { clock, fresh, type Json, list, num, problem, pullRequest, type Record_, text } from './record.ts';
+import { componentTable, products } from './products.ts';
+import { clock, fresh, type Json, list, num, pullRequest, type Record_, text } from './record.ts';
 import { SHIPRU_MAX_MS, night as shipruNightOf } from './shipru.ts';
 import { type Meters, tile as usageTile } from './usage.ts';
 
@@ -46,15 +46,19 @@ export function page(parts: Parts, now: Date): string {
   // A record that can't be read or is out of date says so: an empty list never reads as nothing to do, and an old
   // list's rows are not counted as current.
   const asksUnknown = !usable(parts.waiting, now);
-  const partsUnknown = problem(parts.components, now, 'table of components') !== undefined;
+  const table = componentTable(parts.components, now);
+  const { counted } = table;
   const unmet = asksUnknown ? 0 : waiting(parts.waiting.rows, now);
-  const counted = partsUnknown ? [] : count(parts.components);
   const broken = counted.reduce((sum, line) => sum + line.bad.length, 0);
   // Components judged by one check share one fault: the number counts the failing checks, so one fault is not counted
   // once per component it touches.
   const faults = new Set(counted.flatMap((line) => line.checks)).size;
+  const partsUnknown = !broken && table.reason !== undefined;
+  const notKnown = 'the table of jobs is not known';
   const shared = broken > faults ? ` across ${broken} jobs` : '';
   const unknown = counted.reduce((sum, line) => sum + line.unknown.length, 0);
+  // A failing job can also have no lifecycle, so the two counts can overlap.
+  const missing = broken && unknown ? `${unknown} with incomplete data` : `${unknown} more jobs with no reading yet`;
   // The same records and the same rules as the Crucible and Costs pages.
   const { day, sent, filled, checked, clean, trouble: tradingTrouble, tone: tradingTone } = lastDay(parts.trading, now);
   const tradedWell = tradingTone === 'good';
@@ -82,7 +86,7 @@ export function page(parts: Parts, now: Date): string {
           ? `${unmet} asks wait for you`
           : 'nothing waits for you',
     partsUnknown
-      ? 'the table of jobs could not be read'
+      ? notKnown
       : broken
         ? `${faults} fault${faults === 1 ? '' : 's'} need someone${shared}`
         : unknown
@@ -152,9 +156,7 @@ export function page(parts: Parts, now: Date): string {
     {
       label: 'Faults needing someone',
       value: partsUnknown ? '–' : String(faults),
-      note: partsUnknown
-        ? 'the table of jobs could not be read'
-        : `${broken > faults ? `${broken} jobs; ` : ''}${unknown} more jobs with no reading yet`,
+      note: partsUnknown ? notKnown : `${broken > faults ? `${broken} jobs; ` : ''}${missing}`,
       tone: partsUnknown || (!broken && unknown) ? 'unknown' : broken ? 'bad' : 'good',
     },
     { label: "Today's order book", ...todayBook(parts.trading, now) },
@@ -172,7 +174,7 @@ export function page(parts: Parts, now: Date): string {
     ),
     part(
       "Each page's jobs",
-      `<p class="note">For each page, how many of the jobs behind it are working, failing, or have no reading yet. A red row has a failing job; its page says what to do next.</p>${products(parts.components, now)}`,
+      `<p class="note">For each page, how many of the jobs behind it are working, failing, or have no reading yet. A red row has a failing job; its page says what to do next.</p>${products(parts.components, now, table)}`,
     ),
   ].join('');
 }
