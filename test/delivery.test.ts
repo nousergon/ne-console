@@ -240,3 +240,15 @@ test('a repository that never had a line count is listed with 0 lines, or a coun
   assert.deepEqual(code(unknown)?.slice(2), ['–', 'change not known']);
   assert.match(unknown, /code size unknown\./);
 });
+
+test('the first of two rows of one repository and day counts, so its size or its change is that of no day', () => {
+  const [one, two] = ['2027-01-09', '2027-01-10'];
+  const shown = (...sizes: [string, unknown][]) =>
+    page({ plan, lines: sizes.map(([day, code]) => ({ day, repo: 'a', code })) }, now);
+  const twiceLast = shown([one, 100], [two, 150], [two, null]);
+  assert.deepEqual(code(twiceLast)?.slice(2), ['100', '0 since 2027-01-09; fewer is better']);
+  assert.match(twiceLast, /No line count on 2027-01-10 for 1 of 1 repositories; 1 of them/);
+  const twiceFirst = shown([one, 150], [one, 100], [two, 100]);
+  assert.deepEqual(code(twiceFirst)?.slice(2), ['100', '0 since 2027-01-09; fewer is better']);
+  assert.deepEqual(repos(twiceFirst), [['a', '100', '0', one, '–', '–']]);
+});

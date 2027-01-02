@@ -97,24 +97,25 @@ export function page(found: Read, now: Date): string {
   // of today's repositories had been counted at least once.
   const scanDays = [...new Set(found.lines.map((row) => text(row.day)))].sort();
   const lastDay = scanDays.at(-1) ?? '';
-  const latest = new Map(found.lines.filter((row) => row.day === lastDay).map((row) => [text(row.repo), row]));
+  // Of two rows of one repository on one day the last one counts.
+  const rowsOf = (day: string) =>
+    new Map(found.lines.filter((row) => text(row.day) === day).map((row) => [text(row.repo), row]));
+  const latest = rowsOf(lastDay);
   const known = new Map<string, number>();
   const first = new Map<string, { day: string; code: number }>();
-  const today = new Set<string>();
   const codeDays: [string, number][] = [];
   for (const day of scanDays) {
-    for (const row of found.lines.filter((one) => one.day === day)) {
+    for (const [repo, row] of rowsOf(day)) {
       const size = counted(row.code);
       if (size === undefined) continue;
-      known.set(text(row.repo), size);
-      if (!first.has(text(row.repo))) first.set(text(row.repo), { day, code: size });
-      if (day === lastDay) today.add(text(row.repo));
+      known.set(repo, size);
+      if (!first.has(repo)) first.set(repo, { day, code: size });
     }
     if (known.size > 0 && known.size >= 0.9 * latest.size)
       codeDays.push([day, [...known.values()].reduce((sum, value) => sum + value, 0)]);
   }
   const code = codeDays.at(-1)?.[1];
-  const without = [...latest.keys()].filter((repo) => !today.has(repo));
+  const without = [...latest].flatMap(([repo, row]) => (counted(row.code) === undefined ? [repo] : []));
   const missing = without.length
     ? `No line count on ${lastDay} for ${without.length} of ${latest.size} repositories; ${without.filter((repo) => known.has(repo)).length} of them count at their last known size.`
     : undefined;
