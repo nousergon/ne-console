@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Read as Box } from '../src/platform.ts';
-import { githubLimit, page, plan, sign } from '../src/resources.ts';
+import { githubLimit, page, plan, sign, whoUses } from '../src/resources.ts';
 
 const now = new Date('2027-01-01T20:00:00Z');
 const ago = (ms: number) => new Date(now.getTime() - ms).toISOString();
@@ -121,4 +121,40 @@ test('a complete Actions count with no projection to judge has no sign, so it ne
   };
   const html = page({ box, meters: [], minutes, shipru: {} }, now);
   assert.match(html, /not known: [^<]*GitHub Actions minutes, today/);
+});
+
+test('who uses what: each service counts once for its first owner, with the router day and Shipru places', () => {
+  const held = [
+    { unit: 'shipru.service', memory: 4_001 * 1_048_576, cpuPct: 30 },
+    { unit: 'nous-ergon-gen.service', memory: 699 * 1_048_576, cpuPct: 5 },
+    { unit: 'sshd.service', memory: 10 * 1_048_576 },
+    // `gen` is a word of agent-job-gen-leads but only letters inside agent-netguard: that one is Other's.
+    { unit: 'agent-job-gen-leads.service', memory: 1_048_576, cpuPct: 1 },
+    { unit: 'agent-netguard.service', memory: 1_048_576 },
+  ];
+  const usage = {
+    rows: [
+      { app: 'ALL', model: 'ALL', category: 'ALL', source: 'ALL', day: '2027-01-01', state: 'complete' },
+      { app: 'shipru', model: 'a', category: 'writer', source: 'router', day: '2027-01-01', calls: 40, spend_usd: 2 },
+      { app: 'shipru', model: 'b', category: 'writer', source: 'router', day: '2027-01-01', calls: 8, spend_usd: null },
+    ],
+  };
+  const shipru = {
+    rows: [
+      { table: 'switches', now: { parallel: 5 } },
+      { table: 'issue', ended: null, stage: 'reviewing' },
+      { table: 'issue', ended: null, stage: 'ready' },
+    ],
+  };
+  const found = { box: {} as Box, meters: [], minutes: {}, shipru, usage, owners: 'Shipru=shipru;Gen=gen' };
+  const shown = whoUses(found, held, 8 * 1_073_741_824, 'live');
+  assert.match(
+    shown,
+    />Shipru<\/td><td>4,001 MiB \(49%\)<\/td><td>30%<\/td><td>48<\/td><td>at least \$2\.00<\/td><td>1 of 5</,
+  );
+  assert.match(shown, />Gen<\/td><td>700 MiB \(9%\)<\/td><td>6%<\/td><td>0<\/td>/);
+  assert.match(shown, />Other<\/td><td>11 MiB \(0%\)<\/td><td>not known<\/td>/);
+  assert.match(whoUses({ ...found, owners: undefined }, held, undefined, 'live'), /no owners setting/);
+  // No CPU per interval in the record: not known, never the since-start average.
+  assert.match(whoUses(found, [{ unit: 'shipru.service', memory: 1 }], undefined, 'record'), /<td>not known<\/td>/);
 });
